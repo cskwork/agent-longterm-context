@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="760" height="300" rx="10" fill="#ffffff"/>
+  <text x="24" y="34" font-size="17" font-weight="700" fill="#1f2328">LongMemEval-S pilot — same answer model (Claude Sonnet 5.5), same 50 questions</text>
+
+  <!-- left: accuracy -->
+  <text x="24" y="70" font-size="14" font-weight="600" fill="#1f2328">Accuracy</text>
+  <text x="24" y="104" font-size="13" fill="#1f2328">agent-longterm-context</text>
+  <rect x="190" y="90" width="151" height="20" rx="3" fill="#2f6fdb"/>
+  <text x="347" y="105" font-size="13" font-weight="700" fill="#1f2328">84.0%</text>
+  <text x="24" y="140" font-size="13" fill="#1f2328">Full history in prompt</text>
+  <rect x="190" y="126" width="169" height="20" rx="3" fill="#9aa4b2"/>
+  <text x="365" y="141" font-size="13" font-weight="700" fill="#1f2328">94.0%</text>
+  <line x1="190" y1="82" x2="190" y2="154" stroke="#d0d7de"/>
+  <text x="190" y="172" font-size="11" fill="#59636e">0%</text>
+  <text x="352" y="172" font-size="11" fill="#59636e" text-anchor="middle">90%</text>
+
+  <!-- right: cost -->
+  <text x="420" y="70" font-size="14" font-weight="600" fill="#1f2328">Cost per question (list price)</text>
+  <rect x="420" y="90" width="9" height="20" rx="3" fill="#2f6fdb"/>
+  <text x="436" y="105" font-size="13" font-weight="700" fill="#1f2328">$0.027</text>
+  <text x="490" y="105" font-size="12" fill="#59636e">· 30k input tokens</text>
+  <rect x="420" y="126" width="250" height="20" rx="3" fill="#9aa4b2"/>
+  <text x="676" y="141" font-size="13" font-weight="700" fill="#1f2328">$0.744</text>
+  <text x="420" y="166" font-size="12" fill="#59636e">168k input tokens</text>
+
+  <line x1="24" y1="196" x2="736" y2="196" stroke="#d0d7de"/>
+  <text x="24" y="222" font-size="13" fill="#1f2328"><tspan font-weight="700">10 points</tspan> below full context at <tspan font-weight="700">1/27 the cost</tspan> and <tspan font-weight="700">18% of the tokens</tspan> · <tspan font-weight="700">0</tspan> LLM calls to store</text>
+  <text x="24" y="246" font-size="12" fill="#59636e">Storing = plain SQLite inserts (median 168 ms for ~50 sessions). Retrieval = the agent calls context_recall itself (median 4 turns).</text>
+  <text x="24" y="268" font-size="12" fill="#59636e">Judge: Claude Sonnet 5.5 with the official LongMemEval prompts. 50-question stratified pilot (seed 1), not the full 500.</text>
+</svg>
