@@ -4,8 +4,10 @@
 // For each question:
 //   1. ingest   — every turn of every haystack session is stored as a raw event (no LLM call).
 //                 The event timestamp is the session date, so recall results carry dates.
-//   2. answer   — `claude -p` gets ONLY the context_recall tool of our MCP server and must search
-//                 the memory itself (mode=alc), or gets the whole haystack in the prompt (mode=full).
+//   2. answer   — mode=auto: the question is searched first (what a UserPromptSubmit hook does) and the
+//                 hits are attached; the model may search more with context_recall / context_read.
+//                 mode=alc: no attached hits, the model must search with those tools itself.
+//                 mode=full: the whole haystack in the prompt (long-context baseline).
 //   3. judge    — the official LongMemEval yes/no judge prompt (judge.mjs), run with --judge-model.
 //
 // Output: <out>/results.jsonl (one line per question, resumable) — summarize with report.mjs.
@@ -19,12 +21,14 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Store } from '../../src/store.mjs';
 import { bankFile } from '../../src/paths.mjs';
+import { renderRecall } from '../../src/tools.mjs';
+import { estimateTokens } from '../../src/tokens.mjs';
+import { elements, haystackRows, lmeDate, questionIndex } from './data.mjs';
 import { judgePrompt } from './judge.mjs';
 import { sample } from './sample.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BANK = 'lme';
-const EVENT_MAX = 20000;
 
 const { values: opt } = parseArgs({
   options: {
@@ -39,50 +43,37 @@ const { values: opt } = parseArgs({
     concurrency: { type: 'string', default: '3' },
     'max-turns': { type: 'string', default: '12' },
     'max-usd': { type: 'string', default: '0.5' },
+    'auto-budget': { type: 'string', default: '8000' },
+    guide: { type: 'boolean', default: false },
+    effort: { type: 'string' },
   },
 });
 if (!opt.data || !opt.out) throw new Error('--data and --out are required');
-if (!['alc', 'full'].includes(opt.mode)) throw new Error(`--mode must be alc or full: ${opt.mode}`);
-
-/** "2023/05/20 (Sat) 02:21" → "2023-05-20T02:21:00.000Z" */
-export function lmeDate(s) {
-  const m = /^(\d{4})\/(\d{2})\/(\d{2}) \(\w{3}\) (\d{2}):(\d{2})$/.exec(s);
-  if (!m) throw new Error(`unexpected LongMemEval date: ${JSON.stringify(s)}`);
-  return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00.000Z`;
-}
-
-/** Split text into ≤EVENT_MAX chunks so nothing is dropped. */
-function chunks(text) {
-  const out = [];
-  for (let i = 0; i < text.length; i += EVENT_MAX) out.push(text.slice(i, i + EVENT_MAX));
-  return out;
-}
+if (!['auto', 'alc', 'full'].includes(opt.mode)) throw new Error(`--mode must be auto, alc or full: ${opt.mode}`);
 
 function ingest(q, home) {
   fs.rmSync(home, { recursive: true, force: true });
-  let ts = '';
-  const store = new Store({ file: bankFile(home, BANK), bank: BANK, now: () => ts });
-  const t0 = performance.now();
-  let events = 0;
+  const store = new Store({ file: bankFile(home, BANK), bank: BANK });
   try {
-    store.tx(() => {
-      q.haystack_sessions.forEach((session, i) => {
-        ts = lmeDate(q.haystack_dates[i]);
-        const sid = String(q.haystack_session_ids[i]);
-        for (const turn of session) {
-          for (const part of chunks(turn.content)) {
-            if (part.trim() === '') continue;
-            store.db.prepare('INSERT INTO events (ts, role, session, text) VALUES (?, ?, ?, ?)').run(ts, turn.role === 'user' ? 'user' : 'agent', sid, part);
-            store.db.prepare('INSERT INTO events_fts (rowid, text) VALUES (last_insert_rowid(), ?)').run(part);
-            events++;
-          }
-        }
-      });
-    });
+    const { rows } = haystackRows(q);
+    const t0 = performance.now();
+    store.importEvents(rows);
+    return { events: rows.length, ms: Math.round(performance.now() - t0) };
   } finally {
     store.close();
   }
-  return { events, ms: Math.round(performance.now() - t0) };
+}
+
+/** What the auto-recall hook attaches: the question itself as the query, rendered by the real tool output. */
+function autoContext(q, home) {
+  const now = lmeDate(q.question_date);
+  const store = new Store({ file: bankFile(home, BANK), bank: BANK, now: () => now });
+  try {
+    const r = store.recall({ query: q.question, limit: 50 });
+    return renderRecall(r, 'raw', Number(opt['auto-budget']), store);
+  } finally {
+    store.close();
+  }
 }
 
 function claude(args, input) {
@@ -107,30 +98,50 @@ function claude(args, input) {
 // No user/project settings, hooks or CLAUDE.md: empty --setting-sources and an empty working directory.
 // (--safe-mode is not usable: it also disables the servers passed with --mcp-config.)
 const BASE_ARGS = ['-p', '--output-format', 'json', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--tools', ''];
+// --effort applies to the answering call only; the judge always runs at the default.
+const ANSWER_ARGS = opt.effort ? [...BASE_ARGS, '--effort', opt.effort] : BASE_ARGS;
 const CLEAN_CWD = path.resolve(opt.out, 'cwd');
 
+// Answer guidance, the same text for every mode (so a baseline run with --guide gets it too).
+// It mirrors the rules shipped in skills/agent-longterm-context/SKILL.md.
+const GUIDE = `
+How to answer:
+- Give one definite answer. When the sessions support an answer by a reasonable reading, state it. Do not hedge it into alternatives, and do not refuse because a detail is not repeated word for word: something the user describes inside a conversation about a place, event or product belongs to it unless the session says otherwise.
+- First check that the sessions are about the very thing the question names. If the question asks about a person, item or activity that never appears (only a similar one does), say the information is not there and mention what was said instead. A thing that was never mentioned is unknown, not zero: do not turn a missing record into "0" or "none".
+- For advice, suggestions or recommendations, tailor the answer to what the sessions tell you about the user (preferences, past experiences, things they own or already tried). Do not answer generically, and do not ask for details you already have.
+- For questions that count, add up or compare, first list every instance across all sessions with its date, then compute. Count each distinct thing once. Include things the user mentioned only in passing, and give a single number.
+- For time questions, compute from the session dates. A relative expression inside a session ("last month", "two weeks ago") is relative to that session's date, not to today.
+- When a fact changed over time, the most recent session is the current truth.`;
+const guide = () => (opt.guide ? GUIDE : '');
+
 const ALC_SYSTEM = (date) => `You are a personal assistant with long-term memory of your past chat sessions with the user.
-Your memory is available ONLY through the context_recall tool (lexical keyword search over raw past messages; each hit shows its date and session).
+Your memory is available ONLY through the context_recall tool (lexical search over raw past messages; each hit shows its id, date and session) and context_read (expand hits by id to the full message plus neighbouring turns).
 Today is ${date}.
-Search before answering. Use short keyword queries (2-5 distinctive words, not full sentences), and search again with synonyms or related words if the first results are not enough. For questions spanning several sessions, search for each part. For time questions, use the dates shown on the hits.
-If the memory does not contain the information, say you don't know. Finish with a concise final answer.`;
+Search before answering. Use short keyword queries (2-5 distinctive words, not full sentences), and search again with synonyms or related words if the first results are not enough. For questions spanning several sessions, search for each part. For time questions, use the dates shown on the hits. If a hit is cut off or you need the surrounding turns, call context_read with its id.
+If the memory does not contain the information, say you don't know. Finish with a concise final answer.${guide()}`;
+
+const AUTO_SYSTEM = (date) => `You are a personal assistant with long-term memory of your past chat sessions with the user.
+The user's message comes with a "memory ledger": the past sessions found by searching your memory for the question, oldest first. Each session header gives its date and how many days before today it was. Inside a session every message the user wrote is shown as written; your own replies are shown only where they matched the search, and only the matching passage. Lines marked with a triangle are the messages that matched. A message that was cut says so in brackets after the role, with its full length. The last lines say whether any matching session was left out for space.
+Today is ${date}.
+Answer from the ledger. You answer in one turn and the user cannot reply, so never ask a question back and never offer to look something up: when the part you need is cut off, a matching session was left out, or the ledger does not mention what is asked, call context_read with the ev ids (full message plus neighbouring turns) or context_recall with other keywords now, and then answer.
+If the memory does not contain the information, say you don't know. Finish with a concise final answer.${guide()}`;
 
 const FULL_SYSTEM = (date) => `You are a personal assistant. Below the question are the full transcripts of your past chat sessions with the user, each with its date.
-Today is ${date}. Answer the question from those sessions. If they do not contain the information, say you don't know. Finish with a concise final answer.`;
+Today is ${date}. Answer the question from those sessions. If they do not contain the information, say you don't know. Finish with a concise final answer.${guide()}`;
 
 async function answer(q, home) {
   const date = q.question_date;
-  if (opt.mode === 'alc') {
-    const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home } } } };
-    return claude(
-      [...BASE_ARGS, '--model', opt.model, '--max-turns', opt['max-turns'], '--max-budget-usd', opt['max-usd'], '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', 'mcp__alc__context_recall', '--system-prompt', ALC_SYSTEM(date)],
-      `Question: ${q.question}`,
-    );
+  if (opt.mode === 'alc' || opt.mode === 'auto') {
+    const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date) } } } };
+    const args = [...ANSWER_ARGS, '--model', opt.model, '--max-turns', opt['max-turns'], '--max-budget-usd', opt['max-usd'], '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', 'mcp__alc__context_recall', 'mcp__alc__context_read'];
+    if (opt.mode === 'alc') return { ...(await claude([...args, '--system-prompt', ALC_SYSTEM(date)], `Question: ${q.question}`)), auto_tokens: 0 };
+    const hits = autoContext(q, home);
+    return { ...(await claude([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${hits}\n</memory ledger>`)), auto_tokens: estimateTokens(hits) };
   }
   const transcript = q.haystack_sessions
     .map((s, i) => `### Session ${i + 1} (${q.haystack_dates[i]})\n${s.map((t) => `${t.role}: ${t.content}`).join('\n')}`)
     .join('\n\n');
-  return claude([...BASE_ARGS, '--model', opt.model, '--max-turns', '1', '--system-prompt', FULL_SYSTEM(date)], `Question: ${q.question}\n\n${transcript}`);
+  return claude([...ANSWER_ARGS, '--model', opt.model, '--max-turns', '1', '--system-prompt', FULL_SYSTEM(date)], `Question: ${q.question}\n\n${transcript}`);
 }
 
 async function judge(q, response) {
@@ -142,19 +153,22 @@ async function judge(q, response) {
 
 async function runOne(q) {
   const home = path.resolve(opt.out, 'banks', q.question_id);
-  const ing = opt.mode === 'alc' ? ingest(q, home) : { events: 0, ms: 0 };
+  const ing = opt.mode === 'full' ? { events: 0, ms: 0 } : ingest(q, home);
   const t0 = performance.now();
   const a = await answer(q, home);
   const ms = Math.round(performance.now() - t0);
   // No answer is scored as wrong without asking the judge (an empty reply must not pass as abstention).
   const j = a.gave_up ? { correct: false, cost: 0 } : await judge(q, a.result);
-  if (opt.mode === 'alc') fs.rmSync(home, { recursive: true, force: true });
+  if (opt.mode !== 'full') fs.rmSync(home, { recursive: true, force: true });
   const u = a.usage;
   return {
     question_id: q.question_id,
     question_type: q.question_type,
     abstention: q.question_id.endsWith('_abs'),
     mode: opt.mode,
+    guide: opt.guide,
+    effort: opt.effort ?? null,
+    auto_budget: opt.mode === 'auto' ? Number(opt['auto-budget']) : null,
     model: opt.model,
     judge_model: opt['judge-model'],
     question: q.question,
@@ -167,6 +181,7 @@ async function runOne(q) {
     ingest_llm_calls: 0,
     answer_ms: ms,
     answer_turns: a.num_turns,
+    auto_context_tokens: a.auto_tokens ?? 0,
     input_tokens: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
     output_tokens: u.output_tokens,
     answer_cost_usd: a.total_cost_usd,
@@ -174,19 +189,26 @@ async function runOne(q) {
   };
 }
 
-const all = JSON.parse(fs.readFileSync(opt.data, 'utf8'));
-const picked = opt.ids ? opt.ids.split(',').map((id) => all.find((q) => q.question_id === id) ?? (() => { throw new Error(`no question ${id}`); })()) : sample(all, Number(opt.n), Number(opt.seed));
+// The data file is streamed (the M file is 2.7 GB): first only ids and types to choose the questions,
+// then the chosen questions one at a time, so memory holds at most --concurrency haystacks.
+const index = questionIndex(opt.data);
+if (opt.ids) for (const id of opt.ids.split(',')) if (!index.some((q) => q.question_id === id)) throw new Error(`no question ${id}`);
+const picked = new Set((opt.ids ? opt.ids.split(',') : sample(index, Number(opt.n), Number(opt.seed)).map((q) => q.question_id)));
 fs.mkdirSync(CLEAN_CWD, { recursive: true });
 const resultsFile = path.join(opt.out, 'results.jsonl');
 const done = new Set(fs.existsSync(resultsFile) ? fs.readFileSync(resultsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).question_id) : []);
-const todo = picked.filter((q) => !done.has(q.question_id));
-console.log(`${picked.length} picked, ${done.size} already done, ${todo.length} to run (mode=${opt.mode}, model=${opt.model})`);
+const todoCount = [...picked].filter((id) => !done.has(id)).length;
+console.log(`${picked.size} picked, ${picked.size - todoCount} already done, ${todoCount} to run (mode=${opt.mode}, model=${opt.model}, guide=${opt.guide}, effort=${opt.effort ?? 'default'})`);
 
-let next = 0;
+function* todoQuestions() {
+  if (todoCount === 0) return;
+  for (const q of elements(opt.data)) if (picked.has(q.question_id) && !done.has(q.question_id)) yield q;
+}
+const todo = todoQuestions();
 let failed = 0;
 async function worker() {
-  while (next < todo.length) {
-    const q = todo[next++];
+  for (let n = todo.next(); !n.done; n = todo.next()) {
+    const q = n.value;
     try {
       const r = await runOne(q);
       fs.appendFileSync(resultsFile, JSON.stringify(r) + '\n');

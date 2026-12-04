@@ -1,30 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <rect width="760" height="300" rx="10" fill="#ffffff"/>
-  <text x="24" y="34" font-size="17" font-weight="700" fill="#1f2328">LongMemEval-S pilot — same answer model (Claude Sonnet 5.5), same 50 questions</text>
-
-  <!-- left: accuracy -->
-  <text x="24" y="70" font-size="14" font-weight="600" fill="#1f2328">Accuracy</text>
-  <text x="24" y="104" font-size="13" fill="#1f2328">agent-longterm-context</text>
-  <rect x="190" y="90" width="151" height="20" rx="3" fill="#2f6fdb"/>
-  <text x="347" y="105" font-size="13" font-weight="700" fill="#1f2328">84.0%</text>
-  <text x="24" y="140" font-size="13" fill="#1f2328">Full history in prompt</text>
-  <rect x="190" y="126" width="169" height="20" rx="3" fill="#9aa4b2"/>
-  <text x="365" y="141" font-size="13" font-weight="700" fill="#1f2328">94.0%</text>
-  <line x1="190" y1="82" x2="190" y2="154" stroke="#d0d7de"/>
-  <text x="190" y="172" font-size="11" fill="#59636e">0%</text>
-  <text x="352" y="172" font-size="11" fill="#59636e" text-anchor="middle">90%</text>
-
-  <!-- right: cost -->
-  <text x="420" y="70" font-size="14" font-weight="600" fill="#1f2328">Cost per question (list price)</text>
-  <rect x="420" y="90" width="9" height="20" rx="3" fill="#2f6fdb"/>
-  <text x="436" y="105" font-size="13" font-weight="700" fill="#1f2328">$0.027</text>
-  <text x="490" y="105" font-size="12" fill="#59636e">· 30k input tokens</text>
-  <rect x="420" y="126" width="250" height="20" rx="3" fill="#9aa4b2"/>
-  <text x="676" y="141" font-size="13" font-weight="700" fill="#1f2328">$0.744</text>
-  <text x="420" y="166" font-size="12" fill="#59636e">168k input tokens</text>
-
-  <line x1="24" y1="196" x2="736" y2="196" stroke="#d0d7de"/>
-  <text x="24" y="222" font-size="13" fill="#1f2328"><tspan font-weight="700">10 points</tspan> below full context at <tspan font-weight="700">1/27 the cost</tspan> and <tspan font-weight="700">18% of the tokens</tspan> · <tspan font-weight="700">0</tspan> LLM calls to store</text>
-  <text x="24" y="246" font-size="12" fill="#59636e">Storing = plain SQLite inserts (median 168 ms for ~50 sessions). Retrieval = the agent calls context_recall itself (median 4 turns).</text>
-  <text x="24" y="268" font-size="12" fill="#59636e">Judge: Claude Sonnet 5.5 with the official LongMemEval prompts. 50-question stratified pilot (seed 1), not the full 500.</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 312" width="880" height="312" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="t">LongMemEval-S: accuracy and answer cost per question</title>
+<desc id="d">agent-longterm-context, Sonnet 5.5: 94.0% on 50 questions at $0.086 per question. Full history in prompt, Sonnet 5.5: 94.0% on 50 questions at $0.744 per question. agent-longterm-context, Haiku 5.5: 92.6% on 500 questions at $0.0065 per question. Full history in prompt, Haiku 5.5: 92.0% on 50 questions at $0.254 per question.</desc>
+<style>
+  .surface { fill: #ffffff; stroke: rgba(11,11,11,0.10); }
+  .title { fill: #191919; font-size: 17px; font-weight: 600; }
+  .sub, .head, .legend { fill: #666666; font-size: 12px; }
+  .label { fill: #191919; font-size: 14px; }
+  .strong { font-weight: 600; }
+  .value { fill: #191919; font-size: 14px; font-weight: 600; }
+  .axis { stroke: #c2c2c2; stroke-width: 1; }
+  .ours { fill: #257de0; }
+  .base { fill: #8f8f8f; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #191919; stroke: rgba(255,255,255,0.10); }
+    .title, .label, .value { fill: #efefef; }
+    .sub, .head, .legend { fill: #9c9c9c; }
+    .axis { stroke: #474747; }
+    .ours { fill: #338ced; }
+    .base { fill: #6e6e6e; }
+  }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="879" height="311" rx="8"/>
+<text class="title" x="24" y="34">LongMemEval-S: same answer model, with memory vs. the whole history in the prompt</text>
+<rect class="ours" x="24" y="48" width="10" height="10" rx="2"/><text class="legend" x="40" y="57">agent-longterm-context (memory ledger, 16k budget)</text>
+<rect class="base" x="400" y="48" width="10" height="10" rx="2"/><text class="legend" x="416" y="57">Full history in prompt (all ~48 sessions)</text>
+<text class="head" x="300" y="84">Accuracy</text>
+<text class="head" x="640" y="84">Answer cost per question (list price)</text>
+<line class="axis" x1="300" y1="90" x2="300" y2="250"/>
+<line class="axis" x1="640" y1="90" x2="640" y2="250"/>
+<text class="label strong" x="24" y="106">agent-longterm-context</text>
+<text class="sub" x="24" y="121">Sonnet 5.5 · 50 questions</text>
+<path class="ours" d="M300,96 h221.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-221.6 z"/>
+<text class="value" x="533.6" y="109">94.0%</text>
+<path class="ours" d="M640,96 h13.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-13.4 z"/>
+<text class="value" x="665.4" y="109">$0.086</text>
+<text class="label" x="24" y="150">Full history in prompt</text>
+<text class="sub" x="24" y="165">Sonnet 5.5 · 50 questions</text>
+<path class="base" d="M300,140 h221.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-221.6 z"/>
+<text class="value" x="533.6" y="153">94.0%</text>
+<path class="base" d="M640,140 h146.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-146.0 z"/>
+<text class="value" x="798.0" y="153">$0.744</text>
+<text class="label strong" x="24" y="194">agent-longterm-context</text>
+<text class="sub" x="24" y="209">Haiku 5.5 · 500 questions</text>
+<path class="ours" d="M300,184 h218.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-218.2 z"/>
+<text class="value" x="530.2" y="197">92.6%</text>
+<path class="ours" d="M640,184 h0.0 a2,2 0 0 1 2,2 v12 a2,2 0 0 1 -2,2 h-0.0 z"/>
+<text class="value" x="650.0" y="197">$0.0065</text>
+<text class="label" x="24" y="238">Full history in prompt</text>
+<text class="sub" x="24" y="253">Haiku 5.5 · 50 questions</text>
+<path class="base" d="M300,228 h216.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-216.8 z"/>
+<text class="value" x="528.8" y="241">92.0%</text>
+<path class="base" d="M640,228 h47.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-47.2 z"/>
+<text class="value" x="699.2" y="241">$0.254</text>
+<text class="sub" x="24" y="298">Judge: Claude Sonnet 5.5 with the official LongMemEval prompts. Raw answers: bench/longmemeval/results/</text>
 </svg>

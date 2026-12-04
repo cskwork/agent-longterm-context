@@ -1,43 +1,108 @@
 # LongMemEval benchmark
 
-This runner evaluates agent-longterm-context on [LongMemEval](https://github.com/xiaowu0162/LongMemEval) (ICLR 2025). The results are summarized in the main [README](../../README.md#benchmark-longmemeval-s-pilot).
+This folder holds the runner, the judge prompts, and every answer of every run behind the numbers in the main [README](../../README.md#benchmark-longmemeval). The benchmark is [LongMemEval](https://github.com/xiaowu0162/LongMemEval) (ICLR 2025).
 
 ## Method
 
 For each question:
 
-1. **Store.** Every turn of every haystack session goes into a fresh bank as a raw event. Its timestamp is the session date, so search hits show dates. Turns longer than 20,000 characters are split into consecutive events, so nothing is dropped. No LLM is called.
-2. **Answer (`--mode alc`).** `claude -p` runs with no built-in tools, no user or project settings, no CLAUDE.md, and an empty working directory. It has exactly one tool, `context_recall` from this repo's MCP server, and decides its own queries. Limits: `--max-turns 12` and `--max-budget-usd 0.5`. If either limit is hit, the question is scored **wrong** without asking the judge.
-3. **Answer (`--mode full`).** The same model gets every session in the prompt (the long-context baseline).
-4. **Judge.** The judge uses the official LongMemEval yes/no prompts, copied verbatim into [judge.mjs](judge.mjs). Only the judge model differs from the paper: the paper used GPT-4o.
+1. **Store.** Every turn of every haystack session goes into a fresh bank as a raw event. Its timestamp is the session date. Turns longer than 20,000 characters are split into consecutive events, so nothing is dropped. No LLM is called.
+2. **Answer.** `claude -p` runs with no built-in tools, no user or project settings, no CLAUDE.md, and an empty working directory. There are three modes:
+   - `--mode auto` (the published configuration). The question is searched first and the recall output, a memory ledger of `--auto-budget` tokens, is attached to the prompt. This is what the `UserPromptSubmit` hook does in real use. The model also has two tools from this repo's MCP server, `context_recall` and `context_read`.
+   - `--mode alc`. Nothing is attached. The model has the same two tools and must search by itself.
+   - `--mode full`. Every session is put in the prompt (the long-context baseline). With `longmemeval_oracle.json`, which holds only the answer sessions, this mode measures the reading ceiling.
+3. **Answer rules (`--guide`).** Six rules for answering from memory are appended to the system prompt. The same text is used in every mode, and it is the "answering from memory" section of [the skill](../../skills/agent-longterm-context/SKILL.md).
+4. **Limits.** `--max-turns 12` and `--max-budget-usd 0.5` per question. If either is hit, the question is scored **wrong** without asking the judge. This did not happen in any published run of the final configuration.
+5. **Judge.** The official LongMemEval yes/no prompts, copied verbatim into [judge.mjs](judge.mjs). Only the judge model differs from the paper, which used GPT-4o.
 
-`sample.mjs` picks a seeded, stratified sample. Each question type, including the abstention (`_abs`) questions, keeps its share of the 500.
+`sample.mjs` picks a seeded, stratified sample: each question type, including the abstention (`_abs`) questions, keeps its share of the 500. The data file is streamed, so the 2.7 GB M file runs in the same way as S.
 
 ## Run it
 
-Requirements: Node 22.13+, and the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) logged in (a subscription or `ANTHROPIC_API_KEY`).
+Requirements: Node 22.13+. The paid runs also need the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code), logged in with a subscription or `ANTHROPIC_API_KEY`.
 
 ```sh
-# data: ~277 MB
-curl -L -o longmemeval_s_cleaned.json \
-  https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json
-
-node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/s50-alc  --n 50 --mode alc
-node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/s50-full --n 50 --mode full
-node bench/longmemeval/report.mjs runs/s50-alc/results.jsonl runs/s50-full/results.jsonl
+# data: S is ~277 MB, oracle ~15 MB, M ~2.7 GB
+BASE=https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main
+curl -L -O $BASE/longmemeval_s_cleaned.json
+curl -L -O $BASE/longmemeval_oracle.json
+curl -L -O $BASE/longmemeval_m_cleaned.json
 ```
 
-Results are appended to `results.jsonl`, one line per question. Rerunning the same command retries only the questions that are missing. Use `--n 500` for the full set, and `--model` / `--judge-model` to change models.
+**Free: retrieval metrics, no LLM.** A few minutes on S, roughly half an hour on M.
+
+```sh
+node bench/longmemeval/retrieval.mjs --data longmemeval_s_cleaned.json --types
+node bench/longmemeval/retrieval.mjs --data longmemeval_m_cleaned.json --budgets 8000,16000,32000 --types
+```
+
+**Paid: the published configuration.** The 500-question Haiku run cost $3.24 for answers and $2.86 for the Sonnet judge at list prices.
+
+```sh
+node bench/longmemeval/run.mjs --mode auto --auto-budget 16000 --guide --data longmemeval_s_cleaned.json --n 500 --model claude-haiku-5-5  --out runs/s500-haiku
+node bench/longmemeval/run.mjs --mode auto --auto-budget 16000 --guide --data longmemeval_s_cleaned.json --n 50  --model claude-sonnet-5-5 --out runs/s50-sonnet
+
+# baselines: whole history in the prompt, and answer sessions only
+node bench/longmemeval/run.mjs --mode full --data longmemeval_s_cleaned.json --n 50  --model claude-haiku-5-5 --out runs/s50-full-haiku
+node bench/longmemeval/run.mjs --mode full --data longmemeval_oracle.json    --n 500 --model claude-haiku-5-5 --out runs/oracle500-haiku
+
+node bench/longmemeval/report.mjs runs/s500-haiku/results.jsonl runs/s50-full-haiku/results.jsonl
+node bench/longmemeval/chart.mjs      # redraws chart.svg from results/
+```
+
+Results are appended to `results.jsonl`, one line per question. Rerunning the same command retries only the questions that are missing. `--seed` changes the sample (default 1), `--judge-model` the judge, and `--concurrency` the number of questions in flight (default 3).
 
 ## Published runs
 
-| File | Mode | Answer / judge model | Questions | Accuracy |
+All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples smaller than 500 are the seed-1 stratified sample.
+
+| File in `results/` | Configuration | Answer model | Questions | Accuracy |
 |---|---|---|---|---|
-| [results/s50-alc-sonnet-5-5.jsonl](results/s50-alc-sonnet-5-5.jsonl) | alc (recall only) | claude-sonnet-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 84.0% |
-| [results/s50-full-sonnet-5-5.jsonl](results/s50-full-sonnet-5-5.jsonl) | full history | claude-sonnet-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 94.0% |
-| [results/s50-alc-haiku-5-5.jsonl](results/s50-alc-haiku-5-5.jsonl) | alc (recall only) | claude-haiku-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 68.0% |
-| [results/s50-full-haiku-5-5.jsonl](results/s50-full-haiku-5-5.jsonl) | full history | claude-haiku-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 92.0% |
+| [s500-ledger-guide-haiku-5-5.jsonl](results/s500-ledger-guide-haiku-5-5.jsonl) | **auto, 16k ledger, answer rules** | Haiku 5.5 | S, 500 | **92.6%** |
+| [s50-ledger-guide-sonnet-5-5.jsonl](results/s50-ledger-guide-sonnet-5-5.jsonl) | **auto, 16k ledger, answer rules** | Sonnet 5.5 | S, 50 | **94.0%** |
+| [s50-full-haiku-5-5.jsonl](results/s50-full-haiku-5-5.jsonl) | full history, no rules | Haiku 5.5 | S, 50 | 92.0% |
+| [s50-full-sonnet-5-5.jsonl](results/s50-full-sonnet-5-5.jsonl) | full history, no rules | Sonnet 5.5 | S, 50 | 94.0% |
+| [oracle500-haiku-5-5.jsonl](results/oracle500-haiku-5-5.jsonl) | answer sessions only, no rules | Haiku 5.5 | oracle, 500 | 91.4% |
+| [oracle500-guide-haiku-5-5.jsonl](results/oracle500-guide-haiku-5-5.jsonl) | answer sessions only, answer rules | Haiku 5.5 | oracle, 500 | 94.8% |
+| [oracle50-sonnet-5-5.jsonl](results/oracle50-sonnet-5-5.jsonl) | answer sessions only, no rules | Sonnet 5.5 | oracle, 50 | 96.0% |
+| [m100-ledger16k-guide-haiku-5-5.jsonl](results/m100-ledger16k-guide-haiku-5-5.jsonl) | auto, 16k ledger, answer rules | Haiku 5.5 | M, 100 | 82.0% |
+| [m100-ledger32k-guide-haiku-5-5.jsonl](results/m100-ledger32k-guide-haiku-5-5.jsonl) | auto, 32k ledger, answer rules | Haiku 5.5 | M, 100 | 87.0% |
 
-Every line holds the question, the gold answer, the model's full answer, the verdict, tokens, turns, latency, and cost, so each score can be checked by hand. Run date: 2026-12-04.
+Every line holds the question, the gold answer, the model's full answer, the verdict, tokens, turns, latency, store time, and cost, so each score can be checked by hand.
 
-With Sonnet, both modes scored the same on 43 questions. alc missed 6 that full got right, and full missed 1 that alc got right (an abstention question). Half of the alc misses happened because the hit snippet (~140 characters) cut off the answer.
+### Development runs (`results/dev/`)
+
+These came from earlier builds of the code. They are kept to show where the score came from; the current code will not reproduce them exactly.
+
+| File | Build | Answer model | Questions | Accuracy |
+|---|---|---|---|---|
+| [s50-v01-haiku-5-5.jsonl](results/dev/s50-v01-haiku-5-5.jsonl) | v0.1: `alc` mode, word-count scoring, 140-character snippets | Haiku 5.5 | S, 50 | 68.0% |
+| [s50-v01-sonnet-5-5.jsonl](results/dev/s50-v01-sonnet-5-5.jsonl) | v0.1, same | Sonnet 5.5 | S, 50 | 84.0% |
+| [s500-excerpts-haiku-5-5.jsonl](results/dev/s500-excerpts-haiku-5-5.jsonl) | ranked search + auto-recall, hits shown as excerpts | Haiku 5.5 | S, 500 | 84.2% |
+| [s500-ledger-haiku-5-5.jsonl](results/dev/s500-ledger-haiku-5-5.jsonl) | first build of the ledger, 16k, no rules | Haiku 5.5 | S, 500 | 90.0% |
+
+## Retrieval metrics (no LLM)
+
+The question text is the query. All 470 answerable questions of each set.
+
+| | Session R@5 | R@10 | R@20 | Evidence complete @4k | @8k | @16k | @32k |
+|---|---|---|---|---|---|---|---|
+| S | 85.1% | 90.9% | 95.7% | 86.6% | 94.3% | 97.9% | |
+| M | 71.3% | 80.9% | 85.5% | 71.7% | 83.6% | 88.5% | 93.4% |
+
+*Session R@k*: every answer session ranks among the top k sessions. *Evidence complete @B*: every answer turn is printed in the recall output at a budget of B tokens. On M at 16k, by type: single-session-user 96.9%, single-session-assistant 94.6%, knowledge-update 98.6%, temporal-reasoning 86.6%, single-session-preference 83.3%, multi-session 78.5%.
+
+Evidence completeness predicts accuracy. In the final 500-question Haiku run:
+
+| 470 answerable questions | Questions | Correct |
+|---|---|---|
+| Every answer turn was in the ledger | 460 | 94.1% |
+| At least one was missing | 10 | 30.0% |
+
+## How to read these numbers
+
+- **The rules were tuned on this benchmark.** The ledger and the answer rules were designed after reading wrong answers from 500-question runs, so the final run is not a held-out test. The seed-2 sample was used for development checks.
+- **Run-to-run noise is real.** 17 wrong Sonnet answers were rerun with the same prompt, and 12 came out right. Paired differences of a few questions on a 50- or 100-question sample are not evidence.
+- **Rewording the rules did not help.** Two later rewordings scored lower on paired subsets and were dropped (one of them hurt counting questions: 93.4% → 89.7% on 136 questions). A higher reasoning effort (`--effort high`), tried on 266 answer-sessions-only questions of the harder types, gave +5 / −2, which is not significant.
+- **Budgets are estimates.** `--auto-budget` counts about 4 ASCII characters as a token. Real input tokens were about 1.4 times the estimate, plus about 10k tokens that the Claude Code CLI adds to every call in every mode.
+- **A partial Sonnet run exists.** With an earlier wording of the rules, Sonnet scored 92.3% on 222 of the 500 questions before the run was stopped for cost. Haiku with the final configuration scored 89.6% on the same 222.

@@ -11,6 +11,15 @@ const median = (xs) => {
   return s.length === 0 ? 0 : s[Math.floor(s.length / 2)];
 };
 
+/** 95% Wilson score interval for a proportion, in percent */
+function wilson(ok, n) {
+  const z = 1.96;
+  const p = ok / n;
+  const centre = (p + (z * z) / (2 * n)) / (1 + (z * z) / n);
+  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / (1 + (z * z) / n);
+  return `${(100 * (centre - half)).toFixed(1)}–${(100 * (centre + half)).toFixed(1)}`;
+}
+
 const files = process.argv.slice(2);
 if (files.length === 0) throw new Error('usage: report.mjs <results.jsonl>...');
 
@@ -20,7 +29,9 @@ const rows = files.map((f) => {
   const of = (pred) => rs.filter(pred);
   const score = (sel) => pct(sel.filter((r) => r.correct).length, sel.length);
   return {
-    name: `${rs[0].mode} / ${rs[0].model}`,
+    name: `${rs[0].mode}${rs[0].auto_budget ? ` ${rs[0].auto_budget / 1000}k` : ''}${rs[0].guide ? ' + guide' : ''} / ${rs[0].model}`,
+    n: rs.length,
+    ci: wilson(rs.filter((r) => r.correct).length, rs.length),
     overall: score(rs),
     types: TYPES.map((t) => score(of((r) => r.question_type === t && !r.abstention))),
     abstention: score(of((r) => r.abstention)),
@@ -39,6 +50,7 @@ const line = (label, vals) => `| ${label} | ${vals.join(' | ')} |`;
 console.log(line(head[0], head.slice(1)));
 console.log(line('---', head.slice(1).map(() => '---')));
 console.log(line('**Overall**', rows.map((r) => `**${r.overall}**`)));
+console.log(line('95% confidence interval', rows.map((r) => r.ci)));
 TYPES.forEach((t, i) => console.log(line(t, rows.map((r) => r.types[i]))));
 console.log(line('abstention (_abs)', rows.map((r) => r.abstention)));
 console.log(line('median input tokens / question', rows.map((r) => r.tokens.toLocaleString('en-US'))));
