@@ -1,0 +1,12 @@
+# 테스트·시험용 임시 폴더 (테스트는 저장소 안 .tmp 에만 쓴다)
+.tmp/
+
+# 실수로 저장소 안에 만든 뱅크 DB
+*.db
+*.db-wal
+*.db-shm
+
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db

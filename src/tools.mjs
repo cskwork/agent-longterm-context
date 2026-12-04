@@ -1,0 +1,441 @@
+// 도구 정의. MCP 서버와 CLI 가 같은 정의·검증·출력을 쓴다.
+
+import { AlcError } from './errors.mjs';
+import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
+import { validate } from './schema.mjs';
+import { CERTAINTIES, KINDS, LIMITS, MAIN, RELS, ROLES, Store } from './store.mjs';
+import { compose, checkBudget, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+
+export const DEFAULT_STATE_BUDGET = 1500;
+export const DEFAULT_RECALL_BUDGET = 1500;
+export const DEFAULT_HISTORY_BUDGET = 3000;
+const BODY_PREVIEW = 280;
+const SNIPPET_RADIUS = 70;
+
+// ───────────────────────── 실행 맥락 ─────────────────────────
+
+/**
+ * @param {{home?: string, defaultBank?: string, now?: () => string}} [o]
+ */
+export function createContext(o = {}) {
+  const home = o.home ?? resolveHome();
+  const defaultBank = o.defaultBank ?? resolveDefaultBank();
+  /** @type {Map<string, Store>} */
+  const stores = new Map();
+  return {
+    home,
+    defaultBank,
+    /** @param {string|undefined} bank */
+    store(bank) {
+      const name = bank ?? defaultBank;
+      let s = stores.get(name);
+      if (!s) {
+        s = Store.open({ home, bank: name, now: o.now });
+        stores.set(name, s);
+      }
+      return s;
+    },
+    close() {
+      for (const s of stores.values()) s.close();
+      stores.clear();
+    },
+  };
+}
+
+// ───────────────────────── 스키마 조각 ─────────────────────────
+
+const bank = { type: 'string', pattern: NAME_PATTERN, description: '뱅크 이름(사용자·프로젝트 단위 격리). 생략하면 서버 기본 뱅크(ALC_BANK 또는 --bank, 없으면 "default").' };
+const branchName = { type: 'string', pattern: NAME_PATTERN, description: '분기 이름. 생략하면 main.' };
+const budget = (def) => ({ type: 'integer', minimum: MIN_BUDGET, maximum: MAX_BUDGET, description: `출력 토큰 상한(글자 수 기반 근사, 기본 ${def}).` });
+const time = (what) => ({ type: 'string', minLength: 1, description: `${what} (ISO 8601, 예: 2026-12-04 또는 2026-12-04T09:30:00Z)` });
+const idRef = {
+  oneOf: [
+    { type: 'integer', minimum: 1 },
+    { type: 'string', pattern: '^\\$[A-Za-z0-9_-]{1,32}$' },
+  ],
+  description: '항목 id, 또는 같은 호출의 앞 연산이 ref 로 붙인 이름 "$이름"',
+};
+const events = { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 50, description: '출처 원문 id 목록. 생략하면 이 호출의 event(있다면)를 출처로 쓴다.' };
+const reason = { type: 'string', minLength: 1, maxLength: LIMITS.reason, description: '연산 이유(궤적에 남는다)' };
+const ref = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$', description: '이 호출 안에서 뒤 연산이 "$이름"으로 가리킬 이름' };
+const kind = { type: 'string', enum: KINDS, description: 'constraint(지켜야 할 제약) goal(목표) decision(결정) preference(선호) fact(사실) intent(의도) question(미해결 질문)' };
+const certainty = { type: 'string', enum: CERTAINTIES, description: 'confirmed = 사용자가 명시적으로 말하거나 확인함. inferred = 에이전트가 추론함(사용자 확인 전).' };
+const subject = { type: 'string', minLength: 1, maxLength: LIMITS.subject, description: '짧은 주제(검색 키). 예: "결제 방식"' };
+const body = { type: 'string', minLength: 1, maxLength: LIMITS.body, description: '내용. 조건·이유·예외까지 한두 문장으로' };
+const eventInput = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['role', 'text'],
+  properties: {
+    role: { type: 'string', enum: ROLES },
+    text: { type: 'string', minLength: 1, maxLength: LIMITS.text },
+    session: { type: 'string', minLength: 1, maxLength: LIMITS.session },
+  },
+};
+
+const opSchemas = [
+  {
+    type: 'object', additionalProperties: false, required: ['op', 'kind', 'subject', 'body', 'certainty'],
+    properties: { op: { const: 'ADD', description: '새 항목 추가' }, kind, subject, body, certainty, branch: branchName, ref, reason, events },
+  },
+  {
+    type: 'object', additionalProperties: false, required: ['op', 'id', 'certainty'],
+    properties: { op: { const: 'UPDATE', description: '내용 정정·변경: 새 버전을 만들고 같은 분기의 이전 버전은 superseded. main 항목에 분기 이름을 주면 그 분기 안에서만 대체' }, id: idRef, kind, subject, body, certainty, branch: branchName, ref, reason, events },
+  },
+  {
+    type: 'object', additionalProperties: false, required: ['op', 'id'],
+    properties: { op: { const: 'CONFIRM', description: '추론(inferred) 항목을 사용자가 확인함 → confirmed' }, id: idRef, reason, events },
+  },
+  {
+    type: 'object', additionalProperties: false, required: ['op', 'reason'],
+    properties: { op: { const: 'REJECT', description: '항목 기각(id) 또는 분기 폐기(branch). reason 필수' }, id: idRef, branch: branchName, reason, events },
+  },
+  {
+    type: 'object', additionalProperties: false, required: ['op', 'from', 'to', 'rel'],
+    properties: { op: { const: 'LINK', description: '항목 간 관계' }, from: idRef, to: idRef, rel: { type: 'string', enum: RELS }, note: { type: 'string', minLength: 1, maxLength: LIMITS.note }, reason, events },
+  },
+  {
+    type: 'object', additionalProperties: false, required: ['op', 'branch'],
+    properties: { op: { const: 'BRANCH', description: 'main 에서 대안 분기 만들기 (v0.1 은 main 에서만 분기)' }, branch: branchName, reason, events },
+  },
+  {
+    type: 'object', additionalProperties: false, required: ['op', 'branch'],
+    properties: { op: { const: 'MERGE', description: '분기의 활성 항목을 main 에 합침. 대체하던 main 항목은 superseded, 분기 항목은 merged' }, branch: branchName, reason, events },
+  },
+];
+
+// ───────────────────────── 출력 보조 ─────────────────────────
+
+const day = (ts) => ts.slice(0, 10);
+const flat = (s) => s.replace(/\s+/g, ' ').trim();
+
+function preview(s, n = BODY_PREVIEW) {
+  const f = flat(s);
+  const chars = [...f];
+  return chars.length > n ? `${chars.slice(0, n).join('')}…` : f;
+}
+
+/** 항목 한 줄 */
+function itemLine(it, { full = false } = {}) {
+  const tags = [it.kind, it.certainty === 'confirmed' ? '확정' : '추론'];
+  if (it.branch !== MAIN) tags.push(`분기 ${it.branch}`);
+  if (it.status !== 'active') tags.push(it.heads?.length ? `${it.status}→${it.heads.map((h) => `#${h}`).join(',')}` : it.status);
+  const src = it.sources?.length ? ` 출처 ${it.sources.map((e) => `ev#${e}`).join(',')};` : '';
+  const text = full ? flat(it.body) : preview(it.body);
+  const more = !full && [...flat(it.body)].length > BODY_PREVIEW ? ` (전문: context_history ${it.id})` : '';
+  return `- #${it.id} [${tags.join('·')}] ${flat(it.subject)}: ${text}${more} (${src} ${day(it.created_at)})`.replace('( ', '(');
+}
+
+/** 원문에서 첫 검색어 주변만 잘라 보여준다 */
+function snippet(textValue, terms) {
+  const f = flat(textValue);
+  const lower = f.toLowerCase();
+  let pos = -1;
+  for (const t of terms) {
+    const p = lower.indexOf(t);
+    if (p >= 0 && (pos < 0 || p < pos)) pos = p;
+  }
+  if (pos < 0 || f.length <= SNIPPET_RADIUS * 2) return preview(f, SNIPPET_RADIUS * 2);
+  const start = Math.max(0, pos - SNIPPET_RADIUS);
+  const end = Math.min(f.length, pos + SNIPPET_RADIUS);
+  return `${start > 0 ? '…' : ''}${f.slice(start, end)}${end < f.length ? '…' : ''}`;
+}
+
+const eventLine = (e, terms) => `- ev#${e.id} [${e.role} ${e.ts.slice(0, 16).replace('T', ' ')}${e.session ? ` ${e.session}` : ''}] ${terms ? snippet(e.text, terms) : preview(e.text, 400)}`;
+
+const KIND_TITLE = { constraint: '제약', goal: '목표', decision: '결정', preference: '선호', fact: '사실', intent: '의도', question: '미해결 질문' };
+
+// ───────────────────────── 렌더링 ─────────────────────────
+
+/** @param {ReturnType<Store['state']>} st @param {number} limit */
+export function renderState(st, limit) {
+  const confirmed = st.items.filter((i) => i.certainty === 'confirmed' && i.kind !== 'question');
+  const inferred = st.items.filter((i) => i.certainty === 'inferred' && i.kind !== 'question');
+  const questions = st.items.filter((i) => i.kind === 'question');
+  const header = [
+    `# 장기 맥락 상태 (bank=${st.bank}, branch=${st.branch}${st.at ? `, at=${st.at}` : ''})`,
+    `활성 항목 ${st.items.length} (확정 ${confirmed.length}, 추론 ${inferred.length}, 질문 ${questions.length}) · 열린 분기 ${st.branches.length} · 답 못 찾은 probe ${st.openProbes.length}`,
+  ];
+  if (st.items.length === 0 && st.branches.length === 0 && st.openProbes.length === 0) {
+    header.push('', '(저장된 상태 없음)');
+  } else {
+    header.push('확정 = 사용자 지시로 따른다. 추론 = 사용자 확인 전이므로 사실로 단정하지 않는다. 근거·과거 이력은 context_recall / context_history.');
+  }
+  return compose({
+    header,
+    budget: limit,
+    footerHint: 'context_recall 로 찾을 것',
+    sections: [
+      { title: '## 확정 (confirmed)', lines: confirmed.map((i) => itemLine(i)), share: 5 },
+      { title: '## 미해결 질문', lines: questions.map((i) => itemLine(i)), share: 1 },
+      { title: '## 추론 (inferred, 확인 필요)', lines: inferred.map((i) => itemLine(i)), share: 2 },
+      { title: '## 열린 분기', lines: st.branches.map((b) => `- ${b.name} (항목 ${b.items}, ${day(b.created_at)})${b.reason ? `: ${preview(b.reason, 120)}` : ''}`), share: 1 },
+      { title: '## 답을 못 찾은 probe', lines: st.openProbes.map((p) => `- p#${p.id} ${preview(p.question, 160)} (${day(p.created_at)})`), share: 1 },
+    ],
+  }).text;
+}
+
+/** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store */
+export function renderRecall(r, depth, limit, store) {
+  const header = [`# 회상: ${JSON.stringify(r.query)} (bank=${r.bank}, 검색어 ${r.terms.join(' ')}${r.since ? `, since ${r.since}` : ''}${r.until ? `, until ${r.until}` : ''})`];
+  const found = r.items.length + r.probes.length + r.events.length;
+  if (found === 0) header.push('', '(일치 없음. 다른 낱말로 다시 찾거나, 끝내 못 찾으면 context_probe 로 질문을 남길 것)');
+  const probeLines = r.probes.flatMap((p) => [
+    `- p#${p.id} 질문: ${preview(p.question, 200)}${p.note ? ` / 메모: ${preview(p.note, 160)}` : ''}`,
+    ...p.items.map((it) => `  → #${it.id} [${it.kind}·${it.status}${it.heads.length ? `→${it.heads.map((h) => `#${h}`).join(',')}` : ''}] ${flat(it.subject)}: ${preview(it.body, 160)}`),
+    ...p.events.map((e) => `  → ev#${e.id} ${preview(e.text, 200)}`),
+    ...(p.items.length + p.events.length === 0 ? ['  → (아직 답을 못 찾음)'] : []),
+  ]);
+  const historyLines = [];
+  if (depth !== 'items') {
+    for (const it of r.items) {
+      if (it.prev_id === null && it.status === 'active') continue;
+      const h = store.history(it.id);
+      historyLines.push(`- #${it.id} 계보: ${h.lineage.map((v) => `#${v.id}(${v.status}${v.branch !== MAIN ? `@${v.branch}` : ''}) ${preview(v.body, 60)}`).join(' → ')}`);
+    }
+  }
+  const rawLines = [];
+  if (depth === 'raw') {
+    const shown = new Set(r.events.map((e) => e.id));
+    rawLines.push(...r.events.map((e) => eventLine(e, r.terms)));
+    for (const it of r.items) {
+      for (const ev of it.sources ?? []) {
+        if (shown.has(ev)) continue;
+        shown.add(ev);
+        rawLines.push(`${eventLine(store.event(ev), r.terms)} (#${it.id} 의 출처)`);
+      }
+    }
+  }
+  return compose({
+    header,
+    budget: limit,
+    footerHint: 'budget 을 늘리거나 질의를 좁힐 것',
+    sections: [
+      { title: '## 상태 항목', lines: r.items.map((i) => itemLine(i)), share: 4 },
+      { title: '## probe (전에 답하지 못한 질문과 답이 있던 곳)', lines: probeLines, share: 2 },
+      { title: '## 변경 이력', lines: historyLines, share: 1 },
+      { title: '## 원문', lines: rawLines, share: 4 },
+    ],
+  }).text;
+}
+
+/** @param {ReturnType<Store['history']>} h @param {number} limit */
+export function renderHistory(h, limit) {
+  const header = [`# 변경 궤적: #${h.id} (bank=${h.bank}, 계보 ${h.lineage.length}개 버전)`];
+  const opLine = (o) => {
+    const d = o.detail;
+    const what =
+      o.op === 'UPDATE' ? `#${o.from_item_id} → #${o.item_id}${o.branch !== MAIN ? ` (분기 ${o.branch})` : ''}` :
+      o.op === 'LINK' ? `#${d.from} -${d.rel}-> #${d.to}` :
+      o.op === 'MERGE' ? `분기 ${o.branch} → main` :
+      o.op === 'REJECT' && d.abandoned ? `분기 ${d.abandoned} 폐기` :
+      `#${o.item_id}`;
+    return `- ${o.ts.slice(0, 16).replace('T', ' ')} ${o.op} ${what}${o.reason ? ` — ${preview(o.reason, 160)}` : ''}${o.sources.length ? ` (출처 ${o.sources.map((e) => `ev#${e}`).join(',')})` : ''}`;
+  };
+  return compose({
+    header,
+    budget: limit,
+    footerHint: 'budget 을 늘릴 것',
+    sections: [
+      { title: '## 버전 (PREV → NEXT)', lines: h.lineage.map((v) => itemLine(v, { full: true }) + (v.prev_id ? ` ← #${v.prev_id}` : '')), share: 4 },
+      { title: '## 연산', lines: h.ops.map(opLine), share: 3 },
+      { title: '## 관계', lines: h.links.map((l) => `- #${l.from_id}(${l.from_status}) ${flat(l.from_subject)} -${l.rel}-> #${l.to_id}(${l.to_status}) ${flat(l.to_subject)}${l.note ? ` — ${preview(l.note, 120)}` : ''}`), share: 1 },
+      { title: '## 이 계보를 가리키는 probe', lines: h.probes.map((p) => `- p#${p.id} ${preview(p.question, 160)}`), share: 1 },
+      { title: '## 출처 원문', lines: h.events.map((e) => eventLine(e)), share: 3 },
+    ],
+  }).text;
+}
+
+/** @param {ReturnType<Store['diff']>} d @param {number} limit */
+export function renderDiff(d, limit) {
+  const header = [`# 상태 차이 (bank=${d.bank}, branch=${d.branch}) ${d.from} → ${d.to}`, `추가 ${d.added.length} · 빠짐 ${d.removed.length} · 확정 변화 ${d.certaintyChanged.length}`];
+  return compose({
+    header,
+    budget: limit,
+    footerHint: '기간을 좁힐 것',
+    sections: [
+      { title: '## 추가됨', lines: d.added.map((i) => itemLine(i) + (i.replaces.length ? ` (이전 버전 ${i.replaces.map((x) => `#${x}`).join(',')})` : '')), share: 3 },
+      { title: '## 빠짐', lines: d.removed.map((i) => `${itemLine(i)} → 지금 ${i.statusNow}`), share: 2 },
+      { title: '## 확정도 변화', lines: d.certaintyChanged.map((i) => itemLine(i)), share: 1 },
+    ],
+  }).text;
+}
+
+// ───────────────────────── 도구 ─────────────────────────
+
+/**
+ * @typedef {{store: (bank?: string) => Store}} Ctx
+ * @typedef {{name: string, title: string, description: string, readOnly: boolean, inputSchema: Record<string, any>, run: (args: any, ctx: Ctx) => {data: any, text: string}}} Tool
+ */
+
+/** @type {Tool[]} */
+export const TOOLS = [
+  {
+    name: 'context_state',
+    title: '현재 이해 상태',
+    readOnly: true,
+    description:
+      '세션 시작이나 작업 전환 때 부른다. 현재 이해 상태(확정 지시·결정·제약 우선, 추론 항목은 따로 표시, 미해결 질문, 열린 분기, 답 못 찾은 probe)를 토큰 예산 안에서 돌려준다. at 을 주면 그 시점의 상태(STATE at).',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: { bank, branch: branchName, at: time('이 시점의 상태를 본다'), budget: budget(DEFAULT_STATE_BUDGET) },
+    },
+    run(a, ctx) {
+      const st = ctx.store(a.bank).state({ branch: a.branch ?? MAIN, at: a.at });
+      return { data: st, text: renderState(st, checkBudget(a.budget ?? DEFAULT_STATE_BUDGET)) };
+    },
+  },
+  {
+    name: 'context_apply',
+    title: '상태 연산 적용',
+    readOnly: false,
+    description:
+      '대화에서 결정·제약·정정·선호·목표·미해결 질문이 생기면 부른다. 상태 연산(ADD/UPDATE/CONFIRM/REJECT/LINK/BRANCH/MERGE) 여러 개를 한 트랜잭션으로 적용하며, 하나라도 실패하면 아무것도 반영되지 않는다. 사용자가 직접 말한 것은 certainty=confirmed, 에이전트가 짐작한 것은 inferred. event 를 주면 근거 발언을 원문으로 함께 남기고 출처로 연결한다. 같은 호출 안에서 ADD 에 ref 를 붙이면 뒤 연산에서 "$ref" 로 가리킬 수 있다.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['ops'],
+      properties: {
+        bank,
+        ops: { type: 'array', minItems: 1, maxItems: 50, items: { oneOf: opSchemas } },
+        event: { ...eventInput, description: '근거가 된 발언(원문). 같은 트랜잭션에 기록되고, events 를 따로 주지 않은 연산의 출처가 된다.' },
+      },
+    },
+    run(a, ctx) {
+      const r = ctx.store(a.bank).apply({ ops: a.ops, event: a.event });
+      const lines = r.results.map((x) => {
+        switch (x.op) {
+          case 'ADD': return `- ADD → #${x.item}`;
+          case 'UPDATE': return `- UPDATE #${x.from} → #${x.item}${x.superseded ? ` (#${x.from} superseded)` : ' (분기 안에서만 대체)'}`;
+          case 'CONFIRM': return `- CONFIRM #${x.item} → confirmed`;
+          case 'REJECT': return x.branch ? `- REJECT 분기 ${x.branch} 폐기 (항목 ${x.rejectedItems.length}개 rejected)` : `- REJECT #${x.item} → rejected`;
+          case 'LINK': return `- LINK #${x.from} -${x.rel}-> #${x.to}`;
+          case 'BRANCH': return `- BRANCH ${x.branch} (base ${x.base})`;
+          case 'MERGE': return `- MERGE ${x.branch} → main: ${x.items.map((m) => `#${m.from}→#${m.to}`).join(', ') || '(항목 없음)'}${x.superseded.length ? `; superseded ${x.superseded.map((i) => `#${i}`).join(',')}` : ''}`;
+        }
+        throw new Error(`알 수 없는 결과 ${JSON.stringify(x)}`);
+      });
+      return { data: r, text: [`적용됨 (연산 ${r.results.length}개, 원자적)${r.event ? `, 원문 ev#${r.event} 기록` : ''}`, ...lines].join('\n') };
+    },
+  },
+  {
+    name: 'context_log',
+    title: '원문 기록',
+    readOnly: false,
+    description: '나중에 검증·복원할 원문(사용자 발언, 도구 결과 요지 등)을 append-only 로 남긴다. 상태를 바꾸지 않는다. 상태 변경과 함께라면 context_apply 의 event 를 쓰는 편이 한 번에 끝난다.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['role', 'text'],
+      properties: { bank, role: { type: 'string', enum: ROLES }, text: { type: 'string', minLength: 1, maxLength: LIMITS.text }, session: { type: 'string', minLength: 1, maxLength: LIMITS.session } },
+    },
+    run(a, ctx) {
+      const e = ctx.store(a.bank).log({ role: a.role, text: a.text, session: a.session });
+      return { data: e, text: `원문 ev#${e.id} 기록 (${e.ts})` };
+    },
+  },
+  {
+    name: 'context_recall',
+    title: '회상 검색',
+    readOnly: true,
+    description:
+      '현재 상태만으로 답할 수 없을 때 부른다(FIND). 상태 항목(과거 버전 포함)·probe·원문을 어휘로 검색해 출처 id 와 함께 돌려준다. 한국어 조사가 붙은 낱말도 찾는다. 의미(임베딩) 검색은 아니므로 못 찾으면 다른 낱말로 다시 시도한다. depth: items(항목 요약만) < history(+변경 이력) < raw(+원문 발췌, 기본).',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['query'],
+      properties: {
+        bank,
+        query: { type: 'string', minLength: 1, maxLength: 500 },
+        since: time('이 시각 이후'),
+        until: time('이 시각 이전'),
+        status: { type: 'string', enum: ['active', 'all'], description: 'all(기본) = 대체·기각된 과거 버전도 표시, active = 현재 항목만' },
+        depth: { type: 'string', enum: ['items', 'history', 'raw'] },
+        limit: { type: 'integer', minimum: 1, maximum: 50, description: '종류(항목·probe·원문)별 최대 건수, 기본 8' },
+        budget: budget(DEFAULT_RECALL_BUDGET),
+      },
+    },
+    run(a, ctx) {
+      const store = ctx.store(a.bank);
+      const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8 });
+      return { data: r, text: renderRecall(r, a.depth ?? 'raw', checkBudget(a.budget ?? DEFAULT_RECALL_BUDGET), store) };
+    },
+  },
+  {
+    name: 'context_history',
+    title: '변경 궤적',
+    readOnly: true,
+    description: '한 항목의 모든 버전(PREV/NEXT), 그 항목에 적용된 연산과 이유, 관계(LINK), 가리키는 probe, 출처 원문을 돌려준다. "왜 바뀌었나", "전에는 뭐였나"에 쓴다.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['id'],
+      properties: { bank, id: { type: 'integer', minimum: 1 }, budget: budget(DEFAULT_HISTORY_BUDGET) },
+    },
+    run(a, ctx) {
+      const h = ctx.store(a.bank).history(a.id);
+      return { data: h, text: renderHistory(h, checkBudget(a.budget ?? DEFAULT_HISTORY_BUDGET)) };
+    },
+  },
+  {
+    name: 'context_probe',
+    title: '실패 질문 등록',
+    readOnly: false,
+    description:
+      '실패 우선 색인. 현재 상태(context_state)만으로 답하지 못했거나 틀렸던 질문을 남긴다. 답이 실제로 있던 항목(items)·원문(events)을 함께 연결하면 다음에 비슷한 질문이 context_recall 에서 그곳을 바로 가리킨다. 답을 아직 못 찾았으면 연결 없이 남기고, 나중에 id 와 함께 items/events 를 추가한다.',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        bank,
+        id: { type: 'integer', minimum: 1, description: '기존 probe 에 연결을 추가할 때' },
+        question: { type: 'string', minLength: 1, maxLength: LIMITS.question },
+        note: { type: 'string', minLength: 1, maxLength: LIMITS.note, description: '왜 못 답했는지(무엇이 상태에서 빠졌는지)' },
+        items: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 20 },
+        events: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 20 },
+      },
+    },
+    run(a, ctx) {
+      if (a.id === undefined && a.question === undefined) throw new AlcError('INVALID_INPUT', '새 probe 에는 question 이 필요함 (기존 probe 에 연결을 더하려면 id)');
+      const p = ctx.store(a.bank).probe({ id: a.id, question: a.question, note: a.note, items: a.items, events: a.events });
+      const links = [...p.items.map((i) => `#${i.id}`), ...p.events.map((e) => `ev#${e.id}`)];
+      return { data: p, text: `probe p#${p.id} ${a.id === undefined ? '등록' : '연결 추가'}: ${preview(p.question, 160)} → ${links.length ? links.join(', ') : '(연결 없음: 답을 찾으면 id 와 함께 items/events 추가)'}` };
+    },
+  },
+  {
+    name: 'context_diff',
+    title: '상태 차이',
+    readOnly: true,
+    description: '두 시점 사이에 상태가 어떻게 바뀌었는지(DIFF): 추가된 항목(이전 버전 표시), 빠진 항목(지금 상태), 확정도 변화. to 를 생략하면 지금까지.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['from'],
+      properties: { bank, from: time('시작 시점'), to: time('끝 시점(생략하면 지금)'), branch: branchName, budget: budget(DEFAULT_STATE_BUDGET) },
+    },
+    run(a, ctx) {
+      const d = ctx.store(a.bank).diff({ from: a.from, to: a.to, branch: a.branch ?? MAIN });
+      return { data: d, text: renderDiff(d, checkBudget(a.budget ?? DEFAULT_STATE_BUDGET)) };
+    },
+  },
+];
+
+const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
+
+/** @param {string} name */
+export function hasTool(name) {
+  return BY_NAME.has(name);
+}
+
+/**
+ * 입력을 스키마로 검증하고 도구를 실행한다. 검증 실패는 AlcError(INVALID_INPUT).
+ * @param {string} name @param {unknown} args @param {Ctx} ctx
+ */
+export function runTool(name, args, ctx) {
+  const tool = BY_NAME.get(name);
+  if (!tool) throw new AlcError('NOT_FOUND', `도구 ${name} 가 없음`);
+  const input = args ?? {};
+  const errors = validate(tool.inputSchema, input);
+  if (errors.length) throw new AlcError('INVALID_INPUT', `입력 검증 실패:\n${errors.map((e) => `  ${e}`).join('\n')}`);
+  return tool.run(input, ctx);
+}
+
+/** MCP tools/list 형식 */
+export function toolList() {
+  return TOOLS.map((t) => ({
+    name: t.name,
+    title: t.title,
+    description: t.description,
+    inputSchema: t.inputSchema,
+    annotations: { title: t.title, readOnlyHint: t.readOnly, destructiveHint: false, idempotentHint: t.readOnly, openWorldHint: false },
+  }));
+}

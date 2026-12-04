@@ -1,0 +1,92 @@
+// CLI 와 입력 검증
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { test } from 'node:test';
+import { bankFile, resolveHome, validateName } from '../src/paths.mjs';
+import { validate } from '../src/schema.mjs';
+import { ROOT, tmpHome } from './helpers.mjs';
+
+function alc(home, args, input) {
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+test('doctor 통과', (t) => {
+  const r = alc(tmpHome(t), ['doctor']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.out, /\[통과\] FTS5 trigram/);
+  assert.match(r.out, /모두 통과/);
+  assert.doesNotMatch(r.err, /ExperimentalWarning/);
+});
+
+test('apply → state → recall → history (훅용 state 출력 포함)', (t) => {
+  const home = tmpHome(t);
+  const ops = JSON.stringify([{ op: 'ADD', kind: 'decision', subject: '저장소', body: 'SQLite 를 쓴다', certainty: 'confirmed' }]);
+  const a = alc(home, ['apply', '--bank', 'p1', '--ops', ops, '--event-role', 'user', '--event-text', 'SQLite 로 하자']);
+  assert.equal(a.code, 0, a.err);
+  assert.match(a.out, /ADD → #1/);
+  const viaStdin = alc(home, ['apply', '--bank', 'p1', '--ops', '-'], JSON.stringify([{ op: 'UPDATE', id: 1, body: 'SQLite + WAL', certainty: 'confirmed' }]));
+  assert.equal(viaStdin.code, 0, viaStdin.err);
+  const s = alc(home, ['state', '--bank', 'p1', '--budget', '1500']);
+  assert.equal(s.code, 0, s.err);
+  assert.match(s.out, /^# 장기 맥락 상태 \(bank=p1, branch=main\)/);
+  assert.match(s.out, /#2 \[decision·확정\] 저장소: SQLite \+ WAL/);
+  const j = JSON.parse(alc(home, ['state', '--bank', 'p1', '--json']).out);
+  assert.equal(j.items[0].id, 2);
+  const r = alc(home, ['recall', '--bank', 'p1', 'sqlite를']);
+  assert.match(r.out, /#2 \[decision/);
+  assert.match(r.out, /ev#1/);
+  const h = alc(home, ['history', '--bank', 'p1', '2']);
+  assert.match(h.out, /#1 .*superseded/);
+  assert.match(alc(home, ['banks']).out, /p1/);
+});
+
+test('잘못된 입력은 0 아닌 종료 코드와 명확한 오류', (t) => {
+  const home = tmpHome(t);
+  const cases = [
+    [['state', '--bank', 'Bad Name'], /\$\.bank: 형식/],
+    [['state', '--budget', 'abc'], /--budget 는 정수/],
+    [['state', '--nope'], /Unknown option|INVALID_INPUT/],
+    [['apply', '--ops', '{oops'], /JSON 해석 실패/],
+    [['apply', '--ops', '[]'], /최소 1개/],
+    [['recall'], /질의를 줄 것/],
+    [['history', 'x'], /정수/],
+    [['frobnicate'], /알 수 없는 명령/],
+  ];
+  for (const [args, re] of cases) {
+    const r = alc(home, args);
+    assert.notEqual(r.code, 0, `${args.join(' ')} 는 실패해야 함`);
+    assert.match(r.err, re, `${args.join(' ')}: ${r.err}`);
+  }
+  const rel = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), 'state'], { env: { ...process.env, ALC_HOME: 'relative/dir' }, encoding: 'utf8' });
+  assert.notEqual(rel.status, 0);
+  assert.match(rel.stderr, /절대 경로/);
+});
+
+test('뱅크·분기 이름 검증', () => {
+  for (const ok of ['default', 'my-project', 'a', 'proj_1.v2']) assert.equal(validateName('bank', ok), ok);
+  for (const bad of ['', 'My', '../x', 'a/b', 'a\\b', '.hidden', 'con', 'nul.db', 'x.', 'a'.repeat(65), 'with space', '한글']) {
+    assert.throws(() => validateName('bank', bad), /이름/, JSON.stringify(bad));
+  }
+  assert.ok(bankFile('/home/x', 'p').endsWith(path.join('banks', 'p.db')));
+  assert.throws(() => resolveHome({ ALC_HOME: '' }), /빈 문자열/);
+  assert.throws(() => resolveHome({ ALC_HOME: 'rel' }), /절대 경로/);
+});
+
+test('스키마 검증기', () => {
+  const s = {
+    type: 'object', additionalProperties: false, required: ['a'],
+    properties: { a: { type: 'integer', minimum: 1 }, b: { type: 'string', enum: ['x', 'y'] }, c: { type: 'array', items: { type: 'string', maxLength: 2 } } },
+  };
+  assert.deepEqual(validate(s, { a: 1, b: 'x', c: ['ab'] }), []);
+  assert.equal(validate(s, {}).length, 1);
+  assert.match(validate(s, { a: 0 })[0], /1 이상/);
+  assert.match(validate(s, { a: 1.5 })[0], /integer/);
+  assert.match(validate(s, { a: 1, b: 'z' })[0], /"x" \| "y"/);
+  assert.match(validate(s, { a: 1, c: ['abc'] })[0], /\$\.c\[0\]: 최대 2자/);
+  assert.match(validate(s, { a: 1, d: 1 })[0], /알 수 없는 속성/);
+  assert.throws(() => validate({ type: 'object', format: 'x' }, {}), /지원하지 않는 키워드/);
+});

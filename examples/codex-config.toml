@@ -1,0 +1,8 @@
+# Codex CLI 설정(~/.codex/config.toml)에 추가하는 예.
+# 형식은 Codex 문서에서 다시 확인할 것 (이 저장소에서 Codex 로 직접 시험하지 않았다).
+
+[mcp_servers.agent-longterm-context]
+command = "node"
+args = ["/ABSOLUTE/PATH/agent-longterm-context/src/mcp.mjs", "--bank", "my-project"]
+# 저장 위치를 바꾸려면:
+# env = { ALC_HOME = "/ABSOLUTE/PATH/to/store" }

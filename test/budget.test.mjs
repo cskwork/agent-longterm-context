@@ -1,0 +1,57 @@
+// 토큰 예산 자르기
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { runTool } from '../src/tools.mjs';
+import { compose, estimateTokens } from '../src/tokens.mjs';
+import { add, toolCtx } from './helpers.mjs';
+
+test('근사 토큰: ASCII 4글자 ≈ 1, 한글 1글자 ≈ 1', () => {
+  assert.equal(estimateTokens('abcd'), 1);
+  assert.equal(estimateTokens('abcde'), 2);
+  assert.equal(estimateTokens('한글'), 2);
+  assert.equal(estimateTokens('ab한'), 2);
+  assert.equal(estimateTokens(''), 0);
+});
+
+test('compose: 예산을 넘지 않고, 넘친 줄 수를 생략 표시로 남긴다', () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `- 항목 ${i} ${'가'.repeat(30)}`);
+  const r = compose({ header: ['# 머리'], sections: [{ title: '## 목록', lines, share: 1 }], budget: 300, footerHint: '더 보려면 검색' });
+  assert.ok(r.usedTokens <= 300, `사용 ${r.usedTokens}`);
+  assert.ok(estimateTokens(r.text) <= 300);
+  assert.ok(r.omitted > 0);
+  assert.match(r.text, /생략: 목록 \d+건/);
+  assert.ok(r.text.includes('- 항목 0 '), '우선순위가 높은(앞) 줄부터 싣는다');
+});
+
+test('compose: 뒤 섹션도 몫을 받는다 (앞 섹션이 예산을 다 먹지 않음)', () => {
+  const many = Array.from({ length: 200 }, (_, i) => `- a${i} ${'x'.repeat(80)}`);
+  const r = compose({ header: ['#'], sections: [{ title: '## A', lines: many, share: 1 }, { title: '## B', lines: ['- 원문 한 줄'], share: 1 }], budget: 400, footerHint: '' });
+  assert.ok(r.text.includes('- 원문 한 줄'));
+});
+
+test('context_state: 예산이 작으면 확정 항목부터 싣고 나머지는 생략 표시', (t) => {
+  const ctx = toolCtx(t);
+  const ops = [];
+  for (let i = 0; i < 40; i++) ops.push(add(`결정 ${i}`, `내용 ${'나'.repeat(40)} ${i}`));
+  for (let i = 0; i < 10; i++) ops.push(add(`추론 ${i}`, `짐작 ${i}`, { kind: 'intent', certainty: 'inferred' }));
+  runTool('context_apply', { ops }, ctx);
+  const small = runTool('context_state', { budget: 400 }, ctx).text;
+  const big = runTool('context_state', { budget: 20000 }, ctx).text;
+  assert.ok(estimateTokens(small) <= 400, `small ${estimateTokens(small)}`);
+  assert.match(small, /생략/);
+  assert.match(small, /## 확정/);
+  assert.doesNotMatch(big, /생략/);
+  assert.equal((big.match(/^- #/gm) ?? []).length, 50);
+  assert.throws(() => runTool('context_state', { budget: 10 }, ctx), /budget|100 이상/);
+});
+
+test('context_recall: 예산 안에서 항목·원문을 모두 싣는다', (t) => {
+  const ctx = toolCtx(t);
+  for (let i = 0; i < 30; i++) runTool('context_log', { role: 'user', text: `배포 일정 논의 ${i}: ${'다'.repeat(100)}` }, ctx);
+  runTool('context_apply', { ops: [add('배포', '목요일 배포')] }, ctx);
+  const text = runTool('context_recall', { query: '배포', budget: 500, limit: 30 }, ctx).text;
+  assert.ok(estimateTokens(text) <= 500, `${estimateTokens(text)}`);
+  assert.match(text, /## 상태 항목/);
+  assert.match(text, /## 원문/);
+  assert.match(text, /생략/);
+});

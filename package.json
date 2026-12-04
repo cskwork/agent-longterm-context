@@ -1,0 +1,38 @@
+{
+  "name": "agent-longterm-context",
+  "version": "0.1.0",
+  "description": "AI 에이전트용 장기 맥락 저장소: 현재 이해 상태를 명시적 상태 연산으로 이월하고 원문은 검증·복원용으로 보존한다 (MCP 서버 + CLI, 외부 의존성 0).",
+  "type": "module",
+  "license": "MIT",
+  "author": "kimseungdae",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "alc": "bin/alc.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    "examples",
+    "docs",
+    "AGENTS.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test --test-reporter=spec test/*.test.mjs",
+    "doctor": "node bin/alc.mjs doctor",
+    "mcp": "node src/mcp.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "agent",
+    "memory",
+    "long-term-memory",
+    "context",
+    "sqlite"
+  ],
+  "dependencies": {}
+}

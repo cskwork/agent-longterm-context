@@ -1,0 +1,879 @@
+// 저장 계층.
+//
+// C_t = f(C_(t-1), ΔH_t): 상태 항목(items)에 명시적 상태 연산(ops)으로 변경분만 반영한다.
+// 원문(events)은 append-only 로 보존해 검증·복원에 쓴다.
+//
+// 표 구성
+//   events        원문 로그 (수정·삭제 금지 트리거)
+//   items         상태 항목. 내용(subject/body/kind)은 바뀌지 않는다. 내용을 바꾸는 UPDATE 는
+//                 새 행(prev_id = 이전 행)을 만들고 이전 행을 superseded 로 돌린다.
+//                 행에서 바뀌는 것은 status 와 certainty 뿐이며, 그 변화는 item_changes 에 남는다.
+//   ops           모든 상태 연산 기록 = 궤적 (수정·삭제 금지 트리거)
+//   op_sources    연산의 출처 원문 event id
+//   item_changes  항목 status·certainty 변화 이력 (과거 시점 상태 복원에 씀)
+//   links         항목 간 관계
+//   branches      분기
+//   probes        압축된 상태로 답하지 못한 질문 + probe_targets(답이 실제로 있던 항목·원문)
+
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from './sqlite.mjs';
+import { AlcError } from './errors.mjs';
+import { bankFile, validateName } from './paths.mjs';
+import { countMatches, ftsPhrase, likePattern, queryTerms, usesTrigram } from './search.mjs';
+
+export const KINDS = ['constraint', 'goal', 'decision', 'preference', 'fact', 'intent', 'question'];
+export const CERTAINTIES = ['confirmed', 'inferred'];
+export const STATUSES = ['active', 'rejected', 'superseded', 'merged'];
+export const ROLES = ['user', 'agent', 'tool', 'system', 'note'];
+export const RELS = ['causes', 'depends_on', 'supports', 'contradicts', 'related'];
+export const OPS = ['ADD', 'UPDATE', 'CONFIRM', 'REJECT', 'LINK', 'BRANCH', 'MERGE'];
+export const MAIN = 'main';
+
+export const LIMITS = { subject: 200, body: 4000, text: 20000, reason: 1000, question: 1000, note: 2000, session: 200, ref: 32 };
+const SCHEMA_VERSION = 1;
+/** 검색어 하나당 모으는 후보 수 상한 */
+export const CANDIDATES_PER_TERM = 1000;
+const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+const q = (list) => list.map((x) => `'${x}'`).join(',');
+
+const DDL = `
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  ts TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN (${q(ROLES)})),
+  session TEXT,
+  text TEXT NOT NULL
+);
+CREATE INDEX events_ts ON events(ts);
+CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events 는 append-only'); END;
+CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events 는 append-only'); END;
+CREATE VIRTUAL TABLE events_fts USING fts5(text, tokenize = 'trigram');
+
+CREATE TABLE branches (
+  name TEXT PRIMARY KEY,
+  base TEXT REFERENCES branches(name),
+  status TEXT NOT NULL CHECK (status IN ('open', 'merged', 'abandoned')),
+  reason TEXT,
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+
+CREATE TABLE items (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN (${q(KINDS)})),
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  certainty TEXT NOT NULL CHECK (certainty IN (${q(CERTAINTIES)})),
+  status TEXT NOT NULL CHECK (status IN (${q(STATUSES)})),
+  branch TEXT NOT NULL REFERENCES branches(name),
+  prev_id INTEGER REFERENCES items(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_op INTEGER REFERENCES ops(id)
+);
+CREATE INDEX items_status ON items(status, branch);
+CREATE INDEX items_prev ON items(prev_id);
+CREATE VIRTUAL TABLE items_fts USING fts5(subject, body, tokenize = 'trigram');
+
+CREATE TABLE ops (
+  id INTEGER PRIMARY KEY,
+  batch TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN (${q(OPS)})),
+  item_id INTEGER REFERENCES items(id),
+  from_item_id INTEGER REFERENCES items(id),
+  branch TEXT,
+  reason TEXT,
+  detail TEXT NOT NULL
+);
+CREATE INDEX ops_item ON ops(item_id);
+CREATE INDEX ops_from ON ops(from_item_id);
+CREATE TRIGGER ops_no_update BEFORE UPDATE ON ops BEGIN SELECT RAISE(ABORT, 'ops 는 append-only'); END;
+CREATE TRIGGER ops_no_delete BEFORE DELETE ON ops BEGIN SELECT RAISE(ABORT, 'ops 는 append-only'); END;
+
+CREATE TABLE op_sources (
+  op_id INTEGER NOT NULL REFERENCES ops(id),
+  event_id INTEGER NOT NULL REFERENCES events(id),
+  PRIMARY KEY (op_id, event_id)
+);
+
+CREATE TABLE item_changes (
+  id INTEGER PRIMARY KEY,
+  op_id INTEGER NOT NULL REFERENCES ops(id),
+  item_id INTEGER NOT NULL REFERENCES items(id),
+  field TEXT NOT NULL CHECK (field IN ('status', 'certainty')),
+  old TEXT NOT NULL,
+  new TEXT NOT NULL,
+  ts TEXT NOT NULL
+);
+CREATE INDEX item_changes_item ON item_changes(item_id);
+
+CREATE TABLE links (
+  id INTEGER PRIMARY KEY,
+  from_id INTEGER NOT NULL REFERENCES items(id),
+  to_id INTEGER NOT NULL REFERENCES items(id),
+  rel TEXT NOT NULL CHECK (rel IN (${q(RELS)})),
+  note TEXT,
+  created_at TEXT NOT NULL,
+  op_id INTEGER NOT NULL REFERENCES ops(id),
+  UNIQUE (from_id, to_id, rel),
+  CHECK (from_id <> to_id)
+);
+
+CREATE TABLE probes (
+  id INTEGER PRIMARY KEY,
+  question TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE probes_fts USING fts5(question, note, tokenize = 'trigram');
+CREATE TABLE probe_targets (
+  id INTEGER PRIMARY KEY,
+  probe_id INTEGER NOT NULL REFERENCES probes(id),
+  item_id INTEGER REFERENCES items(id),
+  event_id INTEGER REFERENCES events(id),
+  created_at TEXT NOT NULL,
+  CHECK ((item_id IS NULL) <> (event_id IS NULL))
+);
+CREATE UNIQUE INDEX probe_targets_item ON probe_targets(probe_id, item_id) WHERE item_id IS NOT NULL;
+CREATE UNIQUE INDEX probe_targets_event ON probe_targets(probe_id, event_id) WHERE event_id IS NOT NULL;
+`;
+
+/** sqlite 행(null prototype)을 보통 객체로 */
+const plain = (row) => ({ ...row });
+
+/** @param {string} field @param {unknown} v @param {string[]} allowed */
+function oneOfValues(field, v, allowed) {
+  if (typeof v !== 'string' || !allowed.includes(v)) {
+    throw new AlcError('INVALID_INPUT', `${field} 는 ${allowed.join(' | ')} 중 하나여야 함: ${JSON.stringify(v)}`);
+  }
+  return v;
+}
+
+/** @param {string} field @param {unknown} v @param {number} max */
+function text(field, v, max) {
+  if (typeof v !== 'string' || v.trim() === '') throw new AlcError('INVALID_INPUT', `${field} 는 비어 있지 않은 문자열이어야 함`);
+  const len = [...v].length;
+  if (len > max) throw new AlcError('INVALID_INPUT', `${field} 가 ${len}자임. 최대 ${max}자`);
+  return v;
+}
+
+/** @param {string} field @param {unknown} v @param {number} max */
+function optText(field, v, max) {
+  return v === undefined ? null : text(field, v, max);
+}
+
+/** @param {string} field @param {unknown} v */
+function posInt(field, v) {
+  if (!Number.isInteger(v) || /** @type {number} */ (v) < 1) throw new AlcError('INVALID_INPUT', `${field} 는 1 이상 정수여야 함: ${JSON.stringify(v)}`);
+  return /** @type {number} */ (v);
+}
+
+/** ISO 시각으로 정규화 @param {string} field @param {unknown} v */
+export function isoTime(field, v) {
+  if (typeof v !== 'string' || v.trim() === '') throw new AlcError('INVALID_INPUT', `${field} 는 ISO 8601 시각 문자열이어야 함`);
+  const ms = Date.parse(v);
+  if (Number.isNaN(ms)) throw new AlcError('INVALID_INPUT', `${field} 를 시각으로 읽을 수 없음: ${JSON.stringify(v)} (예: 2026-12-04 또는 2026-12-04T09:30:00Z)`);
+  return new Date(ms).toISOString();
+}
+
+export class Store {
+  /**
+   * @param {{file: string, bank: string, now?: () => string}} o
+   *   file 이 ':memory:' 면 메모리 DB. now 는 시각 공급 함수(테스트용).
+   */
+  constructor({ file, bank, now }) {
+    this.bank = validateName('bank', bank);
+    this.file = file;
+    this.now = now ?? (() => new Date().toISOString());
+    if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+    this.db = new DatabaseSync(file);
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+    if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL;');
+    this.#migrate();
+  }
+
+  /** @param {{home: string, bank: string, now?: () => string}} o */
+  static open({ home, bank, now }) {
+    return new Store({ file: bankFile(home, bank), bank, now });
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  #migrate() {
+    this.tx(() => {
+      const v = /** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version;
+      if (v === SCHEMA_VERSION) return;
+      if (v !== 0) throw new AlcError('CONFIG', `뱅크 ${this.bank} 의 스키마 버전 ${v} 을 이 버전(스키마 ${SCHEMA_VERSION})이 읽을 수 없음`);
+      this.db.exec(DDL);
+      this.db
+        .prepare("INSERT INTO branches (name, base, status, reason, created_at) VALUES (?, NULL, 'open', '기본 분기', ?)")
+        .run(MAIN, '0000-01-01T00:00:00.000Z');
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    });
+  }
+
+  /**
+   * 트랜잭션. fn 이 던지면 전체를 되돌리고 같은 오류를 다시 던진다.
+   * @template T @param {() => T} fn @returns {T}
+   */
+  tx(fn) {
+    this.db.exec('BEGIN IMMEDIATE');
+    let committed = false;
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      committed = true;
+      return result;
+    } finally {
+      if (!committed) this.db.exec('ROLLBACK');
+    }
+  }
+
+  // ───────────────────────── 원문 ─────────────────────────
+
+  /** @param {{role: string, text: string, session?: string}} e */
+  log(e) {
+    return this.tx(() => this.#insertEvent(e));
+  }
+
+  /** @param {{role: string, text: string, session?: string}} e */
+  #insertEvent({ role, text: body, session }) {
+    oneOfValues('role', role, ROLES);
+    text('text', body, LIMITS.text);
+    const sess = optText('session', session, LIMITS.session);
+    const ts = this.now();
+    const id = Number(this.db.prepare('INSERT INTO events (ts, role, session, text) VALUES (?, ?, ?, ?)').run(ts, role, sess, body).lastInsertRowid);
+    this.db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)').run(id, body);
+    return { id, ts, role, session: sess, text: body };
+  }
+
+  /** @param {number} id */
+  event(id) {
+    const row = this.db.prepare('SELECT * FROM events WHERE id = ?').get(posInt('event id', id));
+    if (!row) throw new AlcError('NOT_FOUND', `원문 ev#${id} 가 없음`);
+    return plain(row);
+  }
+
+  // ───────────────────────── 상태 연산 ─────────────────────────
+
+  /**
+   * 상태 연산 여러 개를 한 트랜잭션으로 적용한다. 하나라도 실패하면 전부 되돌린다.
+   * event 를 주면 같은 트랜잭션에서 원문으로 남기고, events 를 따로 주지 않은 연산의 출처로 쓴다.
+   * @param {{ops: object[], event?: {role: string, text: string, session?: string}}} input
+   */
+  apply({ ops, event }) {
+    if (!Array.isArray(ops) || ops.length === 0) throw new AlcError('INVALID_INPUT', 'ops 는 연산 1개 이상인 배열이어야 함');
+    return this.tx(() => {
+      const ctx = { batch: randomUUID(), ts: this.now(), ev: event === undefined ? null : this.#insertEvent(event), refs: new Map() };
+      const results = ops.map((op, i) => {
+        try {
+          return this.#applyOne(/** @type {Record<string, any>} */ (op), ctx);
+        } catch (err) {
+          if (err instanceof Error) err.message = `ops[${i}] ${/** @type {any} */ (op)?.op ?? '?'}: ${err.message} (이 호출의 연산은 하나도 반영되지 않음)`;
+          throw err;
+        }
+      });
+      return { batch: ctx.batch, event: ctx.ev?.id ?? null, results, refs: Object.fromEntries(ctx.refs) };
+    });
+  }
+
+  /** @param {Record<string, any>} op @param {{batch: string, ts: string, ev: {id: number}|null, refs: Map<string, number>}} ctx */
+  #applyOne(op, ctx) {
+    if (op === null || typeof op !== 'object') throw new AlcError('INVALID_INPUT', '연산은 객체여야 함');
+    switch (oneOfValues('op', op.op, OPS)) {
+      case 'ADD':
+        return this.#opAdd(op, ctx);
+      case 'UPDATE':
+        return this.#opUpdate(op, ctx);
+      case 'CONFIRM':
+        return this.#opConfirm(op, ctx);
+      case 'REJECT':
+        return this.#opReject(op, ctx);
+      case 'LINK':
+        return this.#opLink(op, ctx);
+      case 'BRANCH':
+        return this.#opBranch(op, ctx);
+      case 'MERGE':
+        return this.#opMerge(op, ctx);
+    }
+    throw new AlcError('INVALID_INPUT', `알 수 없는 op ${op.op}`);
+  }
+
+  #opAdd(op, ctx) {
+    const kind = oneOfValues('kind', op.kind, KINDS);
+    const certainty = oneOfValues('certainty', op.certainty, CERTAINTIES);
+    const subject = text('subject', op.subject, LIMITS.subject);
+    const body = text('body', op.body, LIMITS.body);
+    const branch = this.#openBranch(op.branch ?? MAIN);
+    const sources = this.#sources(op, ctx);
+    const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: null, ts: ctx.ts });
+    const opId = this.#recordOp(ctx, { op: 'ADD', itemId, branch, reason: op.reason, detail: {}, sources });
+    this.#setCreatedOp(itemId, opId);
+    this.#setRef(ctx, op.ref, itemId);
+    return { op: 'ADD', item: itemId };
+  }
+
+  #opUpdate(op, ctx) {
+    const target = this.#activeItem(this.#resolveId('id', op.id, ctx));
+    const certainty = oneOfValues('certainty', op.certainty, CERTAINTIES);
+    if (op.subject === undefined && op.body === undefined && op.kind === undefined) {
+      throw new AlcError('INVALID_INPUT', 'UPDATE 에 바꿀 내용(subject / body / kind)이 없음. 확정만 하려면 CONFIRM 을 쓸 것');
+    }
+    const kind = op.kind === undefined ? target.kind : oneOfValues('kind', op.kind, KINDS);
+    const subject = op.subject === undefined ? target.subject : text('subject', op.subject, LIMITS.subject);
+    const body = op.body === undefined ? target.body : text('body', op.body, LIMITS.body);
+    const branch = this.#openBranch(op.branch ?? target.branch);
+    if (branch !== target.branch && target.branch !== MAIN) {
+      throw new AlcError('INVALID_INPUT', `분기 ${target.branch} 의 항목 #${target.id} 를 다른 분기(${branch})에서 바꿀 수 없음. 분기 결과를 main 에 넣으려면 MERGE`);
+    }
+    if (branch !== target.branch) {
+      // main 항목을 분기 안에서만 대체한다. 같은 분기에서 이미 대체했다면 그 항목을 UPDATE 해야 한다.
+      const existing = this.#activeOverrides(branch, target.id);
+      if (existing.length > 0) {
+        throw new AlcError('CONFLICT', `분기 ${branch} 에서 #${target.id} 는 이미 #${existing[0]} 로 대체됨. #${existing[0]} 를 UPDATE 할 것`);
+      }
+    }
+    const sources = this.#sources(op, ctx);
+    const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: target.id, ts: ctx.ts });
+    const opId = this.#recordOp(ctx, { op: 'UPDATE', itemId, fromItemId: target.id, branch, reason: op.reason, detail: {}, sources });
+    this.#setCreatedOp(itemId, opId);
+    if (branch === target.branch) this.#change(target, 'status', 'superseded', opId, ctx.ts);
+    this.#setRef(ctx, op.ref, itemId);
+    return { op: 'UPDATE', item: itemId, from: target.id, superseded: branch === target.branch };
+  }
+
+  #opConfirm(op, ctx) {
+    const target = this.#activeItem(this.#resolveId('id', op.id, ctx));
+    if (target.certainty === 'confirmed') throw new AlcError('CONFLICT', `#${target.id} 는 이미 confirmed`);
+    const sources = this.#sources(op, ctx);
+    const opId = this.#recordOp(ctx, { op: 'CONFIRM', itemId: target.id, branch: target.branch, reason: op.reason, detail: {}, sources });
+    this.#change(target, 'certainty', 'confirmed', opId, ctx.ts);
+    return { op: 'CONFIRM', item: target.id };
+  }
+
+  #opReject(op, ctx) {
+    const reason = text('reason', op.reason, LIMITS.reason);
+    if ((op.id === undefined) === (op.branch === undefined)) {
+      throw new AlcError('INVALID_INPUT', 'REJECT 에는 id(항목 기각) 또는 branch(분기 폐기) 중 정확히 하나를 줄 것');
+    }
+    const sources = this.#sources(op, ctx);
+    if (op.id !== undefined) {
+      const target = this.#activeItem(this.#resolveId('id', op.id, ctx));
+      const opId = this.#recordOp(ctx, { op: 'REJECT', itemId: target.id, branch: target.branch, reason, detail: {}, sources });
+      this.#change(target, 'status', 'rejected', opId, ctx.ts);
+      return { op: 'REJECT', item: target.id };
+    }
+    const branch = this.#openBranch(op.branch);
+    if (branch === MAIN) throw new AlcError('INVALID_INPUT', 'main 분기는 폐기할 수 없음');
+    const opId = this.#recordOp(ctx, { op: 'REJECT', branch, reason, detail: { abandoned: branch }, sources });
+    const items = this.#activeIn(branch);
+    for (const it of items) this.#change(it, 'status', 'rejected', opId, ctx.ts);
+    this.db.prepare("UPDATE branches SET status = 'abandoned', closed_at = ? WHERE name = ?").run(ctx.ts, branch);
+    return { op: 'REJECT', branch, rejectedItems: items.map((i) => i.id) };
+  }
+
+  #opLink(op, ctx) {
+    const from = this.item(this.#resolveId('from', op.from, ctx));
+    const to = this.item(this.#resolveId('to', op.to, ctx));
+    const rel = oneOfValues('rel', op.rel, RELS);
+    const note = optText('note', op.note, LIMITS.note);
+    if (from.id === to.id) throw new AlcError('INVALID_INPUT', `자기 자신(#${from.id})에게는 LINK 할 수 없음`);
+    const dup = this.db.prepare('SELECT id FROM links WHERE from_id = ? AND to_id = ? AND rel = ?').get(from.id, to.id, rel);
+    if (dup) throw new AlcError('CONFLICT', `#${from.id} -${rel}-> #${to.id} 관계는 이미 있음 (link ${/** @type {any} */ (dup).id})`);
+    const sources = this.#sources(op, ctx);
+    const opId = this.#recordOp(ctx, { op: 'LINK', itemId: from.id, branch: from.branch, reason: op.reason, detail: { from: from.id, to: to.id, rel }, sources });
+    const linkId = Number(
+      this.db.prepare('INSERT INTO links (from_id, to_id, rel, note, created_at, op_id) VALUES (?, ?, ?, ?, ?, ?)').run(from.id, to.id, rel, note, ctx.ts, opId).lastInsertRowid,
+    );
+    return { op: 'LINK', link: linkId, from: from.id, to: to.id, rel };
+  }
+
+  #opBranch(op, ctx) {
+    const name = validateName('branch', op.branch);
+    if (this.db.prepare('SELECT 1 FROM branches WHERE name = ?').get(name)) throw new AlcError('CONFLICT', `분기 ${name} 는 이미 있음`);
+    const reason = optText('reason', op.reason, LIMITS.reason);
+    const sources = this.#sources(op, ctx);
+    this.db.prepare("INSERT INTO branches (name, base, status, reason, created_at) VALUES (?, ?, 'open', ?, ?)").run(name, MAIN, reason, ctx.ts);
+    this.#recordOp(ctx, { op: 'BRANCH', branch: name, reason, detail: { base: MAIN }, sources });
+    return { op: 'BRANCH', branch: name, base: MAIN };
+  }
+
+  #opMerge(op, ctx) {
+    const branch = this.#openBranch(op.branch);
+    if (branch === MAIN) throw new AlcError('INVALID_INPUT', 'main 은 MERGE 대상 분기가 될 수 없음');
+    const items = this.#activeIn(branch);
+    const plan = items.map((it) => ({ it, base: this.#mainAncestor(it) }));
+    const conflicts = plan.filter((p) => p.base !== null && p.base.status !== 'active');
+    if (conflicts.length > 0) {
+      const desc = conflicts.map((p) => `#${p.it.id} 가 대체하려던 main #${p.base.id} 가 이미 ${p.base.status}${this.#headsNote(p.base.id)}`).join('; ');
+      throw new AlcError('CONFLICT', `분기 ${branch} 를 합칠 수 없음: ${desc}. 분기 항목을 REJECT 하거나 main 의 현재 버전 기준으로 다시 정리할 것`);
+    }
+    const sources = this.#sources(op, ctx);
+    const reason = optText('reason', op.reason, LIMITS.reason);
+    /** @type {[number, number][]} */
+    const mapping = [];
+    const superseded = [];
+    const opId = this.#recordOp(ctx, { op: 'MERGE', branch, reason, detail: { into: MAIN, count: items.length }, sources });
+    for (const { it, base } of plan) {
+      if (base !== null) {
+        this.#change(base, 'status', 'superseded', opId, ctx.ts);
+        superseded.push(base.id);
+      }
+      const newId = this.#insertItem({ kind: it.kind, subject: it.subject, body: it.body, certainty: it.certainty, branch: MAIN, prevId: it.id, ts: ctx.ts });
+      this.#setCreatedOp(newId, opId);
+      this.#change(it, 'status', 'merged', opId, ctx.ts);
+      mapping.push([it.id, newId]);
+    }
+    this.db.prepare("UPDATE branches SET status = 'merged', closed_at = ? WHERE name = ?").run(ctx.ts, branch);
+    return { op: 'MERGE', branch, into: MAIN, items: mapping.map(([from, to]) => ({ from, to })), superseded };
+  }
+
+  // ───────────────────────── 연산 보조 ─────────────────────────
+
+  #resolveId(field, v, ctx) {
+    if (typeof v === 'string' && v.startsWith('$')) {
+      const id = ctx.refs.get(v.slice(1));
+      if (id === undefined) throw new AlcError('NOT_FOUND', `${field}: ref ${v} 가 이 호출의 앞 연산에서 정의되지 않음`);
+      return id;
+    }
+    return posInt(field, v);
+  }
+
+  #setRef(ctx, ref, itemId) {
+    if (ref === undefined) return;
+    if (typeof ref !== 'string' || !REF_RE.test(ref)) throw new AlcError('INVALID_INPUT', `ref 는 영문·숫자·_- 1~32자여야 함: ${JSON.stringify(ref)}`);
+    if (ctx.refs.has(ref)) throw new AlcError('CONFLICT', `ref ${ref} 가 이 호출에서 두 번 정의됨`);
+    ctx.refs.set(ref, itemId);
+  }
+
+  /** 연산 출처: op.events 가 있으면 그것, 없으면 같은 호출의 event */
+  #sources(op, ctx) {
+    if (op.events === undefined) return ctx.ev ? [ctx.ev.id] : [];
+    if (!Array.isArray(op.events)) throw new AlcError('INVALID_INPUT', 'events 는 원문 id 배열이어야 함');
+    const ids = op.events.map((e) => posInt('events[]', e));
+    for (const id of ids) if (!this.db.prepare('SELECT 1 FROM events WHERE id = ?').get(id)) throw new AlcError('NOT_FOUND', `출처 원문 ev#${id} 가 없음`);
+    return [...new Set(ids)];
+  }
+
+  #insertItem({ kind, subject, body, certainty, branch, prevId, ts }) {
+    const id = Number(
+      this.db
+        .prepare("INSERT INTO items (kind, subject, body, certainty, status, branch, prev_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)")
+        .run(kind, subject, body, certainty, branch, prevId, ts, ts).lastInsertRowid,
+    );
+    this.db.prepare('INSERT INTO items_fts (rowid, subject, body) VALUES (?, ?, ?)').run(id, subject, body);
+    return id;
+  }
+
+  #setCreatedOp(itemId, opId) {
+    this.db.prepare('UPDATE items SET created_op = ? WHERE id = ?').run(opId, itemId);
+  }
+
+  #recordOp(ctx, { op, itemId = null, fromItemId = null, branch = null, reason, detail, sources }) {
+    const r = reason === undefined || reason === null ? null : text('reason', reason, LIMITS.reason);
+    const opId = Number(
+      this.db
+        .prepare('INSERT INTO ops (batch, ts, op, item_id, from_item_id, branch, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(ctx.batch, ctx.ts, op, itemId, fromItemId, branch, r, JSON.stringify(detail)).lastInsertRowid,
+    );
+    for (const ev of sources) this.db.prepare('INSERT INTO op_sources (op_id, event_id) VALUES (?, ?)').run(opId, ev);
+    return opId;
+  }
+
+  #change(item, field, value, opId, ts) {
+    const old = item[field];
+    this.db.prepare(`UPDATE items SET ${field === 'status' ? 'status' : 'certainty'} = ?, updated_at = ? WHERE id = ?`).run(value, ts, item.id);
+    this.db.prepare('INSERT INTO item_changes (op_id, item_id, field, old, new, ts) VALUES (?, ?, ?, ?, ?, ?)').run(opId, item.id, field, old, value, ts);
+    item[field] = value;
+  }
+
+  /** @param {string} name */
+  #openBranch(name) {
+    validateName('branch', name);
+    const row = /** @type {any} */ (this.db.prepare('SELECT status FROM branches WHERE name = ?').get(name));
+    if (!row) throw new AlcError('NOT_FOUND', `분기 ${name} 가 없음. 먼저 BRANCH 연산으로 만들 것`);
+    if (row.status !== 'open') throw new AlcError('CONFLICT', `분기 ${name} 는 이미 ${row.status} 상태`);
+    return name;
+  }
+
+  #activeIn(branch) {
+    return this.db.prepare("SELECT * FROM items WHERE branch = ? AND status = 'active' ORDER BY id").all(branch).map(plain);
+  }
+
+  /** 분기 안에서 main 항목 targetId 를 (조상 사슬로) 대체하고 있는 활성 항목 id들 */
+  #activeOverrides(branch, targetId) {
+    const prev = this.#prevMap();
+    return this.#activeIn(branch)
+      .filter((it) => this.#ancestors(it.id, prev).includes(targetId))
+      .map((it) => it.id);
+  }
+
+  /** 분기 항목의 조상 중 처음 만나는 main 항목 (없으면 null) */
+  #mainAncestor(item) {
+    let cur = item.prev_id;
+    while (cur !== null) {
+      const row = this.item(cur);
+      if (row.branch === MAIN) return row;
+      cur = row.prev_id;
+    }
+    return null;
+  }
+
+  #prevMap() {
+    /** @type {Map<number, number|null>} */
+    const m = new Map();
+    for (const r of /** @type {any[]} */ (this.db.prepare('SELECT id, prev_id FROM items').all())) m.set(r.id, r.prev_id);
+    return m;
+  }
+
+  #ancestors(id, prev) {
+    const out = [];
+    let cur = prev.get(id) ?? null;
+    while (cur !== null) {
+      out.push(cur);
+      cur = prev.get(cur) ?? null;
+    }
+    return out;
+  }
+
+  // ───────────────────────── 조회 ─────────────────────────
+
+  /** @param {number} id */
+  item(id) {
+    const row = this.db.prepare('SELECT * FROM items WHERE id = ?').get(posInt('item id', id));
+    if (!row) throw new AlcError('NOT_FOUND', `항목 #${id} 가 없음`);
+    return plain(row);
+  }
+
+  #activeItem(id) {
+    const it = this.item(id);
+    if (it.status !== 'active') throw new AlcError('CONFLICT', `항목 #${id} 는 ${it.status} 상태라 바꿀 수 없음${this.#headsNote(id)}`);
+    return it;
+  }
+
+  /** 이 항목에서 이어지는 현재(active) 버전들 */
+  heads(id) {
+    const out = [];
+    const queue = [id];
+    const seen = new Set();
+    while (queue.length) {
+      const cur = /** @type {number} */ (queue.shift());
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const row = this.item(cur);
+      if (row.status === 'active' && cur !== id) out.push(cur);
+      for (const r of /** @type {any[]} */ (this.db.prepare('SELECT id FROM items WHERE prev_id = ?').all(cur))) queue.push(r.id);
+    }
+    return out;
+  }
+
+  #headsNote(id) {
+    const h = this.heads(id);
+    return h.length ? ` (현재 버전: ${h.map((x) => `#${x}`).join(', ')})` : '';
+  }
+
+  /** 항목 id → 출처 원문 id 목록 (생성 연산 + 그 항목을 대상으로 한 연산) */
+  sourcesFor(ids) {
+    /** @type {Map<number, number[]>} */
+    const m = new Map(ids.map((id) => [id, []]));
+    if (ids.length === 0) return m;
+    const rows = /** @type {any[]} */ (
+      this.db
+        .prepare(
+          `SELECT i.id AS item, s.event_id AS ev FROM items i JOIN op_sources s ON s.op_id = i.created_op WHERE i.id IN (SELECT value FROM json_each(?))
+           UNION
+           SELECT o.item_id AS item, s.event_id AS ev FROM ops o JOIN op_sources s ON s.op_id = o.id WHERE o.item_id IN (SELECT value FROM json_each(?))
+           ORDER BY ev`,
+        )
+        .all(JSON.stringify(ids), JSON.stringify(ids))
+    );
+    for (const r of rows) /** @type {number[]} */ (m.get(r.item)).push(r.ev);
+    return m;
+  }
+
+  #branchRow(name) {
+    const row = this.db.prepare('SELECT * FROM branches WHERE name = ?').get(validateName('branch', name));
+    if (!row) throw new AlcError('NOT_FOUND', `분기 ${name} 가 없음`);
+    return plain(row);
+  }
+
+  /**
+   * at 시점의 항목들(실효 status·certainty 포함). at 이 없으면 현재.
+   * v0.1 은 전체 항목을 읽어 재구성한다(O(항목 수)).
+   * @param {string|undefined} at
+   */
+  #snapshot(at) {
+    if (at === undefined) return this.db.prepare('SELECT * FROM items ORDER BY id').all().map(plain);
+    const items = this.db.prepare('SELECT * FROM items WHERE created_at <= ? ORDER BY id').all(at).map(plain);
+    const changes = /** @type {any[]} */ (this.db.prepare('SELECT * FROM item_changes ORDER BY id').all());
+    const byId = new Map(items.map((i) => [i.id, i]));
+    /** @type {Map<string, boolean>} */
+    const firstSeen = new Map();
+    // 1) 각 필드의 첫 변경 old 값이 생성 당시 값이다.
+    for (const c of changes) {
+      const it = byId.get(c.item_id);
+      if (!it) continue;
+      const key = `${c.item_id}:${c.field}`;
+      if (!firstSeen.has(key)) {
+        firstSeen.set(key, true);
+        it[c.field] = c.old;
+      }
+    }
+    // 2) at 이전 변경을 순서대로 다시 적용한다.
+    for (const c of changes) {
+      const it = byId.get(c.item_id);
+      if (it && c.ts <= at) it[c.field] = c.new;
+    }
+    return items;
+  }
+
+  /**
+   * 분기 시야: main 활성 항목 + (분기면) 분기 활성 항목. 분기 항목이 조상 사슬로 대체하는 main 항목은 뺀다.
+   * @param {any[]} items @param {string} branch
+   */
+  #view(items, branch) {
+    const active = items.filter((i) => i.status === 'active');
+    const main = active.filter((i) => i.branch === MAIN);
+    if (branch === MAIN) return main;
+    const prev = this.#prevMap();
+    const own = active.filter((i) => i.branch === branch);
+    const hidden = new Set(own.flatMap((i) => this.#ancestors(i.id, prev)));
+    return main.filter((i) => !hidden.has(i.id)).concat(own);
+  }
+
+  /** @param {string} at */
+  #branchesAt(at) {
+    return this.db
+      .prepare("SELECT * FROM branches WHERE name <> 'main' AND created_at <= ? AND (closed_at IS NULL OR closed_at > ?) ORDER BY created_at")
+      .all(at, at)
+      .map(plain);
+  }
+
+  /**
+   * 현재(또는 at 시점) 상태.
+   * @param {{branch?: string, at?: string}} [o]
+   */
+  state({ branch = MAIN, at } = {}) {
+    const when = at === undefined ? undefined : isoTime('at', at);
+    const br = this.#branchRow(branch);
+    if (when === undefined && br.status !== 'open') throw new AlcError('CONFLICT', `분기 ${branch} 는 ${br.status} 상태. 과거를 보려면 at 을 줄 것`);
+    if (when !== undefined && branch !== MAIN && !(br.created_at <= when && (br.closed_at === null || br.closed_at > when))) {
+      throw new AlcError('NOT_FOUND', `분기 ${branch} 는 ${when} 에 열려 있지 않았음`);
+    }
+    const items = this.#view(this.#snapshot(when), branch);
+    const sources = this.sourcesFor(items.map((i) => i.id));
+    for (const it of items) it.sources = sources.get(it.id);
+    const t = when ?? this.now();
+    const branches = when === undefined ? this.db.prepare("SELECT * FROM branches WHERE name <> 'main' AND status = 'open' ORDER BY created_at").all().map(plain) : this.#branchesAt(t);
+    for (const b of branches) b.items = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM items WHERE branch = ? AND created_at <= ?').get(b.name, t)).n;
+    const openProbes = this.db
+      .prepare('SELECT * FROM probes p WHERE created_at <= ? AND NOT EXISTS (SELECT 1 FROM probe_targets t WHERE t.probe_id = p.id AND t.created_at <= ?) ORDER BY id DESC')
+      .all(t, t)
+      .map(plain);
+    return { bank: this.bank, branch, at: when ?? null, items: sortForState(items), branches, openProbes };
+  }
+
+  /**
+   * 두 시점 사이의 상태 차이 (DIFF).
+   * @param {{from: string, to?: string, branch?: string}} o
+   */
+  diff({ from, to, branch = MAIN }) {
+    const a = isoTime('from', from);
+    const b = to === undefined ? this.now() : isoTime('to', to);
+    if (a > b) throw new AlcError('INVALID_INPUT', `from(${a}) 이 to(${b}) 보다 늦음`);
+    this.#branchRow(branch);
+    const before = new Map(this.#view(this.#snapshot(a), branch).map((i) => [i.id, i]));
+    const afterList = this.#view(this.#snapshot(b), branch);
+    const after = new Map(afterList.map((i) => [i.id, i]));
+    const nowAll = new Map(this.#snapshot(b).map((i) => [i.id, i]));
+    const prev = this.#prevMap();
+    const added = afterList
+      .filter((i) => !before.has(i.id))
+      .map((i) => ({ ...i, replaces: this.#ancestors(i.id, prev).filter((x) => before.has(x)) }));
+    const removed = [...before.values()].filter((i) => !after.has(i.id)).map((i) => ({ ...i, statusNow: /** @type {any} */ (nowAll.get(i.id)).status }));
+    const confirmed = afterList.filter((i) => before.has(i.id) && /** @type {any} */ (before.get(i.id)).certainty !== i.certainty);
+    return { bank: this.bank, branch, from: a, to: b, added, removed, certaintyChanged: confirmed };
+  }
+
+  /**
+   * 한 항목의 변경 궤적 (PREV/NEXT): 같은 계보(prev_id 사슬)의 모든 버전, 연산, 관계, probe, 출처 원문.
+   * @param {number} id
+   */
+  history(id) {
+    const start = this.item(id);
+    let root = start;
+    while (root.prev_id !== null) root = this.item(root.prev_id);
+    const lineage = [];
+    const queue = [root.id];
+    while (queue.length) {
+      const cur = this.item(/** @type {number} */ (queue.shift()));
+      lineage.push(cur);
+      for (const r of /** @type {any[]} */ (this.db.prepare('SELECT id FROM items WHERE prev_id = ? ORDER BY id').all(cur.id))) queue.push(r.id);
+    }
+    lineage.sort((x, y) => x.id - y.id);
+    const src = this.sourcesFor(lineage.map((i) => i.id));
+    for (const v of lineage) v.sources = src.get(v.id);
+    const ids = JSON.stringify(lineage.map((i) => i.id));
+    const ops = this.db
+      .prepare(
+        `SELECT DISTINCT o.* FROM ops o WHERE o.item_id IN (SELECT value FROM json_each(?)) OR o.from_item_id IN (SELECT value FROM json_each(?))
+           OR o.id IN (SELECT op_id FROM item_changes WHERE item_id IN (SELECT value FROM json_each(?)))
+           OR o.id IN (SELECT created_op FROM items WHERE id IN (SELECT value FROM json_each(?)))
+         ORDER BY o.id`,
+      )
+      .all(ids, ids, ids, ids)
+      .map((o) => ({ ...o, detail: JSON.parse(/** @type {string} */ (o.detail)), sources: /** @type {any[]} */ (this.db.prepare('SELECT event_id FROM op_sources WHERE op_id = ? ORDER BY event_id').all(o.id)).map((r) => r.event_id) }));
+    const changes = this.db.prepare('SELECT * FROM item_changes WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY id').all(ids).map(plain);
+    const links = this.db
+      .prepare(
+        `SELECT l.*, f.subject AS from_subject, f.status AS from_status, t.subject AS to_subject, t.status AS to_status
+         FROM links l JOIN items f ON f.id = l.from_id JOIN items t ON t.id = l.to_id
+         WHERE l.from_id IN (SELECT value FROM json_each(?)) OR l.to_id IN (SELECT value FROM json_each(?)) ORDER BY l.id`,
+      )
+      .all(ids, ids)
+      .map(plain);
+    const probes = this.db
+      .prepare('SELECT DISTINCT p.* FROM probes p JOIN probe_targets t ON t.probe_id = p.id WHERE t.item_id IN (SELECT value FROM json_each(?)) ORDER BY p.id')
+      .all(ids)
+      .map(plain);
+    const evIds = [...new Set(ops.flatMap((o) => o.sources))].sort((x, y) => x - y);
+    const events = evIds.map((e) => this.event(e));
+    return { bank: this.bank, id: start.id, lineage, ops, changes, links, probes, events };
+  }
+
+  // ───────────────────────── probe ─────────────────────────
+
+  /**
+   * 실패 질문 등록, 또는 기존 probe 에 답이 있던 곳(항목·원문) 연결.
+   * @param {{id?: number, question?: string, note?: string, items?: number[], events?: number[]}} o
+   */
+  probe({ id, question, note, items = [], events = [] }) {
+    if (!Array.isArray(items) || !Array.isArray(events)) throw new AlcError('INVALID_INPUT', 'items/events 는 id 배열이어야 함');
+    return this.tx(() => {
+      const ts = this.now();
+      let probeId;
+      if (id === undefined) {
+        const qText = text('question', question, LIMITS.question);
+        const n = optText('note', note, LIMITS.note);
+        probeId = Number(this.db.prepare('INSERT INTO probes (question, note, created_at) VALUES (?, ?, ?)').run(qText, n, ts).lastInsertRowid);
+        this.db.prepare('INSERT INTO probes_fts (rowid, question, note) VALUES (?, ?, ?)').run(probeId, qText, n);
+      } else {
+        probeId = posInt('id', id);
+        if (question !== undefined || note !== undefined) throw new AlcError('INVALID_INPUT', '기존 probe(id) 에는 question/note 를 바꿀 수 없음. 연결(items/events)만 추가할 것');
+        if (!this.db.prepare('SELECT 1 FROM probes WHERE id = ?').get(probeId)) throw new AlcError('NOT_FOUND', `probe p#${probeId} 가 없음`);
+        if (items.length === 0 && events.length === 0) throw new AlcError('INVALID_INPUT', '기존 probe 에 추가할 items/events 가 없음');
+      }
+      for (const it of items) {
+        this.item(it);
+        if (this.db.prepare('SELECT 1 FROM probe_targets WHERE probe_id = ? AND item_id = ?').get(probeId, it)) throw new AlcError('CONFLICT', `p#${probeId} 에 #${it} 는 이미 연결됨`);
+        this.db.prepare('INSERT INTO probe_targets (probe_id, item_id, created_at) VALUES (?, ?, ?)').run(probeId, it, ts);
+      }
+      for (const ev of events) {
+        this.event(ev);
+        if (this.db.prepare('SELECT 1 FROM probe_targets WHERE probe_id = ? AND event_id = ?').get(probeId, ev)) throw new AlcError('CONFLICT', `p#${probeId} 에 ev#${ev} 는 이미 연결됨`);
+        this.db.prepare('INSERT INTO probe_targets (probe_id, event_id, created_at) VALUES (?, ?, ?)').run(probeId, ev, ts);
+      }
+      return this.probeDetail(probeId);
+    });
+  }
+
+  /** @param {number} id */
+  probeDetail(id) {
+    const p = this.db.prepare('SELECT * FROM probes WHERE id = ?').get(id);
+    if (!p) throw new AlcError('NOT_FOUND', `probe p#${id} 가 없음`);
+    const targets = /** @type {any[]} */ (this.db.prepare('SELECT item_id, event_id FROM probe_targets WHERE probe_id = ? ORDER BY id').all(id));
+    return {
+      ...p,
+      items: targets.filter((t) => t.item_id !== null).map((t) => ({ ...this.item(t.item_id), heads: this.heads(t.item_id) })),
+      events: targets.filter((t) => t.event_id !== null).map((t) => this.event(t.event_id)),
+    };
+  }
+
+  // ───────────────────────── 검색 (FIND) ─────────────────────────
+
+  /**
+   * 상태 항목·probe·원문을 어휘로 검색한다.
+   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number}} o
+   */
+  recall({ query, since, until, status = 'all', limit = 8 }) {
+    const terms = queryTerms(query);
+    const s = since === undefined ? null : isoTime('since', since);
+    const u = until === undefined ? null : isoTime('until', until);
+    if (s && u && s > u) throw new AlcError('INVALID_INPUT', `since(${s}) 가 until(${u}) 보다 늦음`);
+    oneOfValues('status', status, ['active', 'all']);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new AlcError('INVALID_INPUT', `limit 은 1~50 정수여야 함: ${limit}`);
+    const inRange = (t) => (s === null || t >= s) && (u === null || t <= u);
+
+    const itemRows = this.#find({ table: 'items', fts: 'items_fts', cols: ['subject', 'body'], terms })
+      .filter((r) => inRange(r.created_at) && (status === 'all' || r.status === 'active'))
+      .map((r) => ({ ...r, score: countMatches(`${r.subject}\n${r.body}`, terms) }))
+      .filter((r) => r.score > 0)
+      .sort((x, y) => y.score - x.score || rankStatus(x) - rankStatus(y) || rankCertainty(x) - rankCertainty(y) || y.id - x.id)
+      .slice(0, limit);
+    const src = this.sourcesFor(itemRows.map((r) => r.id));
+    for (const r of itemRows) {
+      r.sources = src.get(r.id);
+      r.heads = r.status === 'active' ? [] : this.heads(r.id);
+    }
+
+    const probes = this.#find({ table: 'probes', fts: 'probes_fts', cols: ['question', 'note'], terms })
+      .filter((r) => inRange(r.created_at))
+      .map((r) => ({ ...r, score: countMatches(`${r.question}\n${r.note ?? ''}`, terms) }))
+      .filter((r) => r.score > 0)
+      .sort((x, y) => y.score - x.score || y.id - x.id)
+      .slice(0, limit)
+      .map((r) => ({ ...this.probeDetail(r.id), score: r.score }));
+
+    const events = this.#find({ table: 'events', fts: 'events_fts', cols: ['text'], terms })
+      .filter((r) => inRange(r.ts))
+      .map((r) => ({ ...r, score: countMatches(r.text, terms) }))
+      .filter((r) => r.score > 0)
+      .sort((x, y) => y.score - x.score || y.id - x.id)
+      .slice(0, limit);
+
+    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events };
+  }
+
+  /** 검색어별 후보(3자 이상 trigram, 2자 이하 LIKE)를 모아 행으로 돌려준다 */
+  #find({ table, fts, cols, terms }) {
+    const ids = new Set();
+    for (const t of terms) {
+      const rows = usesTrigram(t)
+        ? this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ? ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(ftsPhrase(t))
+        : this.db
+            .prepare(`SELECT id FROM ${table} WHERE ${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`)
+            .all(...cols.map(() => likePattern(t)));
+      for (const r of /** @type {any[]} */ (rows)) ids.add(r.id);
+    }
+    if (ids.size === 0) return [];
+    return this.db.prepare(`SELECT * FROM ${table} WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify([...ids])).map(plain);
+  }
+
+  /** 뱅크 요약 수치 */
+  stats() {
+    const n = (sql) => /** @type {any} */ (this.db.prepare(sql).get()).n;
+    return {
+      events: n('SELECT COUNT(*) AS n FROM events'),
+      items: n('SELECT COUNT(*) AS n FROM items'),
+      active: n("SELECT COUNT(*) AS n FROM items WHERE status = 'active' AND branch = 'main'"),
+      ops: n('SELECT COUNT(*) AS n FROM ops'),
+      probes: n('SELECT COUNT(*) AS n FROM probes'),
+    };
+  }
+}
+
+const STATUS_RANK = { active: 0, merged: 1, superseded: 2, rejected: 3 };
+const rankStatus = (r) => STATUS_RANK[r.status];
+const rankCertainty = (r) => (r.certainty === 'confirmed' ? 0 : 1);
+const KIND_RANK = Object.fromEntries(KINDS.map((k, i) => [k, i]));
+
+/** 상태 출력 순서: 확정 먼저, 종류 순(constraint → goal → decision → preference → fact → intent → question), 최신 먼저 */
+function sortForState(items) {
+  return items.sort((x, y) => rankCertainty(x) - rankCertainty(y) || KIND_RANK[x.kind] - KIND_RANK[y.kind] || y.id - x.id);
+}

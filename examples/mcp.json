@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "agent-longterm-context": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/agent-longterm-context/src/mcp.mjs", "--bank", "my-project"],
+      "env": {}
+    }
+  }
+}

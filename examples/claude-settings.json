@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/ABSOLUTE/PATH/agent-longterm-context/bin/alc.mjs\" state --bank my-project --budget 1500"
+          }
+        ]
+      }
+    ]
+  }
+}
