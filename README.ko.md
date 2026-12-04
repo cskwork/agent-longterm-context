@@ -4,7 +4,7 @@
 
 **한 줄 소개**: 과거를 모두 다시 읽지 않고, 대화로 만들어진 "현재 이해 상태"를 명시적 상태 연산으로 다음 세션에 이어 주는 AI 에이전트용 장기 맥락 저장소.
 
-> **벤치마크**: LongMemEval-S 시범 50문항에서 84.0% (같은 Sonnet 5.5로 전체 대화를 통째 넣으면 94.0%, 비용은 1/27). 방법·한계·원시 결과는 [English README](README.md#benchmark-longmemeval-s-pilot) 와 [bench/longmemeval/](bench/longmemeval/).
+> **벤치마크**: LongMemEval-S 시범 50문항에서 84.0% (같은 Sonnet 5.5로 전체 대화를 통째 넣으면 94.0%, 비용은 1/27). Haiku 5.5 로는 68.0% (전체 통째 넣기 92.0%, 비용 1/140) — 약한 모델일수록 검색을 덜 해 차이가 커진다. 방법·한계·원시 결과는 [English README](README.md#benchmark-longmemeval-s-pilot) 와 [bench/longmemeval/](bench/longmemeval/).
 
 > [!] **현재 상태: v0.1 — 동작하는 구현이 있다. 연구 주장은 미검증이다.** 저장·상태 연산·검색·MCP 서버·CLI 는 구현되어 테스트(40개)를 통과한다. 그러나 이 방식이 실제 LLM·실제 장기 대화에서 판단 품질을 높이는지, 학술적으로 새로운지는 확인되지 않았다. 이 저장소의 실험 수치는 모두 합성 조건의 보고 결과이며 실제 벤치마크가 아니다.
 

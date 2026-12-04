@@ -35,7 +35,9 @@ Results are appended to `results.jsonl`, one line per question. Rerunning the sa
 |---|---|---|---|---|
 | [results/s50-alc-sonnet-5-5.jsonl](results/s50-alc-sonnet-5-5.jsonl) | alc (recall only) | claude-sonnet-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 84.0% |
 | [results/s50-full-sonnet-5-5.jsonl](results/s50-full-sonnet-5-5.jsonl) | full history | claude-sonnet-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 94.0% |
+| [results/s50-alc-haiku-5-5.jsonl](results/s50-alc-haiku-5-5.jsonl) | alc (recall only) | claude-haiku-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 68.0% |
+| [results/s50-full-haiku-5-5.jsonl](results/s50-full-haiku-5-5.jsonl) | full history | claude-haiku-5-5 / claude-sonnet-5-5 | 50 (seed 1) | 92.0% |
 
 Every line holds the question, the gold answer, the model's full answer, the verdict, tokens, turns, latency, and cost, so each score can be checked by hand. Run date: 2026-12-04.
 
-Both modes scored the same on 43 questions. alc missed 6 that full got right, and full missed 1 that alc got right (an abstention question). Half of the alc misses happened because the hit snippet (~140 characters) cut off the answer.
+With Sonnet, both modes scored the same on 43 questions. alc missed 6 that full got right, and full missed 1 that alc got right (an abstention question). Half of the alc misses happened because the hit snippet (~140 characters) cut off the answer.

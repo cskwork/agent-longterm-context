@@ -29,12 +29,24 @@ It runs as an MCP server (stdio) or CLI on Node 22's built-in `node:sqlite`. Ins
 
 **What this shows.** Recall-only memory keeps 89% of full-context accuracy with 18% of the input tokens at 1/27 of the cost. It needs no extraction model, no embeddings, and no database server. Full context keeps working only while the whole history fits in the window, and it costs this much on every question.
 
+**With a smaller model (Claude Haiku 5.5, same 50 questions, same Sonnet judge):**
+
+| | agent-longterm-context | Full history in prompt |
+|---|---|---|
+| Accuracy | 68.0% (34/50) | 92.0% (46/50) |
+| multi-session | 33.3% (4/12) | 83.3% (10/12) |
+| single-session-preference | 33.3% (1/3) | 100% (3/3) |
+| knowledge-update / abstention | 100% / 100% | 100% / 100% |
+| Mean answer cost per question | **/usr/bin/bash.0018** | /usr/bin/bash.254 |
+
+Recall-only memory depends on how well the answering model searches. Haiku issued fewer and narrower queries and gave up sooner. On 2 of 3 preference questions it asked the user instead of searching. Full context barely cared about the model (94 → 92). Memory did (84 → 68). Also note that Haiku with full history (92%, /usr/bin/bash.25) beats Sonnet with recall (84%, /usr/bin/bash.027). While the whole history fits in the context window, full context is a strong baseline. The case for this project is cost and histories that do **not** fit, which LongMemEval-M will test.
+
 **Where it loses.** The gap is almost all in multi-session aggregation ("how many … in total"). In half of the misses, the agent found the right message, but the ~140-character snippet cut off the answer. Letting the agent expand a hit is the next fix (see the roadmap).
 
 **Honest caveats**
 - This is a **50-question stratified pilot** (seed 1), not the full 500. With n=50, one question moves the score by 2 points.
 - The judge is Claude Sonnet 5.5 with the **official LongMemEval judge prompts**. The paper used GPT-4o as judge.
-- Two questions crashed the runner on their first attempt, and both were rerun after the fix. One is now scored right and one wrong. When the agent runs out of turns without answering, the runner scores the question **wrong**; it is never dropped.
+- In the Sonnet alc run, two questions crashed the runner on their first attempt, and both were rerun after the fix. One is now scored right and one wrong. When the agent runs out of turns without answering, the runner scores the question **wrong**; it is never dropped.
 - Other systems publish higher numbers, e.g. Hindsight 91.4% in its paper (arXiv 2512.12818) and 94.6% on its site. Those were measured with **different answer and judge models**, so they are **not directly comparable** to the table above. A same-model comparison is on the roadmap.
 - This run measures raw-history recall only. The state operations (the core idea of this project) are not used yet.
 
