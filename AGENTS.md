@@ -14,7 +14,7 @@
 
 1. 저장소 받기
    ```sh
-   git clone <이 저장소 URL> agent-longterm-context
+   git clone https://github.com/kimseungdae/agent-longterm-context.git agent-longterm-context
    cd agent-longterm-context
    ```
 2. 절대 경로 확인 — 이후 명령의 `<REPO>` 에 넣는다.

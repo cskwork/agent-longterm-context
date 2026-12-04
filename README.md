@@ -28,7 +28,7 @@ https://github.com/<owner>/agent-longterm-context 를 clone 하고 AGENTS.md 의
 ### 직접 설치할 때
 
 ```sh
-git clone <이 저장소 URL> agent-longterm-context
+git clone https://github.com/kimseungdae/agent-longterm-context.git agent-longterm-context
 cd agent-longterm-context
 node bin/alc.mjs doctor          # 마지막 줄 "모두 통과"
 npm test                         # 선택
