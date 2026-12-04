@@ -65,7 +65,7 @@ With the final configuration, the ledger showed **every** evidence message for 4
 | **S**: ~48 sessions, ~490 messages per question | 86.6% | 94.3% | 97.9% | | | |
 | **M**: ~475 sessions, ~4,900 messages per question | 71.7% | 83.6% | 88.5% | 91.7% | 93.4% | 95.1% |
 
-The M set is about 1.5M tokens per question, which fits in no context window. Storing one M history takes about 3 seconds with no LLM call, and a search takes about 0.2 seconds.
+The M set is about 1.5M tokens per question, more than the context window of the models used here, so there is no full-history baseline for it. Storing one M history takes about 3 seconds with no LLM call, and a search takes about 0.2 seconds.
 
 **LongMemEval-M with an LLM** (stratified 100-question sample, Haiku 5.5, same answer rules):
 
