@@ -1,0 +1,165 @@
+// 사용자 원장(ledger): 회상 결과를 보여 주는 단위.
+//
+// 검색에 걸린 원문을 한 건씩 발췌하면 증거가 잘린다(LongMemEval-S 실측: 오답의 61% 가 "정답 발화가 표시되지 않음").
+// 그래서 세션 단위로 보여 준다.
+//   - 사용자 발화는 그 세션 것을 전부, 원문 그대로 싣는다. 사용자가 직접 한 말이 가장 믿을 근거이고(확정/추론 구분과 같은 원리),
+//     분량은 전체의 일부다(같은 데이터에서 정답 발화의 94% 가 사용자 발화, 글자 수로는 전체의 13%).
+//   - 에이전트·도구 발화는 검색에 걸린 것만, 검색어가 가장 많이 모인 대목만 싣는다.
+//   - 세션은 날짜순으로 놓고 "기준 시각으로부터 며칠 전"을 적는다. 날짜 계산을 모델에게 맡기지 않는다.
+//   - 예산에 못 실은 세션은 숨기지 않고 끝에 적는다. 무엇이 빠졌는지 알아야 모델이 더 찾는다.
+
+import { estimateTokens } from './tokens.mjs';
+
+/** 사용자 발화 한 건에서 보여 주는 글자 수 */
+export const USER_CAP = 600;
+/** 에이전트 일치 발화에서 보여 주는 대목 길이(기본). 순위가 높은 일치는 AGENT_WINDOW_TIERS 만큼 더 길게 보여 준다. */
+export const AGENT_WINDOW = 300;
+/** [전체 순위 상한, 대목 길이]: 순위가 높을수록 답이 들어 있을 가능성이 크므로 길게 */
+export const AGENT_WINDOW_TIERS = [[3, 1500], [10, 600]];
+/** 한 세션에서 싣는 에이전트 일치 발화 수. 순위가 AGENT_WINDOW_TIERS 안에 드는 일치는 이 제한과 무관하게 싣는다. */
+export const AGENT_HITS_PER_SESSION = 2;
+/** 한 세션이 예산에서 차지할 수 있는 최대 몫. 넘으면 일치 발화와 그 앞뒤만 싣는다(긴 세션이 통째로 빠지지 않게). */
+export const SESSION_SHARE = 0.4;
+/** 미표시 세션을 끝에 나열하는 최대 개수 */
+const OMITTED_LISTED = 12;
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+const DAY_MS = 86400000;
+const flat = (s) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * 검색어가 가장 많이(서로 다른 낱말 기준) 모인 대목을 고른다. 첫 일치가 아니라 가장 촘촘한 곳.
+ * @param {string} text @param {string[]} terms @param {number} width
+ */
+export function bestWindow(text, terms, width) {
+  const f = flat(text);
+  if (f.length <= width) return f;
+  const lower = f.toLowerCase();
+  /** @type {[number, number][]} [위치, 검색어 번호] */
+  const pos = [];
+  terms.forEach((t, ti) => {
+    for (let i = lower.indexOf(t); i >= 0; i = lower.indexOf(t, i + t.length)) pos.push([i, ti]);
+  });
+  if (pos.length === 0) return `${f.slice(0, width)}…`;
+  pos.sort((a, b) => a[0] - b[0]);
+  const lead = Math.floor(width * 0.15);
+  let bestStart = 0;
+  let bestScore = -1;
+  for (let i = 0; i < pos.length; i++) {
+    const start = Math.max(0, pos[i][0] - lead);
+    const seen = new Set();
+    for (let j = i; j < pos.length && pos[j][0] < start + width; j++) seen.add(pos[j][1]);
+    if (seen.size > bestScore) {
+      bestScore = seen.size;
+      bestStart = start;
+    }
+  }
+  const end = Math.min(f.length, bestStart + width);
+  return `${bestStart > 0 ? '…' : ''}${f.slice(bestStart, end)}${end < f.length ? '…' : ''}`;
+}
+
+/** 달력 날짜 차이(UTC 날짜 기준) @param {string} now @param {string} ts */
+export function daysBefore(now, ts) {
+  return Math.round((Date.parse(`${now.slice(0, 10)}T00:00:00Z`) - Date.parse(`${ts.slice(0, 10)}T00:00:00Z`)) / DAY_MS);
+}
+
+/** "2023-05-20(토) 14:09 · 10일 전" @param {string} now @param {string} ts */
+export function dateLabel(now, ts) {
+  const d = daysBefore(now, ts);
+  const rel = d === 0 ? '오늘' : d > 0 ? `${d}일 전` : `${-d}일 뒤`;
+  return `${ts.slice(0, 10)}(${WEEKDAYS[new Date(ts).getUTCDay()]}) ${ts.slice(11, 16)} · ${rel}`;
+}
+
+/**
+ * @typedef {{id: number, ts: string, role: string, session: string|null, text: string, rank: number}} Ev  rank = 전체 검색 순위(0부터, 적중만)
+ * @typedef {{session: string|null, ts: string, hits: Ev[], turns: Ev[]}} SessionHit  hits 는 순위순, turns 는 그 세션의 발화 전부(id 순)
+ */
+
+/**
+ * 세션들을 순위대로 예산 안에 담고, 날짜순으로 늘어놓은 글을 만든다.
+ * @param {{sessions: SessionHit[], terms: string[], budget: number, now: string, userCap?: number, agentWindow?: number, agentTiers?: number[][], agentHits?: number}} o
+ * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
+ */
+export function packLedger({ sessions, terms, budget, now, userCap = USER_CAP, agentWindow = AGENT_WINDOW, agentTiers = AGENT_WINDOW_TIERS, agentHits: agentHitsPerSession = AGENT_HITS_PER_SESSION }) {
+  const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
+  // 끝 안내문이 가장 길 때(미표시 세션을 최대로 나열)를 먼저 떼어 둔다. 그래야 전체가 예산을 넘지 않는다.
+  const room = budget - tokens(footer(sessions.length, 0, sessions));
+  const perSession = Math.floor(room * SESSION_SHARE);
+  const topRank = Math.max(0, ...agentTiers.map(([top]) => top));
+  /** @type {{s: SessionHit, lines: string[], first: number}[]} */
+  const blocks = [];
+  /** @type {SessionHit[]} */
+  const omitted = [];
+  let used = 0;
+
+  for (const s of sessions) {
+    const hitIds = new Set(s.hits.map((h) => h.id));
+    const rankOf = new Map(s.hits.map((h) => [h.id, h.rank]));
+    const windowFor = (/** @type {number} */ id) => (agentTiers.find(([top]) => rankOf.get(id) < top) ?? [0, agentWindow])[1];
+    // 에이전트 일치: 세션당 앞의 몇 건 + 전체 순위가 높은 것은 전부(답일 가능성이 가장 큰 발화가 세션당 제한에 밀리지 않게)
+    const agentHits = new Set(s.hits.filter((h) => h.role !== 'user').filter((h, i) => i < agentHitsPerSession || h.rank < topRank).map((h) => h.id));
+    /** @param {Ev} e */
+    const line = (e) => {
+      const hit = hitIds.has(e.id);
+      const width = e.role === 'user' ? userCap : windowFor(e.id);
+      const body = hit ? bestWindow(e.text, terms, width) : cap(e.text, width);
+      // 잘렸으면 전체 길이를 적는다: 얼마나 가려졌는지 알아야 펼칠지 판단한다
+      const full = flat(e.text).length;
+      return `${hit ? '▶' : '-'} ev#${e.id} ${e.role}${full > width ? ` [${full}자 중 일부]` : ''}: ${body}`;
+    };
+    const users = s.turns.filter((e) => e.role === 'user').length;
+    const build = (/** @type {Ev[]} */ turns) => {
+      // 세션이 없는 원문은 머리줄 없이 한 줄로(날짜를 줄 안에 적는다)
+      if (s.session === null) {
+        const lines = turns.map((e) => line(e).replace(` ${e.role}`, ` ${e.role} [${dateLabel(now, e.ts)}]`));
+        return { lines, cost: tokens(lines) };
+      }
+      const shownUsers = turns.filter((e) => e.role === 'user').length;
+      const head = `### ${dateLabel(now, s.ts)} · 세션 ${s.session} · 일치 ${s.hits.length}건${shownUsers < users ? ` · 사용자 발화 ${users}건 중 ${shownUsers}건 표시` : ''}`;
+      const lines = [head, ...turns.map(line)];
+      return { lines, cost: tokens(lines) + 1 };
+    };
+    // 전체: 사용자 발화 전부 + 에이전트 일치 발화
+    let block = build(s.turns.filter((e) => e.role === 'user' || agentHits.has(e.id)));
+    if (block.cost > Math.min(perSession, room - used)) {
+      // 축소: 일치 발화와 그 바로 앞뒤 사용자 발화
+      const keep = new Set();
+      s.turns.forEach((e, i) => {
+        if (!(e.role === 'user' ? hitIds.has(e.id) : agentHits.has(e.id))) return;
+        keep.add(e.id);
+        for (let j = i - 1; j >= 0; j--) if (s.turns[j].role === 'user') { keep.add(s.turns[j].id); break; }
+        for (let j = i + 1; j < s.turns.length; j++) if (s.turns[j].role === 'user') { keep.add(s.turns[j].id); break; }
+      });
+      block = build(s.turns.filter((e) => keep.has(e.id)));
+    }
+    if (block.cost > room - used) {
+      omitted.push(s);
+      continue;
+    }
+    used += block.cost;
+    blocks.push({ s, lines: block.lines, first: s.turns[0].id });
+  }
+
+  blocks.sort((a, b) => (a.s.ts < b.s.ts ? -1 : a.s.ts > b.s.ts ? 1 : a.first - b.first));
+  // 세션이 있는 묶음 사이에는 빈 줄을 둔다(세션 없는 한 줄짜리는 붙여 쓴다)
+  const lines = blocks.flatMap((b, i) => (i === 0 || (b.s.session === null && blocks[i - 1].s.session === null) ? b.lines : ['', ...b.lines]));
+  if (sessions.length > 0) lines.push(...footer(sessions.length, blocks.length, omitted));
+  return { lines, shown: blocks.length, omitted: omitted.length, usedTokens: tokens(lines) };
+}
+
+/** 끝 안내문: 무엇이 빠졌는지 숨기지 않는다 @param {number} total @param {number} shown @param {SessionHit[]} omitted */
+function footer(total, shown, omitted) {
+  if (omitted.length === 0) return ['', `검색어에 걸린 묶음 ${total}개를 모두 표시함. 다른 낱말로 말한 내용은 여기 없을 수 있다(낱말을 바꿔 context_recall).`];
+  const listed = omitted.slice(0, OMITTED_LISTED).map((s) => `${s.ts.slice(0, 10)}(일치 ${s.hits.length})`).join(', ');
+  return [
+    '',
+    `검색어에 걸린 묶음 ${total}개 중 ${shown}개만 표시함(예산). 미표시 ${omitted.length}개: ${listed}${omitted.length > OMITTED_LISTED ? ` 외 ${omitted.length - OMITTED_LISTED}개` : ''}.`,
+    '개수를 세거나 합산하는 질문이면 미표시 묶음이 답을 바꿀 수 있다: budget 을 늘리거나 since/until 로 좁혀 context_recall 을 다시 부를 것.',
+  ];
+}
+
+/** @param {string} text @param {number} n */
+function cap(text, n) {
+  const f = flat(text);
+  return f.length > n ? `${f.slice(0, n)}…` : f;
+}

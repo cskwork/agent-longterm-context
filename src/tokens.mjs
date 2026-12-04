@@ -52,7 +52,8 @@ export function compose({ header, sections, budget, footerHint }) {
   let used = estimateTokens(header.join('\n'));
   const total = budget - FOOTER_RESERVE;
   if (used > total) throw new AlcError('INVALID_INPUT', `budget ${budget} 이 머리말조차 담지 못함`);
-  const shareSum = sections.reduce((s, x) => s + x.share, 0);
+  // 빈 섹션의 몫은 나머지 섹션이 나눠 쓴다(빈 섹션 몫이 버려지면 예산을 다 못 쓴다)
+  const shareSum = sections.filter((x) => x.lines.length > 0).reduce((s, x) => s + x.share, 0);
   let carry = 0;
   let omitted = 0;
   /** @type {string[]} */

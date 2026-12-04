@@ -1,7 +1,7 @@
 {
   "name": "agent-longterm-context",
-  "version": "0.1.0",
-  "description": "AI 에이전트용 장기 맥락 저장소: 현재 이해 상태를 명시적 상태 연산으로 이월하고 원문은 검증·복원용으로 보존한다 (MCP 서버 + CLI, 외부 의존성 0).",
+  "version": "0.2.0",
+  "description": "Long-term memory for AI agents in one SQLite file: ranked lexical recall of raw history plus an explicit, versioned understanding state. No LLM calls to store, no embeddings, zero dependencies (MCP server + CLI).",
   "type": "module",
   "license": "MIT",
   "author": "kimseungdae",

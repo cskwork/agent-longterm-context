@@ -4,13 +4,16 @@ import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
 import { CERTAINTIES, KINDS, LIMITS, MAIN, RELS, ROLES, Store } from './store.mjs';
-import { compose, checkBudget, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+import { compose, checkBudget, estimateTokens, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+import { packLedger } from './ledger.mjs';
 
 export const DEFAULT_STATE_BUDGET = 1500;
 export const DEFAULT_RECALL_BUDGET = 1500;
 export const DEFAULT_HISTORY_BUDGET = 3000;
 const BODY_PREVIEW = 280;
-const SNIPPET_RADIUS = 70;
+// 원문 발췌는 첫 일치 앞뒤 300자. 더 필요하면 context_read 로 전문과 앞뒤 발화를 본다.
+const SNIPPET_RADIUS = 300;
+export const DEFAULT_READ_BUDGET = 4000;
 
 // ───────────────────────── 실행 맥락 ─────────────────────────
 
@@ -19,6 +22,10 @@ const SNIPPET_RADIUS = 70;
  */
 export function createContext(o = {}) {
   const home = o.home ?? resolveHome();
+  // ALC_NOW: 기준 시각 고정(과거 대화 재생·평가용). 회상 결과의 "며칠 전" 표시와 기록 시각에 쓰인다.
+  const fixed = process.env.ALC_NOW;
+  if (fixed !== undefined && Number.isNaN(Date.parse(fixed))) throw new AlcError('CONFIG', `ALC_NOW 가 ISO 시각이 아님: ${fixed}`);
+  if (o.now === undefined && fixed !== undefined) o = { ...o, now: () => new Date(fixed).toISOString() };
   const defaultBank = o.defaultBank ?? resolveDefaultBank();
   /** @type {Map<string, Store>} */
   const stores = new Map();
@@ -194,28 +201,43 @@ export function renderRecall(r, depth, limit, store) {
       historyLines.push(`- #${it.id} 계보: ${h.lineage.map((v) => `#${v.id}(${v.status}${v.branch !== MAIN ? `@${v.branch}` : ''}) ${preview(v.body, 60)}`).join(' → ')}`);
     }
   }
-  const rawLines = [];
+  // 항목의 출처 원문 중 검색에 직접 걸리지 않은 것
+  const sourceLines = [];
   if (depth === 'raw') {
-    const shown = new Set(r.events.map((e) => e.id));
-    rawLines.push(...r.events.map((e) => eventLine(e, r.terms)));
+    const shown = new Set(r.sessions.flatMap((s) => s.hits.map((e) => e.id)));
     for (const it of r.items) {
       for (const ev of it.sources ?? []) {
         if (shown.has(ev)) continue;
         shown.add(ev);
-        rawLines.push(`${eventLine(store.event(ev), r.terms)} (#${it.id} 의 출처)`);
+        sourceLines.push(`${eventLine(store.event(ev), r.terms)} (#${it.id} 의 출처)`);
       }
     }
   }
+  const sections = [
+    { title: '## 상태 항목', lines: r.items.map((i) => itemLine(i)), share: 4 },
+    { title: '## probe (전에 답하지 못한 질문과 답이 있던 곳)', lines: probeLines, share: 2 },
+    { title: '## 변경 이력', lines: historyLines, share: 1 },
+    { title: '## 항목의 출처 원문', lines: sourceLines, share: 1 },
+  ];
+  const footerHint = 'budget 을 늘리거나 질의를 좁힐 것';
+  if (depth !== 'raw' || r.sessions.length === 0) return compose({ header, budget: limit, footerHint, sections }).text;
+
+  // 원문은 세션 원장으로: 상태 쪽이 쓰고 남은 예산을 모두 준다(상태 쪽은 많아도 절반까지).
+  const hasState = sections.some((x) => x.lines.length > 0);
+  const head = hasState ? compose({ header, budget: Math.max(MIN_BUDGET, Math.floor(limit / 2)), footerHint, sections }) : { text: header.join('\n'), usedTokens: estimateTokens(header.join('\n')) };
+  const title = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 사용자 발화는 원문 그대로, 그 밖의 발화는 걸린 대목만. 펼치기: context_read)';
+  const prefix = [head.text, '', title].join('\n');
+  const ledger = packLedger({ sessions: r.sessions, terms: r.terms, budget: limit - estimateTokens(prefix) - 2, now: store.now() });
+  return [prefix, ...ledger.lines].join('\n');
+}
+
+/** @param {ReturnType<Store['read']>} evs @param {number} limit */
+export function renderRead(evs, limit) {
   return compose({
-    header,
+    header: [`# 원문 ${evs.length}건 (요청한 원문은 ▶ 표시)`],
     budget: limit,
-    footerHint: 'budget 을 늘리거나 질의를 좁힐 것',
-    sections: [
-      { title: '## 상태 항목', lines: r.items.map((i) => itemLine(i)), share: 4 },
-      { title: '## probe (전에 답하지 못한 질문과 답이 있던 곳)', lines: probeLines, share: 2 },
-      { title: '## 변경 이력', lines: historyLines, share: 1 },
-      { title: '## 원문', lines: rawLines, share: 4 },
-    ],
+    footerHint: 'budget 을 늘리거나 ids 를 줄일 것',
+    sections: [{ title: '## 원문 (시간 순)', lines: evs.map((e) => `${e.asked ? '▶ ' : '- '}ev#${e.id} [${e.role} ${e.ts.slice(0, 16).replace('T', ' ')}${e.session ? ` ${e.session}` : ''}] ${flat(e.text)}`), share: 1 }],
   }).text;
 }
 
@@ -335,7 +357,7 @@ export const TOOLS = [
     title: '회상 검색',
     readOnly: true,
     description:
-      '현재 상태만으로 답할 수 없을 때 부른다(FIND). 상태 항목(과거 버전 포함)·probe·원문을 어휘로 검색해 출처 id 와 함께 돌려준다. 한국어 조사가 붙은 낱말도 찾는다. 의미(임베딩) 검색은 아니므로 못 찾으면 다른 낱말로 다시 시도한다. depth: items(항목 요약만) < history(+변경 이력) < raw(+원문 발췌, 기본).',
+      '현재 상태만으로 답할 수 없을 때 부른다(FIND). 상태 항목(과거 버전 포함)·probe·원문을 어휘로 검색해 출처 id 와 함께 돌려준다. 한국어 조사가 붙은 낱말도 찾는다. 질문 문장을 그대로 넣어도 된다(흔한 낱말은 빼고, 드문 낱말에 가중치를 두는 bm25 순위, 영어 어간 처리). 의미(임베딩) 검색은 아니므로 못 찾으면 다른 낱말로 다시 시도한다. 원문은 세션별로 묶어 날짜순으로 보여 준다: 사용자 발화는 그 세션 것을 원문 그대로 전부, 그 밖의 발화는 검색에 걸린 대목만. 세션마다 날짜와 "며칠 전"이 붙고, 예산에 못 실은 세션은 끝에 적힌다(budget 을 늘리거나 since/until 로 좁혀 다시 부를 것). 잘린 발화는 context_read 로 펼친다. depth: items(항목 요약만) < history(+변경 이력) < raw(+원문, 기본).',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['query'],
       properties: {
@@ -353,6 +375,25 @@ export const TOOLS = [
       const store = ctx.store(a.bank);
       const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8 });
       return { data: r, text: renderRecall(r, a.depth ?? 'raw', checkBudget(a.budget ?? DEFAULT_RECALL_BUDGET), store) };
+    },
+  },
+  {
+    name: 'context_read',
+    title: '원문 펼쳐 보기',
+    readOnly: true,
+    description: 'context_recall 이 보여 준 원문(ev#id)의 전문과 같은 세션의 앞뒤 발화를 시간 순으로 돌려준다. 발췌가 잘렸거나 앞뒤 맥락(질문·답)이 필요할 때 쓴다.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['ids'],
+      properties: {
+        bank,
+        ids: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, maxItems: 20, description: '펼칠 원문 id' },
+        around: { type: 'integer', minimum: 0, maximum: 10, description: '같은 세션에서 앞뒤로 함께 볼 원문 수(기본 1)' },
+        budget: budget(DEFAULT_READ_BUDGET),
+      },
+    },
+    run(a, ctx) {
+      const evs = ctx.store(a.bank).read({ ids: a.ids, around: a.around ?? 1 });
+      return { data: evs, text: renderRead(evs, checkBudget(a.budget ?? DEFAULT_READ_BUDGET)) };
     },
   },
   {

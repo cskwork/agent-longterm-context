@@ -86,7 +86,7 @@ test('initialize → tools/list → tools/call 왕복', async (t) => {
 
   const list = await srv.request('tools/list', {});
   const names = list.result.tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ['context_apply', 'context_diff', 'context_history', 'context_log', 'context_probe', 'context_recall', 'context_state']);
+  assert.deepEqual(names, ['context_apply', 'context_diff', 'context_history', 'context_log', 'context_probe', 'context_read', 'context_recall', 'context_state']);
   for (const tool of list.result.tools) assert.equal(tool.inputSchema.type, 'object');
 
   const applied = await srv.request('tools/call', {

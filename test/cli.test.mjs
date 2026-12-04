@@ -90,3 +90,28 @@ test('스키마 검증기', () => {
   assert.match(validate(s, { a: 1, d: 1 })[0], /알 수 없는 속성/);
   assert.throws(() => validate({ type: 'object', format: 'x' }, {}), /지원하지 않는 키워드/);
 });
+
+test('auto-recall: 훅 JSON 의 질문으로 검색해 출력하고, --log 면 질문을 남긴다', (t) => {
+  const home = tmpHome(t);
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'user', '--text', 'I bought a smoker for grilling ribs']).code, 0);
+  const hit = alc(home, ['auto-recall', '--bank', 'h', '--log'], JSON.stringify({ prompt: 'When did I buy the smoker?', session_id: 's' }));
+  assert.equal(hit.code, 0, hit.err);
+  assert.match(hit.out, /<memory hits/);
+  assert.match(hit.out, /ev#1 .*smoker/);
+  const none = alc(home, ['auto-recall', '--bank', 'h', '--prompt', 'what is the']);
+  assert.equal(none.code, 0, none.err);
+  assert.equal(none.out, '', '검색할 낱말이 없으면 아무것도 붙이지 않는다');
+  const read = alc(home, ['read', '--bank', 'h', '1', '2']);
+  assert.match(read.out, /When did I buy the smoker\?/, '--log 로 남긴 질문');
+  // 훅이 알려 준 session_id 가 세션이 되어, 다음 회상에서 같은 세션의 사용자 발화가 함께 보인다
+  assert.equal(alc(home, ['auto-recall', '--bank', 'h', '--log'], JSON.stringify({ prompt: 'It cost 250 dollars', session_id: 's' })).code, 0);
+  const again = alc(home, ['recall', '--bank', 'h', 'smoker']);
+  assert.match(again.out, /세션 s · 일치 1건/);
+  assert.match(again.out, /- ev#3 user: It cost 250 dollars/, '검색어에 안 걸려도 같은 세션의 사용자 발화는 실린다');
+  const badSession = alc(home, ['auto-recall', '--bank', 'h'], JSON.stringify({ prompt: 'smoker', session_id: 7 }));
+  assert.notEqual(badSession.code, 0);
+  assert.match(badSession.err, /session_id 가 문자열이 아님/);
+  const bad = alc(home, ['auto-recall', '--bank', 'h'], 'not json');
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.err, /훅 JSON 이 아님/);
+});

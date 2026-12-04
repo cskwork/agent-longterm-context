@@ -9,6 +9,16 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/ABSOLUTE/PATH/agent-longterm-context/bin/alc.mjs\" auto-recall --bank my-project --log --budget 4000"
+          }
+        ]
+      }
     ]
   }
 }

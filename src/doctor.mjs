@@ -1,4 +1,4 @@
-// 설치 점검: Node 버전, node:sqlite, FTS5 trigram, 저장 위치 쓰기 권한.
+// 설치 점검: Node 버전, node:sqlite, FTS5 trigram·porter, 저장 위치 쓰기 권한.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,8 +32,22 @@ export function doctor(env = process.env) {
   } catch (err) {
     ftsDetail = `FTS5 trigram 을 만들 수 없음: ${err instanceof Error ? err.message : String(err)}`;
   }
-  mem.close();
   add('FTS5 trigram', ftsOk, ftsDetail);
+
+  // 순위 검색(스키마 2): porter 어간 + bm25
+  let rankOk = false;
+  let rankDetail = '';
+  try {
+    mem.exec("CREATE VIRTUAL TABLE w USING fts5(x, tokenize = 'porter unicode61 remove_diacritics 2')");
+    mem.prepare('INSERT INTO w (rowid, x) VALUES (1, ?)').run('I tried three new cuisines');
+    const hit = mem.prepare('SELECT rowid, bm25(w) AS s FROM w WHERE w MATCH ?').all('"cuisine"');
+    rankOk = hit.length === 1;
+    rankDetail = rankOk ? 'FTS5 porter + bm25 사용 가능 (어간 일치 확인)' : 'FTS5 porter 가 어간이 다른 낱말을 찾지 못함';
+  } catch (err) {
+    rankDetail = `FTS5 porter 색인을 만들 수 없음: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  mem.close();
+  add('FTS5 porter bm25', rankOk, rankDetail);
 
   let home = '';
   let homeOk = false;

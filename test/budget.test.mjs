@@ -53,5 +53,5 @@ test('context_recall: 예산 안에서 항목·원문을 모두 싣는다', (t) 
   assert.ok(estimateTokens(text) <= 500, `${estimateTokens(text)}`);
   assert.match(text, /## 상태 항목/);
   assert.match(text, /## 원문/);
-  assert.match(text, /생략/);
+  assert.match(text, /개만 표시함\(예산\)\. 미표시 \d+개/, '못 실은 원문은 숨기지 않고 적는다');
 });

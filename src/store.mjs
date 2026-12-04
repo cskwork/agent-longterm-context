@@ -21,7 +21,7 @@ import path from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
 import { bankFile, validateName } from './paths.mjs';
-import { countMatches, ftsPhrase, likePattern, queryTerms, usesTrigram } from './search.mjs';
+import { countMatches, ftsPhrase, hasHangul, likePattern, rankTerms, rrf, usesTrigram } from './search.mjs';
 
 export const KINDS = ['constraint', 'goal', 'decision', 'preference', 'fact', 'intent', 'question'];
 export const CERTAINTIES = ['confirmed', 'inferred'];
@@ -32,12 +32,18 @@ export const OPS = ['ADD', 'UPDATE', 'CONFIRM', 'REJECT', 'LINK', 'BRANCH', 'MER
 export const MAIN = 'main';
 
 export const LIMITS = { subject: 200, body: 4000, text: 20000, reason: 1000, question: 1000, note: 2000, session: 200, ref: 32 };
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 /** 검색어 하나당 모으는 후보 수 상한 */
 export const CANDIDATES_PER_TERM = 1000;
+/** 회상에서 세션으로 묶기 전에 모으는 원문 수 */
+export const SESSION_POOL = 200;
 const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 const q = (list) => list.map((x) => `'${x}'`).join(',');
+
+// 낱말 색인(스키마 2): 낱말 단위 + 영어 어간(porter). bm25 순위에 쓴다. trigram 색인은 한국어·부분 일치용으로 그대로 둔다.
+// 세션 색인(스키마 2): 회상 결과를 세션 단위로 묶어 보여 줄 때 그 세션의 발화를 찾는다.
+const WORDS_DDL = "CREATE VIRTUAL TABLE events_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2'); CREATE INDEX events_session ON events(session, id);";
 
 const DDL = `
 CREATE TABLE events (
@@ -51,6 +57,7 @@ CREATE INDEX events_ts ON events(ts);
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events 는 append-only'); END;
 CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events 는 append-only'); END;
 CREATE VIRTUAL TABLE events_fts USING fts5(text, tokenize = 'trigram');
+${WORDS_DDL}
 
 CREATE TABLE branches (
   name TEXT PRIMARY KEY,
@@ -209,11 +216,18 @@ export class Store {
     this.tx(() => {
       const v = /** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version;
       if (v === SCHEMA_VERSION) return;
-      if (v !== 0) throw new AlcError('CONFIG', `뱅크 ${this.bank} 의 스키마 버전 ${v} 을 이 버전(스키마 ${SCHEMA_VERSION})이 읽을 수 없음`);
-      this.db.exec(DDL);
-      this.db
-        .prepare("INSERT INTO branches (name, base, status, reason, created_at) VALUES (?, NULL, 'open', '기본 분기', ?)")
-        .run(MAIN, '0000-01-01T00:00:00.000Z');
+      if (v === 1) {
+        // 스키마 1 → 2: 낱말 색인을 만들고 기존 원문을 채운다
+        this.db.exec(WORDS_DDL);
+        this.db.exec('INSERT INTO events_words (rowid, text) SELECT id, text FROM events');
+      } else if (v === 0) {
+        this.db.exec(DDL);
+        this.db
+          .prepare("INSERT INTO branches (name, base, status, reason, created_at) VALUES (?, NULL, 'open', '기본 분기', ?)")
+          .run(MAIN, '0000-01-01T00:00:00.000Z');
+      } else {
+        throw new AlcError('CONFIG', `뱅크 ${this.bank} 의 스키마 버전 ${v} 을 이 버전(스키마 ${SCHEMA_VERSION})이 읽을 수 없음`);
+      }
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
   }
@@ -243,14 +257,27 @@ export class Store {
   }
 
   /** @param {{role: string, text: string, session?: string}} e */
-  #insertEvent({ role, text: body, session }) {
+  #insertEvent({ role, text: body, session, ts: at }) {
     oneOfValues('role', role, ROLES);
     text('text', body, LIMITS.text);
     const sess = optText('session', session, LIMITS.session);
-    const ts = this.now();
+    const ts = at === undefined ? this.now() : isoTime('ts', at);
     const id = Number(this.db.prepare('INSERT INTO events (ts, role, session, text) VALUES (?, ?, ?, ?)').run(ts, role, sess, body).lastInsertRowid);
     this.db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)').run(id, body);
+    this.db.prepare('INSERT INTO events_words (rowid, text) VALUES (?, ?)').run(id, body);
     return { id, ts, role, session: sess, text: body };
+  }
+
+  /**
+   * 과거 대화 가져오기: 원문 여러 건을 원래 시각(ts)으로 한 트랜잭션에 넣는다. 하나라도 잘못되면 전부 되돌린다.
+   * @param {{role: string, text: string, session?: string, ts: string}[]} list
+   */
+  importEvents(list) {
+    if (!Array.isArray(list) || list.length === 0) throw new AlcError('INVALID_INPUT', 'events 는 비어 있지 않은 배열이어야 함');
+    return this.tx(() => list.map((e, i) => {
+      if (e.ts === undefined) throw new AlcError('INVALID_INPUT', `events[${i}].ts 가 없음 (가져오기는 원래 시각이 필요함)`);
+      return this.#insertEvent(e).id;
+    }));
   }
 
   /** @param {number} id */
@@ -802,7 +829,9 @@ export class Store {
    * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number}} o
    */
   recall({ query, since, until, status = 'all', limit = 8 }) {
-    const terms = queryTerms(query);
+    // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
+    const terms = rankTerms(query);
+    if (terms.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
     if (s && u && s > u) throw new AlcError('INVALID_INPUT', `since(${s}) 가 until(${u}) 보다 늦음`);
@@ -830,14 +859,52 @@ export class Store {
       .slice(0, limit)
       .map((r) => ({ ...this.probeDetail(r.id), score: r.score }));
 
-    const events = this.#find({ table: 'events', fts: 'events_fts', cols: ['text'], terms })
-      .filter((r) => inRange(r.ts))
-      .map((r) => ({ ...r, score: countMatches(r.text, terms) }))
-      .filter((r) => r.score > 0)
-      .sort((x, y) => y.score - x.score || y.id - x.id)
-      .slice(0, limit);
+    // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
+    // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
+    const found = this.search({ query, since, until, limit: SESSION_POOL }).events.map((e, rank) => ({ ...e, rank }));
+    const sessions = this.#groupSessions(found);
 
-    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events };
+    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: found.slice(0, limit), sessions };
+  }
+
+  /**
+   * 순위순 원문을 세션별로 묶는다(세션 순서 = 첫 적중 순). 각 세션에 그 세션의 발화 전부(id 순)를 붙인다.
+   * 세션이 없는 원문은 한 건이 한 묶음이다.
+   * @param {any[]} hits
+   */
+  #groupSessions(hits) {
+    const groups = new Map();
+    for (const e of hits) {
+      const key = e.session === null ? `ev:${e.id}` : `s:${e.session}`;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { session: e.session, hits: [] }));
+      g.hits.push(e);
+    }
+    const bySession = this.db.prepare('SELECT * FROM events WHERE session = ? ORDER BY id');
+    return [...groups.values()].map((g) => {
+      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain);
+      return { session: g.session, ts: turns[0].ts, hits: g.hits, turns };
+    });
+  }
+
+  /**
+   * 원문 펼쳐 보기: 지정한 원문과 같은 세션의 앞뒤 around 개 원문을 시간 순으로 돌려준다.
+   * @param {{ids: number[], around?: number}} o
+   */
+  read({ ids, around = 1 }) {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 20) throw new AlcError('INVALID_INPUT', 'ids 는 1~20개 원문 id 배열이어야 함');
+    if (!Number.isInteger(around) || around < 0 || around > 10) throw new AlcError('INVALID_INPUT', `around 는 0~10 정수여야 함: ${around}`);
+    const want = new Set();
+    for (const id of ids) {
+      const e = this.event(id);
+      want.add(e.id);
+      if (around === 0) continue;
+      const same = e.session === null ? 'session IS NULL' : 'session = ?';
+      const args = e.session === null ? [] : [e.session];
+      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT id FROM events WHERE ${same} AND id < ? ORDER BY id DESC LIMIT ?`).all(...args, e.id, around))) want.add(r.id);
+      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT id FROM events WHERE ${same} AND id > ? ORDER BY id ASC LIMIT ?`).all(...args, e.id, around))) want.add(r.id);
+    }
+    return [...want].sort((a, b) => a - b).map((id) => ({ ...this.event(id), asked: ids.includes(id) }));
   }
 
   /** 검색어별 후보(3자 이상 trigram, 2자 이하 LIKE)를 모아 행으로 돌려준다 */
@@ -853,6 +920,72 @@ export class Store {
     }
     if (ids.size === 0) return [];
     return this.db.prepare(`SELECT * FROM ${table} WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify([...ids])).map(plain);
+  }
+
+  /**
+   * 원문 순위 검색. 질문 문장을 그대로 넣어도 된다. 결과는 점수 높은 순.
+   * @param {{query: string, since?: string, until?: string, limit?: number}} o
+   */
+  search({ query, since, until, limit = 20 }) {
+    const terms = rankTerms(query);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
+    const s = since === undefined ? null : isoTime('since', since);
+    const u = until === undefined ? null : isoTime('until', until);
+    if (terms.length === 0) return { terms, events: [] };
+    const POOL = Math.max(limit * 5, 200);
+    // 후보: 영어·숫자 낱말은 낱말 색인(bm25 순), 한글 낱말은 trigram/LIKE
+    const words = terms.filter((t) => !hasHangul(t));
+    const bm = words.length
+      ? this.db.prepare(`SELECT rowid AS id FROM events_words WHERE events_words MATCH ? ORDER BY bm25(events_words) LIMIT ${POOL}`).all(words.map(ftsPhrase).join(' OR ')).map((r) => r.id)
+      : [];
+    const hangul = terms.filter(hasHangul);
+    const ids = new Set(bm);
+    if (hangul.length) for (const r of this.#find({ table: 'events', fts: 'events_fts', cols: ['text'], terms: hangul })) ids.add(r.id);
+    if (ids.size === 0) return { terms, events: [] };
+
+    const get = this.db.prepare('SELECT * FROM events WHERE id = ?');
+    const bmRank = new Map(bm.map((id, r) => [id, r]));
+    const rows = [...ids]
+      .map((id) => plain(get.get(id)))
+      .filter((e) => (s === null || e.ts >= s) && (u === null || e.ts <= u));
+
+    // 커버리지: 후보가 포함한 검색어의 희소성(IDF) 합. 한글·영어 낱말을 같은 기준으로 센다.
+    // 영어는 낱말 색인(어간 일치)으로, 한글은 부분 문자열(조사 무관)로 포함 여부를 본다.
+    const total = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM events').get()).n;
+    const cand = JSON.stringify(rows.map((e) => e.id));
+    const weightOf = new Map(rows.map((e) => [e.id, 0]));
+    const matched = new Map(rows.map((e) => [e.id, 0]));
+    for (const t of terms) {
+      let df;
+      let hit;
+      if (hasHangul(t)) {
+        df = this.#find({ table: 'events', fts: 'events_fts', cols: ['text'], terms: [t] }).length;
+        hit = new Set(rows.filter((e) => e.text.toLowerCase().includes(t)).map((e) => e.id));
+      } else {
+        df = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM events_words WHERE events_words MATCH ?').get(ftsPhrase(t))).n;
+        hit = new Set(this.db.prepare('SELECT rowid AS id FROM events_words WHERE events_words MATCH ? AND rowid IN (SELECT value FROM json_each(?))').all(ftsPhrase(t), cand).map((r) => r.id));
+      }
+      if (df === 0) continue;
+      const w = Math.log(1 + total / df);
+      for (const id of hit) {
+        weightOf.set(id, weightOf.get(id) + w);
+        matched.set(id, matched.get(id) + 1);
+      }
+    }
+    for (const e of rows) e.score = matched.get(e.id);
+    // 두 순위: bm25(낱말 빈도·문서 길이 반영) + 희소성 가중 커버리지. RRF 로 합친다.
+    const byCoverage = [...rows].sort((a, b) => weightOf.get(b.id) - weightOf.get(a.id) || (bmRank.get(a.id) ?? POOL) - (bmRank.get(b.id) ?? POOL) || b.id - a.id).map((e) => e.id);
+    const byId = new Map(rows.map((e) => [e.id, e]));
+    // 한글로만 일치한 후보는 bm25 목록에 없다. 목록 하나를 통째로 잃지 않게 bm25 목록 뒤에 커버리지 순으로 잇는다.
+    const bmList = bm.filter((id) => byId.has(id));
+    const inBm = new Set(bmList);
+    const bmFull = [...bmList, ...byCoverage.filter((id) => !inBm.has(id))];
+    const fused = rrf([bmFull, byCoverage]);
+    const out = [...fused]
+      .sort((a, b) => b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
+      .slice(0, limit)
+      .map(([id]) => byId.get(id));
+    return { terms, events: out };
   }
 
   /** 뱅크 요약 수치 */
