@@ -30,6 +30,7 @@ const HELP = `alc — agent-longterm-context CLI
   auto-recall [--prompt 글] [--log] [--budget n]     자동 회상: 질문 문장으로 검색한 결과를 출력한다.
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
         --log 는 검색 뒤 그 질문을 user 원문으로 남긴다(훅 JSON 의 session_id 가 세션이 된다). 검색할 낱말이 없거나 일치가 없으면 아무것도 출력하지 않는다.
+        환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
   history <항목 id> [--budget n]
   probe --question <질문> [--note 메모] [--item id]... [--event id]...
   probe --id <probe id> [--item id]... [--event id]...
@@ -42,6 +43,7 @@ const HELP = `alc — agent-longterm-context CLI
 환경 변수
   ALC_HOME   저장 위치 (절대 경로, 기본 ~/.agent-longterm-context)
   ALC_BANK   기본 뱅크
+  ALC_AUTO_RECALL  off 면 auto-recall 이 아무것도 하지 않음
   ALC_TZ     표시 시간대 (IANA 이름, 예: Asia/Seoul. 기본: 시스템 시간대). 저장은 언제나 UTC
 
 예
@@ -131,6 +133,10 @@ function toolArgs(cmd, v, pos) {
 async function autoRecall(args) {
   const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS['auto-recall'] }, allowPositionals: true, strict: true });
   if (positionals.length) throw new AlcError('INVALID_INPUT', 'auto-recall: 위치 인자는 받지 않음 (--prompt 또는 표준입력)');
+  // 자동화 도구(리뷰어·보고서 생성기 등)가 같은 설정으로 Claude 를 부를 때 끈다: 기계 프롬프트가 기억에 쌓이지 않고, 지난 대화가 그 프롬프트에 붙지 않는다.
+  const switchValue = process.env.ALC_AUTO_RECALL;
+  if (switchValue !== undefined && switchValue !== 'on' && switchValue !== 'off') throw new AlcError('CONFIG', `ALC_AUTO_RECALL 은 on 또는 off: ${JSON.stringify(switchValue)}`);
+  if (switchValue === 'off') return 0;
   let prompt = v.prompt;
   /** @type {string|undefined} 훅이 알려 준 세션. --log 로 남기는 원문에 붙는다(회상 결과가 세션 단위로 묶인다). */
   let session;

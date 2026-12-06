@@ -7,9 +7,11 @@ import { bankFile, resolveHome, validateName } from '../src/paths.mjs';
 import { validate } from '../src/schema.mjs';
 import { ROOT, tmpHome } from './helpers.mjs';
 
-function alc(home, args, input) {
+function alc(home, args, input, extra = {}) {
   const env = { ...process.env, ALC_HOME: home };
   delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  Object.assign(env, extra);
   const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
@@ -114,4 +116,18 @@ test('auto-recall: 훅 JSON 의 질문으로 검색해 출력하고, --log 면 �
   const bad = alc(home, ['auto-recall', '--bank', 'h'], 'not json');
   assert.notEqual(bad.code, 0);
   assert.match(bad.err, /훅 JSON 이 아님/);
+});
+
+test('auto-recall: ALC_AUTO_RECALL=off 면 붙이지도 남기지도 않는다', (t) => {
+  const home = tmpHome(t);
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'user', '--text', 'I bought a smoker for grilling ribs']).code, 0);
+  const hook = JSON.stringify({ prompt: 'When did I buy the smoker?', session_id: 'bot' });
+  const off = alc(home, ['auto-recall', '--bank', 'h', '--log'], hook, { ALC_AUTO_RECALL: 'off' });
+  assert.equal(off.code, 0, off.err);
+  assert.equal(off.out, '');
+  assert.doesNotMatch(alc(home, ['recall', '--bank', 'h', 'smoker']).out, /세션 bot/, '질문을 원문으로 남기지 않았다');
+  assert.match(alc(home, ['auto-recall', '--bank', 'h'], hook, { ALC_AUTO_RECALL: 'on' }).out, /<memory hits/);
+  const typo = alc(home, ['auto-recall', '--bank', 'h'], hook, { ALC_AUTO_RECALL: 'false' });
+  assert.notEqual(typo.code, 0, '잘못 쓴 값을 조용히 무시하지 않는다');
+  assert.match(typo.err, /ALC_AUTO_RECALL 은 on 또는 off/);
 });
