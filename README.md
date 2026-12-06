@@ -6,7 +6,20 @@ On [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) (all 500 questions
 
 It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. Raw history is stored append-only and searched lexically. On top of it sits a *current understanding state* that explicit, atomic operations update (`ADD / UPDATE / CONFIRM / REJECT / LINK / BRANCH / MERGE`), with user-confirmed instructions kept apart from what the agent only inferred.
 
-[한국어 README](README.ko.md)
+[한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
+
+> **New in 0.2.0:** ranked search, the user ledger, an auto-recall hook, and answer rules took Haiku 5.5 from 68.0% to 92.6% on LongMemEval-S. See the [changelog](CHANGELOG.md).
+
+## Why use it
+
+- **Full-history accuracy at a fraction of the cost.** On the same 50 LongMemEval-S questions, Sonnet 5.5 scored 94.0% with this memory and 94.0% with the whole history in its prompt, at $0.086 versus $0.744 per question. Haiku 5.5 scored 94.0% versus 92.0%, at $0.0065 versus $0.254.
+- **Strong with the smallest model.** 92.6% on all 500 questions with Haiku 5.5 (95% CI 90.0–94.6). Reading only the answer sessions, the same model tops out at 94.8%.
+- **Storing is free and instant.** No LLM call and no embedding when a message is saved: about 490 messages go in within 0.36 seconds. Nothing leaves your machine until the model reads the result.
+- **Works past the context window.** On LongMemEval-M, about 1.5 million tokens of history per question, Haiku 5.5 answered 87.0% of a 100-question sample with a 32k ledger.
+- **Nothing to run.** One SQLite file per bank, Node 22's built-in `node:sqlite`, zero npm dependencies, no server and no vector database. An MCP server and a CLI.
+- **It says what it did not show.** The ledger ends with the sessions that did not fit the budget, and cut messages carry their full length, so the model knows when to look further instead of guessing.
+- **Keeps what the user said apart from what the agent guessed.** Every state item is `confirmed` or `inferred`, changes are versioned, raw history is append-only, and any past state can be rebuilt.
+- **Every number can be checked.** Every answer of every run is published, and the retrieval metrics run for free without an LLM.
 
 ## Benchmark: LongMemEval
 
@@ -238,6 +251,7 @@ All results are published as measured, including failures and unfavourable numbe
 
 The design docs are in Korean.
 
+- [CHANGELOG.md](CHANGELOG.md) — release notes
 - [AGENTS.md](AGENTS.md) — install steps and tool rules for agents
 - [bench/longmemeval/](bench/longmemeval/) — benchmark runner, judge prompts, raw results
 - [docs/clients.md](docs/clients.md) — Claude Code, Codex, and Cursor setup; hooks

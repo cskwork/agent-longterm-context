@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
+
+## [0.2.0] — 2026-12-07
+
+The release that makes recall work. On LongMemEval-S, Claude Haiku 5.5 went from 68.0% (v0.1, 50 questions) to **92.6% on all 500 questions**, at $0.0065 per question and with no LLM call while storing.
+
+### Benchmark results
+
+| LongMemEval | Configuration | Accuracy | Answer cost per question |
+|---|---|---|---|
+| S, all 500 questions | Haiku 5.5, 16k-token ledger, answer rules | **92.6%** (95% CI 90.0–94.6) | **$0.0065** |
+| S, 50-question sample | Sonnet 5.5, same | 94.0% | $0.086 |
+| S, same 50 | Sonnet 5.5, whole history in the prompt | 94.0% | $0.744 |
+| S, same 50 | Haiku 5.5, whole history in the prompt | 92.0% | $0.254 |
+| M, 100-question sample (~1.5M tokens of history per question) | Haiku 5.5, 32k-token ledger | 87.0% | $0.0139 |
+| Oracle (answer sessions only), 500 | Haiku 5.5, answer rules: the reading ceiling | 94.8% | $0.0028 |
+
+Judge: Claude Sonnet 5.5 with the official LongMemEval prompts. How each step contributed (Haiku, all 500): ranked search + auto-recall 84.2% → user ledger 90.0% → answer rules 92.6%. Caveats are listed in the [README](README.md#limits-and-caveats).
+
+### Added
+
+- **Ranked search.** Raw events are ranked by fusing SQLite FTS5 BM25 over a Porter-stemmed word index with a rarity-weighted word-coverage score (RRF). The question itself can be the query. On S, answer sessions now rank in the top 10 for 90.9% of the questions (v0.1: 31.9%).
+- **User ledger.** `context_recall` returns raw history grouped by session in date order: every user message of a matched session in full, the assistant's replies only where they matched, the weekday and "N days ago" on each session, and a closing line listing whatever did not fit the budget. Cut messages are marked with their full length.
+- **`context_read` tool** (the 8th tool): full text of chosen events plus the neighbouring turns of the same session.
+- **`alc auto-recall`** for a Claude Code `UserPromptSubmit` hook: searches with the user's message before the model sees it, attaches the ledger, and with `--log` stores the message with the hook's `session_id`.
+- **Answer rules** in the Claude Code skill (`skills/agent-longterm-context/SKILL.md`): six rules for answering from memory (one definite answer, "never mentioned" is unknown and not zero, list then count, relative dates are relative to the session date, latest session wins).
+- **`ALC_TZ`**: dates and times are shown in the display time zone (default: the system zone). Storage stays UTC.
+- **`ALC_AUTO_RECALL=off`**: lets automation that shares the same Claude settings opt out, so machine prompts are neither stored nor given past context.
+- **Benchmark kit** in `bench/longmemeval/`: `run.mjs` (modes `auto`, `alc`, `full`; `--guide`, `--effort`), `retrieval.mjs` (free, LLM-less metrics: session recall and evidence completeness at a token budget), `report.mjs` (with 95% confidence intervals), `chart.mjs`. Data files are streamed, so the 2.7 GB M set runs on an ordinary machine.
+
+### Changed
+
+- `context_recall` shows raw events as the ledger instead of 140-character snippets. With snippets, 45 of 74 wrong answers had an evidence message that was never displayed.
+- The query no longer has a 12-term limit for raw-event ranking.
+- README rewritten in English with measured results; the Korean README is `README.ko.md`.
+
+### Upgrade notes
+
+- **The database schema moves from 1 to 2 automatically** the first time a bank is opened (adds the word index and the session index, and indexes existing events). Nothing is deleted.
+- To get the measured configuration in Claude Code, add the `UserPromptSubmit` hook from [docs/clients.md](docs/clients.md) and copy the skill.
+- Tool output labels are still Korean (for example `10일 전`, "10 days ago"). The benchmark ran with these labels.
+
+## [0.1.0] — 2026-12-04
+
+First public version.
+
+- SQLite store with append-only raw events, versioned state items, an operation log, relations, branches, and probes.
+- Seven atomic state operations: `ADD`, `UPDATE`, `CONFIRM`, `REJECT`, `LINK`, `BRANCH`, `MERGE`.
+- Confirmed vs inferred certainty on every item, shown in separate sections.
+- Past state (`STATE at`) and difference between two times (`DIFF`).
+- Lexical search in English and Korean (trigram index, Korean particle stripping).
+- MCP stdio server with no SDK, CLI, install doctor. Zero npm dependencies.
+- First LongMemEval-S pilot: 84.0% with Sonnet 5.5 and 68.0% with Haiku 5.5 on 50 questions, the agent searching by itself.
+
+[0.2.0]: https://github.com/kimseungdae/agent-longterm-context/releases/tag/v0.2.0
+[0.1.0]: https://github.com/kimseungdae/agent-longterm-context/tree/4ba2109
