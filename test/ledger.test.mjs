@@ -6,6 +6,9 @@ import { estimateTokens } from '../src/tokens.mjs';
 import { renderRecall } from '../src/tools.mjs';
 import { manualClock, memStore } from './helpers.mjs';
 
+// 이 파일의 기대값은 UTC 날짜로 썼다. 시간대 변환은 clock.test.mjs 에서 본다.
+process.env.ALC_TZ = 'UTC';
+
 const NOW = '2023-05-30T09:00:00.000Z';
 const filler = (n, word = 'lorem') => Array.from({ length: n }, () => word).join(' ');
 

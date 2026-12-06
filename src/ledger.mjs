@@ -8,6 +8,7 @@
 //   - 세션은 날짜순으로 놓고 "기준 시각으로부터 며칠 전"을 적는다. 날짜 계산을 모델에게 맡기지 않는다.
 //   - 예산에 못 실은 세션은 숨기지 않고 끝에 적는다. 무엇이 빠졌는지 알아야 모델이 더 찾는다.
 
+import { localDay, localParts } from './clock.mjs';
 import { estimateTokens } from './tokens.mjs';
 
 /** 사용자 발화 한 건에서 보여 주는 글자 수 */
@@ -58,16 +59,17 @@ export function bestWindow(text, terms, width) {
   return `${bestStart > 0 ? '…' : ''}${f.slice(bestStart, end)}${end < f.length ? '…' : ''}`;
 }
 
-/** 달력 날짜 차이(UTC 날짜 기준) @param {string} now @param {string} ts */
+/** 달력 날짜 차이(표시 시간대의 날짜 기준, clock.mjs) @param {string} now @param {string} ts */
 export function daysBefore(now, ts) {
-  return Math.round((Date.parse(`${now.slice(0, 10)}T00:00:00Z`) - Date.parse(`${ts.slice(0, 10)}T00:00:00Z`)) / DAY_MS);
+  return Math.round((Date.parse(`${localDay(now)}T00:00:00Z`) - Date.parse(`${localDay(ts)}T00:00:00Z`)) / DAY_MS);
 }
 
 /** "2023-05-20(토) 14:09 · 10일 전" @param {string} now @param {string} ts */
 export function dateLabel(now, ts) {
   const d = daysBefore(now, ts);
   const rel = d === 0 ? '오늘' : d > 0 ? `${d}일 전` : `${-d}일 뒤`;
-  return `${ts.slice(0, 10)}(${WEEKDAYS[new Date(ts).getUTCDay()]}) ${ts.slice(11, 16)} · ${rel}`;
+  const p = localParts(ts);
+  return `${p.date}(${WEEKDAYS[p.weekday]}) ${p.time} · ${rel}`;
 }
 
 /**
@@ -150,7 +152,7 @@ export function packLedger({ sessions, terms, budget, now, userCap = USER_CAP, a
 /** 끝 안내문: 무엇이 빠졌는지 숨기지 않는다 @param {number} total @param {number} shown @param {SessionHit[]} omitted */
 function footer(total, shown, omitted) {
   if (omitted.length === 0) return ['', `검색어에 걸린 묶음 ${total}개를 모두 표시함. 다른 낱말로 말한 내용은 여기 없을 수 있다(낱말을 바꿔 context_recall).`];
-  const listed = omitted.slice(0, OMITTED_LISTED).map((s) => `${s.ts.slice(0, 10)}(일치 ${s.hits.length})`).join(', ');
+  const listed = omitted.slice(0, OMITTED_LISTED).map((s) => `${localDay(s.ts)}(일치 ${s.hits.length})`).join(', ');
   return [
     '',
     `검색어에 걸린 묶음 ${total}개 중 ${shown}개만 표시함(예산). 미표시 ${omitted.length}개: ${listed}${omitted.length > OMITTED_LISTED ? ` 외 ${omitted.length - OMITTED_LISTED}개` : ''}.`,

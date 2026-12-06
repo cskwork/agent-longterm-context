@@ -9,6 +9,7 @@ node <REPO>/src/mcp.mjs [--bank <BANK>] [--home <절대 경로>]
 - 전송: stdio, 한 줄에 JSON-RPC 메시지 하나.
 - 기본 뱅크: `--bank` > 환경 변수 `ALC_BANK` > `default`. 도구 호출의 `bank` 인자가 있으면 그것이 우선한다.
 - 저장 위치: `--home` > 환경 변수 `ALC_HOME` > `~/.agent-longterm-context`.
+- 표시 시간대: 환경 변수 `ALC_TZ`(예: `Asia/Seoul`) > 시스템 시간대. 시각은 UTC 로 저장하고 출력의 날짜·시각·"N일 전"만 이 시간대로 보여 준다.
 - `<REPO>` 는 절대 경로로 쓴다. Windows 에서도 `node` 를 바로 실행하면 된다(`cmd /c` 불필요).
 
 > 이 저장소에서 실제로 시험한 클라이언트는 Claude Code(`claude -p`, 2.1.x)뿐이다. 나머지 형식은 각 클라이언트 문서에서 다시 확인할 것.

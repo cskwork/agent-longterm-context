@@ -19,6 +19,9 @@ import { estimateTokens } from '../../src/tokens.mjs';
 import { renderRecall } from '../../src/tools.mjs';
 import { elements, haystackRows, lmeDate } from './data.mjs';
 
+// LongMemEval dates are wall-clock times stored as UTC. Display them in UTC so labels match the dataset (src/clock.mjs).
+process.env.ALC_TZ = 'UTC';
+
 const { values: opt } = parseArgs({
   options: {
     data: { type: 'string' },

@@ -27,6 +27,9 @@ import { elements, haystackRows, lmeDate, questionIndex } from './data.mjs';
 import { judgePrompt } from './judge.mjs';
 import { sample } from './sample.mjs';
 
+// LongMemEval dates are wall-clock times stored as UTC. Display them in UTC so labels match the dataset (src/clock.mjs).
+process.env.ALC_TZ = 'UTC';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BANK = 'lme';
 
@@ -132,7 +135,7 @@ Today is ${date}. Answer the question from those sessions. If they do not contai
 async function answer(q, home) {
   const date = q.question_date;
   if (opt.mode === 'alc' || opt.mode === 'auto') {
-    const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date) } } } };
+    const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date), ALC_TZ: 'UTC' } } } };
     const args = [...ANSWER_ARGS, '--model', opt.model, '--max-turns', opt['max-turns'], '--max-budget-usd', opt['max-usd'], '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', 'mcp__alc__context_recall', 'mcp__alc__context_read'];
     if (opt.mode === 'alc') return { ...(await claude([...args, '--system-prompt', ALC_SYSTEM(date)], `Question: ${q.question}`)), auto_tokens: 0 };
     const hits = autoContext(q, home);

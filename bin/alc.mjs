@@ -42,6 +42,7 @@ const HELP = `alc — agent-longterm-context CLI
 환경 변수
   ALC_HOME   저장 위치 (절대 경로, 기본 ~/.agent-longterm-context)
   ALC_BANK   기본 뱅크
+  ALC_TZ     표시 시간대 (IANA 이름, 예: Asia/Seoul. 기본: 시스템 시간대). 저장은 언제나 UTC
 
 예
   alc state --bank my-project --budget 1500

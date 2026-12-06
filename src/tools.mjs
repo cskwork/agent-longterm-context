@@ -1,5 +1,6 @@
 // 도구 정의. MCP 서버와 CLI 가 같은 정의·검증·출력을 쓴다.
 
+import { localDay, localMinute } from './clock.mjs';
 import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
@@ -113,7 +114,7 @@ const opSchemas = [
 
 // ───────────────────────── 출력 보조 ─────────────────────────
 
-const day = (ts) => ts.slice(0, 10);
+const day = localDay;
 const flat = (s) => s.replace(/\s+/g, ' ').trim();
 
 function preview(s, n = BODY_PREVIEW) {
@@ -148,7 +149,7 @@ function snippet(textValue, terms) {
   return `${start > 0 ? '…' : ''}${f.slice(start, end)}${end < f.length ? '…' : ''}`;
 }
 
-const eventLine = (e, terms) => `- ev#${e.id} [${e.role} ${e.ts.slice(0, 16).replace('T', ' ')}${e.session ? ` ${e.session}` : ''}] ${terms ? snippet(e.text, terms) : preview(e.text, 400)}`;
+const eventLine = (e, terms) => `- ev#${e.id} [${e.role} ${localMinute(e.ts)}${e.session ? ` ${e.session}` : ''}] ${terms ? snippet(e.text, terms) : preview(e.text, 400)}`;
 
 const KIND_TITLE = { constraint: '제약', goal: '목표', decision: '결정', preference: '선호', fact: '사실', intent: '의도', question: '미해결 질문' };
 
@@ -237,7 +238,7 @@ export function renderRead(evs, limit) {
     header: [`# 원문 ${evs.length}건 (요청한 원문은 ▶ 표시)`],
     budget: limit,
     footerHint: 'budget 을 늘리거나 ids 를 줄일 것',
-    sections: [{ title: '## 원문 (시간 순)', lines: evs.map((e) => `${e.asked ? '▶ ' : '- '}ev#${e.id} [${e.role} ${e.ts.slice(0, 16).replace('T', ' ')}${e.session ? ` ${e.session}` : ''}] ${flat(e.text)}`), share: 1 }],
+    sections: [{ title: '## 원문 (시간 순)', lines: evs.map((e) => `${e.asked ? '▶ ' : '- '}ev#${e.id} [${e.role} ${localMinute(e.ts)}${e.session ? ` ${e.session}` : ''}] ${flat(e.text)}`), share: 1 }],
   }).text;
 }
 
@@ -252,7 +253,7 @@ export function renderHistory(h, limit) {
       o.op === 'MERGE' ? `분기 ${o.branch} → main` :
       o.op === 'REJECT' && d.abandoned ? `분기 ${d.abandoned} 폐기` :
       `#${o.item_id}`;
-    return `- ${o.ts.slice(0, 16).replace('T', ' ')} ${o.op} ${what}${o.reason ? ` — ${preview(o.reason, 160)}` : ''}${o.sources.length ? ` (출처 ${o.sources.map((e) => `ev#${e}`).join(',')})` : ''}`;
+    return `- ${localMinute(o.ts)} ${o.op} ${what}${o.reason ? ` — ${preview(o.reason, 160)}` : ''}${o.sources.length ? ` (출처 ${o.sources.map((e) => `ev#${e}`).join(',')})` : ''}`;
   };
   return compose({
     header,
