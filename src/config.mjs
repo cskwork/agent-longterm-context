@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AlcError } from './errors.mjs';
-import { validateName } from './paths.mjs';
+import { resolveDefaultBank, validateName } from './paths.mjs';
 import { ROLES } from './store.mjs';
 import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 
@@ -21,7 +21,7 @@ export const LEDGER_MODES = ['session', 'hits', 'focus'];
 
 /**
  * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, recency?: {halfLifeDays: number, weight: number}}} RecallDefaults
- * @typedef {{banks: [string, string][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
+ * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
  */
 
 /** @param {string} home @returns {Config} */
@@ -37,7 +37,8 @@ export function loadConfig(home) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new AlcError('CONFIG', `${file}: 최상위는 객체여야 함`);
   const banks = Object.entries(raw.banks ?? {}).map(([dir, bank]) => {
     if (!path.isAbsolute(dir)) throw new AlcError('CONFIG', `${file}: banks 의 경로는 절대 경로여야 함: ${dir}`);
-    return /** @type {[string, string]} */ ([realDir(dir), validateName('bank', bank)]);
+    // [실제 경로, 뱅크, 적은 경로]. 적은 경로는 심볼릭 링크를 풀기 전 이름(Claude 프로젝트 폴더 이름 비교용)
+    return /** @type {[string, string, string]} */ ([realDir(dir), validateName('bank', bank), path.resolve(dir)]);
   });
   if (raw.telemetry !== undefined && typeof raw.telemetry !== 'boolean') throw new AlcError('CONFIG', `${file}: telemetry 는 true/false`);
   return { banks, recall: checkRecall(raw.recall ?? {}, file), telemetry: raw.telemetry === true, file };
@@ -78,4 +79,15 @@ export function bankForCwd(config, cwd) {
     if ((dir === root || dir.startsWith(root + path.sep)) && (!best || root.length > best[0].length)) best = [root, bank];
   }
   return best ? best[1] : null;
+}
+
+/**
+ * 훅·가져오기가 쓸 뱅크. bank(--bank) > ALC_BANK > config.json 의 작업 폴더 연결 > "default".
+ * 연결이 하나라도 있는데 이 폴더가 연결되지 않았으면 null(아무것도 하지 않음).
+ * @param {{bank?: string, config: Config, cwd?: string|null, env?: NodeJS.ProcessEnv}} o @returns {string|null}
+ */
+export function bankFor({ bank, config, cwd, env = process.env }) {
+  if (bank !== undefined) return validateName('bank', bank);
+  if (env.ALC_BANK !== undefined) return resolveDefaultBank(env);
+  return bankForCwd(config, cwd ?? undefined) ?? (config.banks.length ? null : resolveDefaultBank(env));
 }

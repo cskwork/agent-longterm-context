@@ -2,6 +2,7 @@
 // agent-longterm-context CLI. MCP 도구와 같은 정의·검증을 쓴다.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 const [major, minor] = process.versions.node.split('.').map(Number);
@@ -37,6 +38,13 @@ const HELP = `alc — agent-longterm-context CLI
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
         대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
         사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
+  migrate <claude-memory|hindsight|transcripts|all> [--apply] [--include-automated]
+        [--map <hindsight 뱅크 또는 태그>=<뱅크>]... [--hindsight-url u(기본 ALC_HINDSIGHT_URL 또는 http://127.0.0.1:8888)] [--hindsight-file f] [--claude-dir d] [--codex-dir d]
+        다른 기억을 옮겨 온다. --apply 가 없으면 무엇을 옮길지만 보여 준다. 다시 실행해도 겹치지 않는다.
+        claude-memory: Claude Code 파일 기억 → 상태 항목(feedback·user 는 확정, project·reference 는 추론)
+        hindsight: Hindsight 핵심 페이지 → 상태 항목(추론). 기능 작업 페이지는 옮기지 않는다
+        transcripts: Claude Code·Codex 대화 기록 → 원문. 사람이 직접 연 대화만(SDK·codex exec·하위 에이전트는 --include-automated)
+        뱅크: --bank > ALC_BANK > config.json 의 작업 폴더 연결(연결이 있으면 연결된 폴더만) > "default". 훅과 같은 규칙이다. Hindsight 는 --map(태그 > Hindsight 뱅크) > --bank > 기본 뱅크
   history <항목 id> [--budget n]
   probe --question <질문> [--note 메모] [--item id]... [--event id]...
   probe --id <probe id> [--item id]... [--event id]...
@@ -69,6 +77,7 @@ const SPECS = {
   'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' } },
   'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
+  migrate: { apply: { type: 'boolean' }, 'include-automated': { type: 'boolean' }, map: { type: 'string', multiple: true }, 'hindsight-url': { type: 'string' }, 'hindsight-file': { type: 'string' }, 'claude-dir': { type: 'string' }, 'codex-dir': { type: 'string' } },
   diff: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, budget: { type: 'string' } },
 };
 
@@ -154,13 +163,8 @@ function readHook(cmd) {
  * @param {any} v @param {ReturnType<import('../src/config.mjs').loadConfig>} config @param {string|undefined} cwd
  */
 async function hookBank(v, config, cwd) {
-  if (v.bank !== undefined) return v.bank;
-  const { resolveDefaultBank } = await import('../src/paths.mjs');
-  if (process.env.ALC_BANK !== undefined) return resolveDefaultBank();
-  const { bankForCwd } = await import('../src/config.mjs');
-  const mapped = bankForCwd(config, cwd ?? process.cwd());
-  if (mapped) return mapped;
-  return config.banks.length ? null : resolveDefaultBank();
+  const { bankFor } = await import('../src/config.mjs');
+  return bankFor({ bank: v.bank, config, cwd: cwd ?? process.cwd() });
 }
 
 /** 계측 한 줄을 <home>/logs/<name>.jsonl 에 덧붙인다. config.json 의 "telemetry": true 또는 ALC_TELEMETRY=on 일 때만(실패해도 훅은 계속).
@@ -278,6 +282,79 @@ async function importTranscriptCmd(args) {
   return 0;
 }
 
+/** 다른 기억 옮겨 오기. @param {string[]} args */
+async function migrateCmd(args) {
+  const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS.migrate }, allowPositionals: true, strict: true });
+  const m = await import('../src/migrate.mjs');
+  const source = positionals[0];
+  if (positionals.length !== 1 || !(source === 'all' || m.MIGRATE_SOURCES.includes(source))) {
+    throw new AlcError('INVALID_INPUT', `migrate: 출처 하나를 줄 것: ${[...m.MIGRATE_SOURCES, 'all'].join('|')}`);
+  }
+  const want = (s) => source === 'all' || source === s;
+  const { validateName } = await import('../src/paths.mjs');
+  /** @type {Record<string, string>} Hindsight 뱅크 또는 태그 → 뱅크 */
+  const map = Object.create(null);
+  for (const pair of v.map ?? []) {
+    const i = pair.lastIndexOf('=');
+    if (i <= 0) throw new AlcError('INVALID_INPUT', `--map 은 <hindsight 뱅크 또는 태그>=<뱅크>: ${pair}`);
+    map[pair.slice(0, i)] = validateName('bank', pair.slice(i + 1));
+  }
+  const apply = Boolean(v.apply);
+  const dirs = m.defaultDirs();
+  const claudeDir = v['claude-dir'] ?? dirs.claude;
+  const hsFile = v['hindsight-file'];
+  /** @type {Record<string, any>} */
+  const report = { apply };
+  const lines = [];
+  const bankLines = (byBank, fmt) => Object.entries(byBank).map(([b, c]) => `  ${b}: ${fmt(c)}`);
+  const itemFmt = (c) => `추가 ${c.add}, 갱신 ${c.update}, 그대로 ${c.same}, 사용자가 바꿔 둠 ${c.kept}${c.elsewhere ? `, 다른 뱅크에 있음 ${c.elsewhere}` : ''}`;
+  const skipFmt = (s) => Object.entries(s).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ') || '없음';
+  const { createContext } = await import('../src/tools.mjs');
+  const ctx = createContext();
+  try {
+    // Hindsight 는 무엇이든 쓰기 전에 먼저 읽는다(주소를 직접 준 all 이 실패해도 반쯤 쓴 채로 끝나지 않게)
+    // all 에서는 기본 주소의 서버가 없어도 나머지를 한다
+    const pages = want('hindsight')
+      ? await m.loadHindsight({ url: v['hindsight-url'] ?? process.env.ALC_HINDSIGHT_URL, file: hsFile }).catch((err) => {
+          if (source !== 'all' || hsFile !== undefined || v['hindsight-url'] !== undefined || !(/** @type {any} */ (err).unreachable)) throw err;
+          return { error: err instanceof Error ? err.message : String(err) };
+        })
+      : null;
+    if (want('claude-memory')) {
+      const plan = m.planClaudeMemory({ dir: claudeDir, bank: v.bank, config: ctx.config });
+      const r = m.applyItems(ctx, plan.items, apply);
+      report['claude-memory'] = { ...r, skipped: plan.skipped };
+      lines.push(`claude-memory: 기억 ${plan.items.length}개 (건너뜀: ${skipFmt(plan.skipped)})`, ...bankLines(r.byBank, itemFmt), ...r.failed.map((f) => `  실패: ${f}`));
+    }
+    if (pages && !Array.isArray(pages)) {
+      report.hindsight = { skipped: true, error: pages.error };
+      lines.push(`hindsight: 건너뜀 (${pages.error})`);
+    } else if (pages) {
+      const snapshot = hsFile !== undefined ? path.resolve(hsFile) : m.hindsightSnapshotPath(ctx.home);
+      const plan = m.planHindsight(pages, { snapshot, bank: v.bank, map });
+      // 전문 파일은 실제로 넣거나 바꿀 항목이 있을 때만 남긴다
+      const dry = m.applyItems(ctx, plan.items, false);
+      const writes = !dry.failed.length && Object.values(dry.byBank).some((c) => c.add + c.update > 0);
+      if (apply && hsFile === undefined && writes) m.writeJsonAtomic(snapshot, pages);
+      const r = m.applyItems(ctx, plan.items, apply);
+      report.hindsight = { ...r, skipped: plan.skipped, snapshot };
+      lines.push(`hindsight: 페이지 ${pages.length}개 중 핵심 ${plan.items.length}개 (건너뜀: ${skipFmt(plan.skipped)})`, ...bankLines(r.byBank, itemFmt), ...r.failed.map((f) => `  실패: ${f}`));
+    }
+    if (want('transcripts')) {
+      const plan = m.planTranscripts({ claudeDir, codexDir: v['codex-dir'] ?? dirs.codex, bank: v.bank, config: ctx.config, includeAutomated: v['include-automated'] });
+      const r = m.importFiles(ctx, plan.files, apply);
+      report.transcripts = { ...r, skipped: plan.skipped };
+      lines.push(`transcripts: 대화 ${plan.files.length}개 (건너뜀: ${skipFmt(plan.skipped)})`, ...bankLines(r.byBank, (c) => (apply ? `대화 ${c.files}개, 원문 ${c.added}개 추가` : `후보 대화 ${c.files}개(새 줄만 가져옴)`)));
+      for (const f of r.failed) lines.push(`  실패: ${f}`);
+    }
+  } finally {
+    ctx.close();
+  }
+  if (!apply) lines.push('(계획만 보여 줌. 쓰려면 --apply)');
+  process.stdout.write(v.json ? `${JSON.stringify(report, null, 2)}\n` : `${lines.join('\n')}\n`);
+  return Object.values(report).some((x) => x?.failed?.length) ? 1 : 0;
+}
+
 async function main(argv) {
   const cmd = argv[0];
   if (cmd === undefined || cmd === 'help' || cmd === '--help' || cmd === '-h') {
@@ -304,6 +381,7 @@ async function main(argv) {
   }
   if (cmd === 'auto-recall') return autoRecall(argv.slice(1));
   if (cmd === 'import-transcript') return importTranscriptCmd(argv.slice(1));
+  if (cmd === 'migrate') return migrateCmd(argv.slice(1));
   if (!(cmd in SPECS)) throw new AlcError('INVALID_INPUT', `알 수 없는 명령: ${cmd} (alc help 참고)`);
   const { values, positionals } = parseArgs({ args: argv.slice(1), options: { ...COMMON, ...SPECS[/** @type {keyof typeof SPECS} */ (cmd)] }, allowPositionals: true, strict: true });
   const [tool, args] = toolArgs(cmd, values, positionals);

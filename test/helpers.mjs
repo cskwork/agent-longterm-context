@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,3 +51,17 @@ export function memStore(t, now = manualClock()) {
 
 /** 간단한 ADD 연산 */
 export const add = (subject, body, extra = {}) => ({ op: 'ADD', kind: 'decision', subject, body, certainty: 'confirmed', ...extra });
+
+/** JSONL 본문 */
+export const jsonl = (recs) => `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`;
+
+/** bin/alc.mjs 를 임시 home 으로 실행한다. 뱅크·자동 회상 환경 변수는 지운다. */
+export function alcCli(home, args, input, extra = {}) {
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  delete env.ALC_HINDSIGHT_URL;
+  Object.assign(env, extra);
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}

@@ -176,6 +176,14 @@ CREATE UNIQUE INDEX probe_targets_event ON probe_targets(probe_id, event_id) WHE
 /** sqlite 행(null prototype)을 보통 객체로 */
 const plain = (row) => ({ ...row });
 
+/** ADD/UPDATE 의 가져오기 출처(origin: {key, sha}) → 연산 detail. MCP 스키마에는 없어 migrate 만 쓴다. @param {Record<string, any>} op */
+function originDetail(op) {
+  if (op.origin === undefined) return {};
+  const o = op.origin;
+  if (o === null || typeof o !== 'object' || typeof o.sha !== 'string' || !o.sha) throw new AlcError('INVALID_INPUT', 'origin 은 {key, sha} 문자열 객체여야 함');
+  return { origin: { key: text('origin.key', o.key, LIMITS.reason), sha: o.sha } };
+}
+
 /** @param {string} field @param {unknown} v @param {string[]} allowed */
 function oneOfValues(field, v, allowed) {
   if (typeof v !== 'string' || !allowed.includes(v)) {
@@ -371,6 +379,19 @@ export class Store {
     return plain(row);
   }
 
+  /**
+   * 가져오기(migrate)로 만든 항목의 출처, 가장 최근 ADD/UPDATE 부터. detail.origin({key, sha})이 있는 연산과,
+   * reason 이 legacyPrefix 로 시작하는 연산(origin 이 생기기 전 수동 가져오기)을 함께 돌려준다.
+   * touched: 그 뒤에 그 항목을 확정·기각했거나 그 항목을 대체한(다른 분기 포함) 연산이 있다. LINK 는 세지 않는다.
+   * @param {string} legacyPrefix @returns {{item: number, status: string, origin: {key: string, sha: string}|null, reason: string|null, touched: boolean}[]}
+   */
+  origins(legacyPrefix) {
+    return this.db
+      .prepare("SELECT o.item_id AS item, i.status AS status, json_extract(o.detail, '$.origin') AS origin, o.reason AS reason, EXISTS (SELECT 1 FROM ops t WHERE (t.item_id = o.item_id OR t.from_item_id = o.item_id) AND t.id > o.id AND t.op IN ('CONFIRM', 'UPDATE', 'REJECT')) AS touched FROM ops o JOIN items i ON i.id = o.item_id WHERE o.op IN ('ADD', 'UPDATE') AND (json_extract(o.detail, '$.origin') IS NOT NULL OR substr(o.reason, 1, ?) = ?) ORDER BY o.id DESC")
+      .all(legacyPrefix.length, legacyPrefix)
+      .map((r) => ({ item: Number(r.item), status: String(r.status), origin: r.origin ? JSON.parse(String(r.origin)) : null, reason: r.reason === null ? null : String(r.reason), touched: Boolean(r.touched) }));
+  }
+
   // ───────────────────────── 상태 연산 ─────────────────────────
 
   /**
@@ -424,7 +445,7 @@ export class Store {
     const branch = this.#openBranch(op.branch ?? MAIN);
     const sources = this.#sources(op, ctx);
     const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: null, ts: ctx.ts });
-    const opId = this.#recordOp(ctx, { op: 'ADD', itemId, branch, reason: op.reason, detail: {}, sources });
+    const opId = this.#recordOp(ctx, { op: 'ADD', itemId, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     this.#setRef(ctx, op.ref, itemId);
     return { op: 'ADD', item: itemId };
@@ -452,7 +473,7 @@ export class Store {
     }
     const sources = this.#sources(op, ctx);
     const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: target.id, ts: ctx.ts });
-    const opId = this.#recordOp(ctx, { op: 'UPDATE', itemId, fromItemId: target.id, branch, reason: op.reason, detail: {}, sources });
+    const opId = this.#recordOp(ctx, { op: 'UPDATE', itemId, fromItemId: target.id, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     if (branch === target.branch) this.#change(target, 'status', 'superseded', opId, ctx.ts);
     this.#setRef(ctx, op.ref, itemId);

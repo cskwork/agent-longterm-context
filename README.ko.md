@@ -161,6 +161,23 @@ node bin/alc.mjs apply  --bank my-project --event-role user --event-text "DB 는
 node bin/alc.mjs state  --bank my-project --budget 1500
 ```
 
+### 쓰던 기억 옮겨 오기
+
+`alc migrate` 는 이미 쌓인 기억을 옮긴다. `--apply` 가 없으면 계획만 보여 주고, 다시 실행해도 새로 넣는 것이 없다.
+
+```sh
+node bin/alc.mjs migrate all                       # 계획: Claude Code 기억 파일, Hindsight, 지난 대화 기록
+node bin/alc.mjs migrate claude-memory --apply     # ~/.claude/projects/*/memory/*.md → 상태 항목
+node bin/alc.mjs migrate hindsight --apply --map project:AIDT=aidt   # Hindsight 핵심 페이지 → 추론 상태 항목
+node bin/alc.mjs migrate transcripts --apply       # 사람이 직접 연 Claude Code·Codex 대화 → 원문
+```
+
+- **claude-memory**: `feedback`·`user` 기억은 확정 항목, `project`·`reference` 기억은 추론 항목이 된다. 뱅크는 그 프로젝트의 작업 폴더로 정한다.
+- **hindsight**: 핵심 페이지(구성·개념·관례·결정)만 추론 `fact` 항목으로 옮긴다. 기능 작업 페이지는 실제 코딩 질문 69개에서 정답률을 11.6%(기억 없음)에서 15.9%로만 올려 옮기지 않는다. 페이지 전문은 `<ALC_HOME>/migrate/` 에 저장한다. `--map` 으로 Hindsight 뱅크나 태그를 뱅크에 연결한다.
+- **transcripts**: 사람이 직접 연 대화만 옮긴다(Claude Code CLI·데스크톱·IDE, Codex TUI·CLI). SDK 실행(`claude -p`, entrypoint `sdk-*`), `codex exec` 실행, Codex 하위 에이전트는 사용자 발화가 없고 부모 대화에 이미 있는 내용을 되풀이하므로 `--include-automated` 일 때만 넣는다.
+- 뱅크는 훅과 같은 규칙을 따른다: `--bank` > `ALC_BANK` > `config.json` 의 작업 폴더 연결(연결이 있으면 연결된 폴더만) > `default`. 원본이 바뀌면 새로 넣지 않고 그 항목을 갱신하고, 사용자가 기각·대체·확정한 항목은 그대로 둔다. 다른 뱅크에 이미 옮긴 상태 항목은 그 뱅크에 두고 거기서 갱신한다(`다른 뱅크에 있음`). 다른 뱅크를 읽지 못하면 아무것도 쓰지 않는다.
+- **`--apply` 전에**: `config.json` 에 프로젝트 폴더와 뱅크를 먼저 연결한다. 훅에 프로젝트마다 `--bank` 만 적어 두면 migrate 는 폴더의 뱅크를 모르므로 모두 `default` 로 간다. 대화 기록 가져오기는 뱅크마다 따로 기록하므로, 가져온 뒤 연결을 바꾸면 새 뱅크로 다시 가져온다. 훅이 질문을 이미 기록하고 있으면(`auto-recall --log`) 옮긴 대화 기록과 질문이 겹친다.
+
 ---
 
 ## 개념

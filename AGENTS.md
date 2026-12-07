@@ -115,6 +115,7 @@ node bin/alc.mjs auto-recall --bank <BANK> [--prompt "질문"] [--log] [--budget
 node bin/alc.mjs history --bank <BANK> <id>
 node bin/alc.mjs probe   --bank <BANK> --question "..." [--item 3] [--event 7]
 node bin/alc.mjs diff    --bank <BANK> --from 2026-12-01 [--to 2026-12-04]
+node bin/alc.mjs migrate claude-memory|hindsight|transcripts|all [--apply] [--map <hindsight 뱅크 또는 태그>=<BANK>] [--include-automated]
 node bin/alc.mjs banks | doctor | mcp
 ```
 

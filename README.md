@@ -161,6 +161,23 @@ node bin/alc.mjs apply  --bank my-project --event-role user --event-text "Let's 
 node bin/alc.mjs state  --bank my-project --budget 1500
 ```
 
+### Bring in existing memory
+
+`alc migrate` copies memory you already have. It only shows the plan until you add `--apply`, and running it again adds nothing new.
+
+```sh
+node bin/alc.mjs migrate all                       # plan: Claude Code memory files, Hindsight, past transcripts
+node bin/alc.mjs migrate claude-memory --apply     # ~/.claude/projects/*/memory/*.md → state items
+node bin/alc.mjs migrate hindsight --apply --map project:AIDT=aidt   # Hindsight core pages → inferred state items
+node bin/alc.mjs migrate transcripts --apply       # Claude Code and Codex transcripts you ran yourself → raw history
+```
+
+- **claude-memory**: `feedback` and `user` memories become confirmed items, `project` and `reference` memories become inferred items. The bank comes from the project's work folder.
+- **hindsight**: only core pages (component, concept, convention, decision) move, as inferred `fact` items. Feature-work pages stay behind: on 69 real coding questions they raised accuracy only from 11.6% (no memory) to 15.9%. The full pages are saved to `<ALC_HOME>/migrate/`. `--map` routes a Hindsight bank or tag to a bank.
+- **transcripts**: only sessions a person opened (Claude Code CLI, desktop, or IDE; Codex TUI/CLI). Runs started through the SDK (`claude -p`, entrypoint `sdk-*`) or `codex exec`, and Codex subagents, carry no user words and repeat what the parent session already holds, so `--include-automated` is opt-in.
+- Banks follow the hook rule: `--bank` > `ALC_BANK` > folder mappings in `config.json` (with mappings, only mapped folders are imported) > `default`. An edited source updates its item instead of adding a new one, and items a user rejected, replaced, or confirmed are left alone. A state item already migrated into another bank stays there and is updated there (`다른 뱅크에 있음`); if another bank cannot be read, nothing is written.
+- **Before `--apply`**: map each project folder to its bank in `config.json` first. Hooks with a per-project `--bank` alone do not tell migrate where a folder belongs, so everything lands in `default`. Transcript import is tracked per bank, so changing a mapping after importing transcripts imports them again into the new bank. If a hook already logs prompts (`auto-recall --log`), migrated transcripts repeat those prompts.
+
 Tool output is currently written in Korean (section titles and labels such as `10일 전`, "10 days ago"). The benchmark ran with these labels.
 
 ---

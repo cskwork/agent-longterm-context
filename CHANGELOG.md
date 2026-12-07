@@ -4,6 +4,18 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-07
+
+Bring existing memory into ALC with one command.
+
+### Added
+
+- **`alc migrate <claude-memory|hindsight|transcripts|all>`**. It shows a plan by default and writes only with `--apply`. Reruns add nothing: each ADD/UPDATE records its source key and hash in the op's `detail.origin` (not in `reason`), so an edited source becomes an `UPDATE`, and an item the user rejected, replaced, or confirmed afterwards is left alone. A source already migrated into another bank stays there and is updated there; if another bank cannot be read, nothing is written. A failing bank is reported and the rest still run. Items added by hand earlier with `reason: "migrated from <key>"` are recognized too.
+  - `claude-memory`: Claude Code memory files become state items. `feedback`/`user` are confirmed, `project`/`reference` are inferred. The bank comes from the project's work folder (`cwd` in its transcripts). When the transcripts are gone, the project folder name is matched against mapped folders (exact name or name + `-`, longest wins).
+  - `hindsight`: Hindsight core pages (not `knowledge:feature-work`) become inferred `fact` items, read from a running server or `--hindsight-file`. Feature-work pages are skipped: as auto-injected context they scored 15.9% against 11.6% with no memory on 69 real coding questions. The full export is saved under `<ALC_HOME>/migrate/`. `--map` routes a Hindsight bank or a tag (for example `project:AIDT=aidt`) to a bank.
+  - `transcripts`: Claude Code and Codex transcripts through the existing idempotent import. Only sessions a person opened are imported (Claude Code other than SDK runs with entrypoint `sdk-*`; Codex other than `codex exec`, subagents, or Codex launched by Claude Code); `--include-automated` adds the rest. On one machine 3,364 of 3,675 transcripts were automated runs.
+- `Store.origins()` lists migrated items. `config.bankFor()` is now the one bank rule for hooks and migrate (`--bank` > `ALC_BANK` > folder mapping > `default`).
+
 ## [0.3.0] — 2026-12-07
 
 Coding-agent memory. This release (from the cskwork fork) adds what a coding agent needs to remember its own work: the agent's replies, not just the user's prompts. It also adds a ledger tuned for coding transcripts.
