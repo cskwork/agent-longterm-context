@@ -55,3 +55,16 @@ test('context_recall: 예산 안에서 항목·원문을 모두 싣는다', (t) 
   assert.match(text, /## 원문/);
   assert.match(text, /개만 표시함\(예산\)\. 미표시 \d+개/, '못 실은 원문은 숨기지 않고 적는다');
 });
+
+test('context_recall diagnostics(#9): 글은 그대로 두고 표시·미표시 세션과 쓴 토큰을 data 에 담는다', (t) => {
+  const ctx = toolCtx(t);
+  for (let i = 0; i < 30; i++) runTool('context_log', { role: 'user', text: `배포 일정 논의 ${i}: ${'다'.repeat(100)}`, session: `s${i}` }, ctx);
+  const r = runTool('context_recall', { query: '배포', budget: 500, limit: 30 }, ctx);
+  const d = r.data.diagnostics;
+  assert.equal(d.sessions, 30);
+  assert.equal(d.shownSessions + d.omittedSessions, 30);
+  assert.ok(d.omittedSessions > 0);
+  assert.equal(d.usedTokens, estimateTokens(r.text));
+  assert.equal(d.budget, 500);
+  assert.doesNotMatch(r.text, /diagnostics|seedHits/);
+});

@@ -185,7 +185,29 @@ export function renderState(st, limit) {
 }
 
 /** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts] */
-export function renderRecall(r, depth, limit, store, { ledger = 'session' } = {}) {
+export function renderRecall(r, depth, limit, store, opts = {}) {
+  return recallView(r, depth, limit, store, opts).text;
+}
+
+/**
+ * 회상 글과 진단값(#9). 진단값은 글에 넣지 않는다(모델이 보는 토큰은 그대로). 평가 하니스·런타임이 "한 번으로 충분했나"를 판단하는 데 쓴다.
+ * @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts]
+ */
+export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) {
+  const view = (/** @type {string} */ text, /** @type {{shown: number, omitted: number}|null} */ packed) => ({
+    text,
+    diagnostics: {
+      items: r.items.length,
+      probes: r.probes.length,
+      seedHits: r.sessions.reduce((n, s) => n + s.hits.length, 0),
+      sessions: r.sessions.length,
+      shownSessions: packed?.shown ?? 0,
+      omittedSessions: packed?.omitted ?? (depth === 'raw' ? 0 : r.sessions.length),
+      truncatedTurns: [...text.matchAll(/\[\d+자 중 일부\]/g)].length,
+      usedTokens: estimateTokens(text),
+      budget: limit,
+    },
+  });
   const header = [`# 회상: ${JSON.stringify(r.query)} (bank=${r.bank}, 검색어 ${r.terms.join(' ')}${r.since ? `, since ${r.since}` : ''}${r.until ? `, until ${r.until}` : ''})`];
   const found = r.items.length + r.probes.length + r.events.length;
   if (found === 0) header.push('', '(일치 없음. 다른 낱말로 다시 찾거나, 끝내 못 찾으면 context_probe 로 질문을 남길 것)');
@@ -223,7 +245,7 @@ export function renderRecall(r, depth, limit, store, { ledger = 'session' } = {}
     { title: '## 항목의 출처 원문', lines: sourceLines, share: 1 },
   ];
   const footerHint = 'budget 을 늘리거나 질의를 좁힐 것';
-  if (depth !== 'raw' || r.sessions.length === 0) return compose({ header, budget: limit, footerHint, sections }).text;
+  if (depth !== 'raw' || r.sessions.length === 0) return view(compose({ header, budget: limit, footerHint, sections }).text, null);
 
   // 원문은 세션 원장으로: 상태 쪽이 쓰고 남은 예산을 모두 준다(상태 쪽은 많아도 절반까지).
   const hasState = sections.some((x) => x.lines.length > 0);
@@ -235,7 +257,7 @@ export function renderRecall(r, depth, limit, store, { ledger = 'session' } = {}
   const packed = ledger === 'focus'
     ? packFocus({ sessions: r.sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now() })
     : packLedger({ sessions: r.sessions, terms: r.terms, budget: room, now: store.now(), mode: ledger });
-  return [prefix, ...packed.lines].join('\n');
+  return view([prefix, ...packed.lines].join('\n'), packed);
 }
 
 /** @param {ReturnType<Store['read']>} evs @param {number} limit */
@@ -381,7 +403,8 @@ export const TOOLS = [
     run(a, ctx) {
       const store = ctx.store(a.bank);
       const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8 });
-      return { data: r, text: renderRecall(r, a.depth ?? 'raw', checkBudget(a.budget ?? DEFAULT_RECALL_BUDGET), store) };
+      const v = recallView(r, a.depth ?? 'raw', checkBudget(a.budget ?? DEFAULT_RECALL_BUDGET), store);
+      return { data: { ...r, diagnostics: v.diagnostics }, text: v.text };
     },
   },
   {
