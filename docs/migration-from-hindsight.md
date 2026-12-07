@@ -64,7 +64,7 @@
 Hindsight 의 Claude Code 훅(`claude-hook.js`)도 프롬프트마다 실행되지만, 기억 내용은 세션마다 한 번만 붙였다. 다시 붙이는 설정 `autoInjectEveryTurns` 의 기본값은 `0`(다시 붙이지 않음)이었다. ALC 는 1·3 번을 같은 방식으로 하고, 2 번에서 강하게 맞는 새 기억만 작게 더 붙인다. 근거는 아래 실측이다.
 
 1. **첫 프롬프트:** 프롬프트로 뱅크를 검색해 결과를 붙인다. 붙인 뒤 `<ALC_HOME>/recalled/<bank>/<sha1(session)>` 에 표식 파일을 만든다. 걸린 것이 없으면 표식을 만들지 않으므로 다음 프롬프트에서 다시 검색한다.
-2. **그다음 프롬프트:** 다시 검색한다. 이 세션의 원문(이미 대화 안에 있음)과 표식에 적힌 원문(이미 붙임)은 뺀다. 남은 원문 중 가장 잘 맞은 것의 가중치가 `laterMinWeight`(기본 10) 이상이면 예산 `laterBudget`(기본 2000)으로 붙이고, 붙인 원문 id 를 표식에 더한다. 가중치 = 그 원문 조각이 담은 프롬프트 낱말의 드묾 점수 `ln(1 + 조각 수 / 그 낱말이 든 조각 수)` 의 합이다. 드문 낱말 2~3개가 함께 맞으면 10 을 넘는다.
+2. **그다음 프롬프트:** 다시 검색한다. 이 세션의 원문(이미 대화 안에 있음)과 표식에 적힌 원문(이미 붙임)은 뺀다. 남은 원문 중 가장 잘 맞은 것의 가중치가 `laterMinWeight`(기본 10) 이상이면 예산 `laterBudget`(기본 8000, 0.5.0 은 2000)으로 붙이고, 붙인 원문 id 를 표식에 더한다. 가중치 = 그 원문 조각이 담은 프롬프트 낱말의 드묾 점수 `ln(1 + 조각 수 / 그 낱말이 든 조각 수)` 의 합이다. 드문 낱말 2~3개가 함께 맞으면 10 을 넘는다.
 3. **붙일 것이 없을 때:** 한 줄 안내 `<memory reminder>` 만 붙인다. 안내는 이 대화에 없는 지난 결정·이유·작업이 필요하면 `context_recall` 다음 `context_read` 를 쓰라고 말한다(Hermes 는 `alc_recall`, `alc_read`). Hindsight 가 매 턴 붙이던 한 줄(`N Hindsight pages cover this project: search them ...`)과 같은 역할이다.
 
 세션 안의 기억은 세 가지로 쓰인다.
@@ -80,7 +80,7 @@ Hindsight 의 Claude Code 훅(`claude-hook.js`)도 프롬프트마다 실행되�
 | `firstPromptOnly` | `true` | `false` 면 매 프롬프트 회상한다(0.3.0 의 동작). CLI `--every-prompt` 도 같다 |
 | `reminder` | `true` | `false` 면 이후 프롬프트에 붙일 기억이 없을 때 아무것도 붙이지 않는다. CLI `--no-reminder` 도 같다 |
 | `laterMinWeight` | `10` | 이후 프롬프트에 새 기억을 붙이는 가중치 기준. CLI `--later-min-weight` |
-| `laterBudget` | `2000` | 이후 프롬프트에 붙이는 예산. `0` 이면 이후 프롬프트는 다시 검색하지 않는다(안내만). CLI `--later-budget` |
+| `laterBudget` | `8000` | 이후 프롬프트에 붙이는 예산. `0` 이면 이후 프롬프트는 다시 검색하지 않는다(안내만). CLI `--later-budget` |
 
 세션 이름이 없는 호출(`--prompt` 만 주고 훅 JSON 의 `session_id` 도 `--session` 도 없는 경우)은 표식을 만들 수 없으므로 매번 회상한다. 벤치마크는 이 경로를 쓴다.
 
@@ -145,3 +145,5 @@ LongMemEval-S 500 문항을 "대화 중간에 온 질문" 으로 돌렸다(`--mo
 - 대조 실행(모든 질문에 기준·안내 없이 2k 원장): 74.4%. 이후(74.0%)와 차이가 없다(33 대 35, p = 0.90). 기준 10 미만 질문에서는 안내만 준 쪽이 2k 원장과 같았다(11 대 10). 그래서 하락은 모두 예산 2k 에서 온다. 기준과 안내는 측정할 만한 손해가 없다.
 
 즉 이후 프롬프트가 대화 밖의 기억을 정말 필요로 하면, 2k 예산은 약 18 점을 잃는다. 실제 세션에서 그런 프롬프트는 이후 프롬프트의 약 1.6% 로 추정된다(위 판정). 정확도가 더 중요하면 `recall.laterBudget` 을 올린다. 자세한 표: [bench/longmemeval/README.md](../bench/longmemeval/README.md#later-prompts-in-a-session---mode-later-050).
+
+> 0.6.0 에서 `laterBudget` 기본값을 8000 으로 올렸다. 근거와 모든 평가 모음: [bench/session-recall/README.md](../bench/session-recall/README.md).

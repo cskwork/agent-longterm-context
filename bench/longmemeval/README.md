@@ -62,6 +62,7 @@ All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples s
 | [s500-ledger-guide-rerun-haiku-5-5.jsonl](results/s500-ledger-guide-rerun-haiku-5-5.jsonl) | same, current code (2026-12-07) | Haiku 5.5 | S, 500 | 92.0% |
 | [s500-later-w10-b2000-haiku-5-5.jsonl](results/s500-later-w10-b2000-haiku-5-5.jsonl) | `later`: the question as a later prompt of a session (0.5.0 defaults: ledger at 2k only when weight ≥ 10, else the one-line reminder), answer rules, 2026-12-08 | Haiku 5.5 | S, 500 | 74.0% |
 | [s500-ledger2k-guide-haiku-5-5.jsonl](results/s500-ledger2k-guide-haiku-5-5.jsonl) | auto, **2k** ledger on every question, answer rules, 2026-12-08 (control for `later`) | Haiku 5.5 | S, 500 | 74.4% |
+| [s500-later-w10-b8000-haiku-5-5.jsonl](results/s500-later-w10-b8000-haiku-5-5.jsonl) | `later --later-budget 8000` (0.6.0 defaults), answer rules, 2026-12-08 | Haiku 5.5 | S, 500 | 85.8% |
 | [s50-ledger-guide-sonnet-5-5.jsonl](results/s50-ledger-guide-sonnet-5-5.jsonl) | **auto, 16k ledger, answer rules** | Sonnet 5.5 | S, 50 | **94.0%** |
 | [s50-full-haiku-5-5.jsonl](results/s50-full-haiku-5-5.jsonl) | full history, no rules | Haiku 5.5 | S, 50 | 92.0% |
 | [s50-full-sonnet-5-5.jsonl](results/s50-full-sonnet-5-5.jsonl) | full history, no rules | Sonnet 5.5 | S, 50 | 94.0% |
@@ -105,6 +106,8 @@ Each LongMemEval question is the first prompt of its session, so 0.5.0 auto-reca
 - The control isolates the cause. 2k on every question vs 16k: 9 vs 100 right only in one (p < 0.001). To be vs the 2k control: 33 vs 35 (p = 0.90); on the weak matches, the reminder alone did as well as a 2k ledger (11 vs 10). So the whole drop comes from the 2k budget; the weight gate and the reminder cost nothing measurable.
 - The model searched by itself in 217 of the 389 attached cases (64.1% right when it did) and in all 111 reminder cases (71.2% right). The reminder gets it to search, but its own searches do not recover what a 16k ledger gives.
 - Answer cost $0.97, judge cost $9.40 (control: $0.62, $9.42).
+
+With `--later-budget 8000` (0.6.0 defaults) the run scores **85.8%**: 92.0% on the 389 gated questions (16k: 93.8%) and 64.0% on the 111 reminder-only questions. All runs side by side: [../session-recall/README.md](../session-recall/README.md).
 
 What this says: when a later prompt needs past context that is not in the conversation, the 2k budget loses about 18 points against 16k, and the gate and reminder add no loss of their own. It does not say how often that happens in real sessions: [docs/migration-from-hindsight.md](../../docs/migration-from-hindsight.md) measures that (about 1.6% of later prompts were judged to need it). Raise `recall.laterBudget` to trade context for accuracy on those prompts.
 

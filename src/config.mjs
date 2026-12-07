@@ -5,7 +5,7 @@
 //   "recall": { "budget": 8000, "ledger": "hits", "excludeRoles": ["tool"], "minWeight": 10 }  // 자동 회상·context_recall 기본값
 //   ledger: session(세션의 사용자 발화 전부) | hits(걸린 발화와 앞뒤) | focus(스키마 3 패시지 검색 + 걸린 대목·에이전트 답. 도구 줄은 색인에 없어 excludeRoles 와 무관)
 //   firstPromptOnly: 자동 회상 전용. 기본 true. 세션(훅 JSON 의 session_id)마다 회상 결과를 처음 붙인 한 번만 붙인다. false 면 매 프롬프트 회상.
-//   laterMinWeight, laterBudget: 자동 회상 전용. 기본 10, 2000. firstPromptOnly 일 때 이후 프롬프트도 다시 검색해, 이 대화에 없고
+//   laterMinWeight, laterBudget: 자동 회상 전용. 기본 10, 8000. firstPromptOnly 일 때 이후 프롬프트도 다시 검색해, 이 대화에 없고
 //     아직 붙이지 않은 기억의 가중치가 laterMinWeight 이상이면 laterBudget 으로 붙인다. laterBudget 0 이면 다시 검색하지 않는다.
 //   reminder: 자동 회상 전용. 기본 true. 이후 프롬프트에 붙일 기억이 없으면 기억 도구를 쓰라는 한 줄 안내를 붙인다.
 //   minWeight: 자동 회상 전용. 가장 잘 맞은 원문의 드문 낱말 가중치 합(signal.bestWeight)이 이보다 낮으면 아무것도 붙이지 않는다.

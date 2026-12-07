@@ -2,10 +2,19 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
-## [Unreleased]
+## [0.6.0] — 2026-12-08
+
+Later-prompt recall at 8000, and every evaluation in one place: [bench/session-recall/README.md](bench/session-recall/README.md).
+
+### Changed
+
+- **`recall.laterBudget` default 2000 → 8000.** When the gate attaches context on a later prompt, 8k matches every-prompt recall: LongMemEval-S 92.0% vs 93.8% on the 389 gated questions (2k: 74.8%), and multi-turn LoCoMo 92.0% vs 92.0% (2k: 80.9% vs 86.8%). On real sessions it still attaches about 72% less than every-prompt recall (14.8M vs 51.9M characters in 14 days). Set `recall.laterBudget: 2000` for the 0.5.0 behaviour.
 
 ### Added
 
+- **`bench/session-recall/README.md`**: all evaluations of session-aware auto-recall (real sessions, LongMemEval single turn, LoCoMo multi-turn), with known limits. The weak spot is the reminder-only path: inside a conversation the model seldom searches by itself.
+- **`bench/locomo/`**: a LoCoMo runner for multi-turn sessions (`--session-id` / `--resume`, the real `alc auto-recall --session` before each question) and its 600-row run.
+- **LongMemEval `--mode later --later-budget 8000`** run: 85.8%.
 - **LongMemEval `--mode later`** and its S-500 run: the question as a later prompt of a session with 0.5.0 defaults (2k ledger when weight ≥ 10, else the reminder). Haiku 5.5: **74.0%**, against 92.6% for a 16k ledger on every prompt (same sample, rules and judge). A control run with a 2k ledger on every question scores 74.4% (p = 0.90 against `later`), so the drop comes from the 2k budget, not from the weight gate or the reminder. Raise `recall.laterBudget` to trade context for accuracy on those prompts. [bench/longmemeval/README.md](bench/longmemeval/README.md#later-prompts-in-a-session---mode-later-050)
 
 ## [0.5.0] — 2026-12-08

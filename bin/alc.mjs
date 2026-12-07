@@ -37,7 +37,7 @@ const HELP = `alc — agent-longterm-context CLI
         약한 일치 거르기(가장 잘 맞은 원문의 드문 낱말 가중치 합이 n 미만이면 붙이지 않음. 상태 항목·probe 가 걸리면 거르지 않는다).
         [--session s]: 세션 이름(훅 JSON 의 session_id 대신). 기본은 세션마다 처음 붙인 한 번만 회상한다(firstPromptOnly).
         그 뒤 프롬프트는 다시 검색해, 이 대화에 없고 아직 붙이지 않은 기억이 강하게 맞을 때만(가중치 laterMinWeight 기본 10 이상)
-        예산 laterBudget(기본 2000)으로 붙인다. 아니면 기억 도구를 쓰라는 한 줄 안내만 붙인다(reminder). 세션 이름이 없으면 매번 회상한다.
+        예산 laterBudget(기본 8000)으로 붙인다. 아니면 기억 도구를 쓰라는 한 줄 안내만 붙인다(reminder). 세션 이름이 없으면 매번 회상한다.
         가중치 = 원문 한 조각이 담은 프롬프트 낱말의 드묾 점수 ln(1 + 조각 수 / 그 낱말이 든 조각 수) 의 합.
         [--every-prompt]: 매 프롬프트 회상(firstPromptOnly 끄기). [--first-prompt-only]: 설정과 관계없이 켜기. [--no-reminder]: 한 줄 안내 끄기.
         [--later-min-weight n] [--later-budget n]: 이후 프롬프트의 기준·예산(--later-budget 0 이면 이후 프롬프트는 다시 검색하지 않음).
@@ -242,7 +242,7 @@ async function autoRecall(args) {
     // Weight = sum of the rarity weights (ln(1 + passages / df)) of the prompt words that one past passage contains.
     const laterMinWeight = v['later-min-weight'] !== undefined ? Number(v['later-min-weight']) : d.laterMinWeight ?? 10;
     if (!(laterMinWeight >= 0)) throw new AlcError('INVALID_INPUT', `--later-min-weight 는 0 이상 숫자: ${v['later-min-weight']}`);
-    const laterBudget = int('later-budget', v['later-budget']) ?? d.laterBudget ?? 2000;
+    const laterBudget = int('later-budget', v['later-budget']) ?? d.laterBudget ?? 8000;
     if (laterBudget !== 0) checkBudget(laterBudget);
     const searchable = prompt.trim() !== '' && rankTerms(prompt).length > 0;
     let out = '';
