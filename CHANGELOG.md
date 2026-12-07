@@ -2,6 +2,12 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [Unreleased]
+
+### Added
+
+- **LongMemEval `--mode later`** and its S-500 run: the question as a later prompt of a session with 0.5.0 defaults (2k ledger when weight ≥ 10, else the reminder). Haiku 5.5: **74.0%**, against 92.6% for a 16k ledger on every prompt (same sample, rules and judge). This is the accuracy cost when a later prompt really needs past context; raise `recall.laterBudget` to trade context for it. [bench/longmemeval/README.md](bench/longmemeval/README.md#later-prompts-in-a-session---mode-later-050)
+
 ## [0.5.0] — 2026-12-08
 
 Global setup, moving off Hindsight, and session-aware auto-recall. Details and numbers: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
