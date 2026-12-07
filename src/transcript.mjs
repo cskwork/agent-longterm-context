@@ -72,7 +72,16 @@ export function parseClaude(recs) {
   const turns = [];
   let session = null;
   for (const r of recs) {
-    if (!r || (r.type !== 'user' && r.type !== 'assistant') || r.isSidechain === true || r.isMeta === true) continue;
+    if (!r || r.isSidechain === true || r.isMeta === true) continue;
+    // 에이전트가 일하는 중에 보낸 사용자 메시지는 user 줄이 아니라 queued_command 첨부로 남는다
+    const queued = r.type === 'attachment' && r.attachment?.type === 'queued_command' && r.attachment.origin?.kind === 'human' && typeof r.attachment.prompt === 'string';
+    if (queued) {
+      const t = cleanUserText(r.attachment.prompt);
+      if (t) turns.push({ role: 'user', text: t, ts: r.attachment.timestamp ?? r.timestamp });
+      continue;
+    }
+    // 대화 압축 요약은 사용자 발화가 아니다
+    if ((r.type !== 'user' && r.type !== 'assistant') || r.isCompactSummary === true) continue;
     session ??= typeof r.sessionId === 'string' ? r.sessionId : null;
     const ts = r.timestamp;
     const content = r.message?.content;

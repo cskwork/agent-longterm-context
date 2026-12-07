@@ -21,6 +21,9 @@ const claudeLines = [
   { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:04Z', isSidechain: true, message: { content: [{ type: 'text', text: '하위 에이전트 글' }] } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:05Z', message: { role: 'user', content: '<command-name>/model</command-name>\n<command-args>opus</command-args>' } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:06Z', message: { role: 'user', content: '<local-command-stdout>Set model</local-command-stdout>' } },
+  { type: 'attachment', sessionId: 's1', timestamp: '2026-12-01T00:00:07Z', attachment: { type: 'queued_command', prompt: '작업 중에 보낸 질문', origin: { kind: 'human' }, timestamp: '2026-12-01T00:00:07Z' } },
+  { type: 'attachment', sessionId: 's1', timestamp: '2026-12-01T00:00:08Z', attachment: { type: 'queued_command', prompt: '<task-notification>x</task-notification>', origin: { kind: 'task' } } },
+  { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:09Z', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued...' } },
 ];
 
 test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메타·하위 에이전트·도구 결과는 뺀다', () => {
@@ -31,6 +34,7 @@ test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메�
     ['agent', '심사계는 aidt-stg 로 배포합니다.'],
     ['tool', 'Bash git log --oneline'],
     ['user', '/model opus'],
+    ['user', '작업 중에 보낸 질문'],
   ]);
 });
 
@@ -84,7 +88,7 @@ test('importTranscript: 진행 위치가 없으면 이미 들어간 세션 시�
   t.after(() => store.close());
   store.importEvents([{ role: 'agent', text: '옮겨 온 기록', ts: '2026-12-01T00:00:02Z', session: 'conversation:s1' }]);
   const r = importTranscript(store, { home, file });
-  assert.equal(r.added, 1);
+  assert.equal(r.added, 2);
   assert.equal(r.skipped, 3);
 });
 
@@ -142,7 +146,7 @@ test('CLI: 연결 안 된 폴더에서는 훅이 아무것도 하지 않고, 연
   assert.deepEqual([run(['import-transcript'], JSON.stringify({ transcript_path: file, cwd: '/elsewhere' })).status, fs.existsSync(bankFile(home, 'default'))], [0, false]);
   const imp = run(['import-transcript', '--verbose'], JSON.stringify({ transcript_path: file, cwd: path.join(proj, 'sub'), session_id: 's1' }));
   assert.equal(imp.status, 0, imp.stderr);
-  assert.equal(JSON.parse(imp.stdout).added, 4);
+  assert.equal(JSON.parse(imp.stdout).added, 5);
   const rec = run(['auto-recall', '--hook-json'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: proj }));
   assert.equal(rec.status, 0, rec.stderr);
   const out = JSON.parse(rec.stdout).hookSpecificOutput;
