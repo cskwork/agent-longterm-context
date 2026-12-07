@@ -10,7 +10,7 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 ### Changed
 
-- 원장 전체의 사용자 외 최상위 사건이 전체 상위권에 들면 상한까지 전문을 표시한다. 정해진 구간 길이에 비해 짧은 답도 잘림 표시 없이 전문을 표시하며 기존 예산 규칙은 유지한다.
+- **Assistant replies in the ledger.** The highest-ranked non-user hit is shown in full (up to 12,000 characters) when it ranks in the top 3, and an assistant reply at most 1.5 times its excerpt window is shown whole instead of cut. Budget rules are unchanged. In the same-reader comparison, single-session assistant went from 92.9% to 98.2%; overall 88.2% → 89.2%, within noise (p = 0.42). A rerun of the auto-recall configuration with answer rules scored 92.0% (0.2.0: 92.6%; an intermediate build: 90.8%).
 
 ### Added
 
@@ -18,11 +18,12 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 | LongMemEval-S, 500 questions, Haiku 5.5 reads, Sonnet 5.5 judges | Accuracy | Mean context |
 |---|---|---|
-| agent-longterm-context (16k ledger) | 88.2% | 12.6k tokens |
+| agent-longterm-context (16k ledger, current code) | 89.2% | 12.7k tokens |
+| agent-longterm-context (16k ledger, 0.2.0) | 88.2% | 12.6k tokens |
 | Hindsight (AMB context) | 90.6% | 46.4k tokens |
 | hybrid-search (AMB context) | 74.6% | 26.0k tokens |
 
-The gap to Hindsight is not significant (McNemar p = 0.12); the gap to hybrid-search is (p = 1.3 × 10⁻⁹).
+The gap to Hindsight is not significant (McNemar p = 0.35; 0.12 with 0.2.0); the gap to hybrid-search is (p = 3.2 × 10⁻¹¹).
 
 ## [0.2.0] — 2026-12-07
 

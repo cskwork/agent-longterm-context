@@ -12,9 +12,9 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 ## Why use it
 
-- **Within reach of Hindsight, with a quarter of the context and no LLM to store.** Same reader (Haiku 5.5), same prompt, same judge on all 500 LongMemEval-S questions: 88.2% against Hindsight's 90.6% (not a significant difference, p = 0.12) and 74.6% for an embedding baseline, from 12.6k tokens of context against 46.4k. Storing the 500 haystacks took 2 minutes here; Hindsight's published run took 8.4 hours. [Details](#compared-with-hindsight-and-plain-rag)
+- **Within reach of Hindsight, with a quarter of the context and no LLM to store.** Same reader (Haiku 5.5), same prompt, same judge on all 500 LongMemEval-S questions: 89.2% against Hindsight's 90.6% (not a significant difference, p = 0.35) and 74.6% for an embedding baseline, from 12.7k tokens of context against 46.4k. Storing the 500 haystacks took about a minute here; Hindsight's published run took 8.4 hours. [Details](#compared-with-hindsight-and-plain-rag)
 - **Full-history accuracy at a fraction of the cost.** On the same 50 LongMemEval-S questions, Sonnet 5.5 scored 94.0% with this memory and 94.0% with the whole history in its prompt, at $0.086 versus $0.744 per question. Haiku 5.5 scored 94.0% versus 92.0%, at $0.0065 versus $0.254.
-- **Strong with the smallest model.** 92.6% on all 500 questions with Haiku 5.5 (95% CI 90.0–94.6). Reading only the answer sessions, the same model tops out at 94.8%.
+- **Strong with the smallest model.** 92.6% on all 500 questions with Haiku 5.5 (95% CI 90.0–94.6), and 92.0% in a rerun with the current code. Reading only the answer sessions, the same model tops out at 94.8%.
 - **Storing is free and instant.** No LLM call and no embedding when a message is saved: about 490 messages go in within 0.36 seconds. Nothing leaves your machine until the model reads the result.
 - **Works past the context window.** On LongMemEval-M, about 1.5 million tokens of history per question, Haiku 5.5 answered 87.0% of a 100-question sample with a 32k ledger.
 - **Nothing to run.** One SQLite file per bank, Node 22's built-in `node:sqlite`, zero npm dependencies, no server and no vector database. An MCP server and a CLI.
@@ -99,9 +99,9 @@ The same 100 questions scored 91/100 on S at 16k. With ten times more history, 7
 ### Limits and caveats
 
 - **The Sonnet number is a 50-question sample.** One question moves it by 2 points. A partial Sonnet run with an earlier wording of the rules scored 92.3% on 222 questions, where Haiku scored 89.6% on the same questions.
-- **The answer rules were written after reading errors on this benchmark**, not on a held-out split. Two later rewordings were tried and dropped because they scored lower. Answers also vary from run to run: when 17 wrong Sonnet answers were simply rerun, 12 came out right. Treat differences under 2 points as noise.
+- **The answer rules were written after reading errors on this benchmark**, not on a held-out split. Two later rewordings were tried and dropped because they scored lower. Answers also vary from run to run: when 17 wrong Sonnet answers were simply rerun, 12 came out right. Treat differences under 2 points as noise. Three full 500-question runs of the final configuration scored 92.6%, 90.8% and 92.0%, with small ledger changes between them; between two of those runs, 339 questions got the same ledger and 16 of them still changed verdict.
 - **The judge is Claude Sonnet 5.5** with the official LongMemEval judge prompts. The paper used GPT-4o. Each question was run once.
-- **Lexical search misses different wording.** For 6 of the 470 answerable S questions the answer session shares no search word with the question ("siblings" versus "my brother"). The model can search again with other words, but there is no semantic search.
+- **Lexical search misses different wording.** For 6 of the 470 answerable S questions the answer session shares no search word with the question ("siblings" versus "my brother"). The same happens when the question names a category and the history names only its members. The model can search again with other words, but there is no semantic search.
 - **Longer histories need a larger budget**, as the M row shows. In an offline experiment (118 M questions, a simplified model of the ledger), adding session-level BM25 to the session ranking raised evidence completeness from 87.3% to 93.2% at 8k and from 94.1% to 97.5% at 16k. It needs a schema change and is next on the roadmap.
 - **Token budgets are character-based estimates.** For this data the real token count was about 1.4 times the estimate, and the Claude Code CLI adds about 10k tokens of its own to every call, the baselines included.
 - **Other systems publish their own numbers.** Hindsight, for example, reports 83.6–91.4% depending on the answer model in its technical report (arXiv 2512.12818) and 94.6% on its public page. Those runs used different answer and judge models, so they are not directly comparable with the tables above.
@@ -223,18 +223,19 @@ Published accuracies cannot be compared when the answer models differ. Hindsight
 
 | | agent-longterm-context | Hindsight | hybrid-search (AMB baseline) |
 |---|---|---|---|
-| **Accuracy** | **88.2%** (441/500) | **90.6%** (453/500) | **74.6%** (373/500) |
-| 95% confidence interval | 85.1–90.7 | 87.7–92.9 | 70.6–78.2 |
-| Context per question (mean, chars / 4) | **12.6k tokens** | 46.4k tokens | 26.0k tokens |
+| **Accuracy** | **89.2%** (446/500) | **90.6%** (453/500) | **74.6%** (373/500) |
+| 95% confidence interval | 86.2–91.6 | 87.7–92.9 | 70.6–78.2 |
+| Context per question (mean, chars / 4) | **12.7k tokens** | 46.4k tokens | 26.0k tokens |
 | Work done to store | SQLite inserts, no LLM, no embedding | LLM extraction | Dense + sparse embeddings |
-| Time to store all 500 haystacks | **2.0 min** (measured here, one laptop) | 8.4 h (published AMB run) | 16.1 h (published AMB run) |
-| Retrieval per question (median) | 34 ms (in process) | 675 ms (published, over HTTP) | 1,218 ms (published) |
+| Time to store all 500 haystacks | **1.1 min** (measured here, one laptop) | 8.4 h (published AMB run) | 16.1 h (published AMB run) |
+| Retrieval per question (median) | 22 ms (in process) | 675 ms (published, over HTTP) | 1,218 ms (published) |
 
-- **Against Hindsight the gap is not statistically significant.** On the same 500 questions Hindsight alone was right on 31 and this memory alone on 19 (exact McNemar p = 0.12). The reader got 3.7 times less text from this memory.
-- **Against the embedding baseline the gap is large and significant:** 98 questions only this memory got right, 30 only hybrid-search did (p = 1.3 × 10⁻⁹), mostly temporal reasoning (93.7% vs 44.9%) and knowledge updates (98.6% vs 70.8%).
-- **Where Hindsight is ahead:** single-session preference (56.7% vs 40.0%, 30 questions) and single-session assistant (98.2% vs 92.9%). Hindsight's extracted facts summarize what the assistant said and what the user likes; the ledger shows the assistant's side only where it matched the search.
+- **Against Hindsight the gap is not statistically significant.** On the same 500 questions Hindsight alone was right on 24 and this memory alone on 17 (exact McNemar p = 0.35). The reader got 3.6 times less text from this memory.
+- **Against the embedding baseline the gap is large and significant:** 99 questions only this memory got right, 26 only hybrid-search did (p = 3.2 × 10⁻¹¹), mostly temporal reasoning (92.9% vs 44.9%) and knowledge updates (100% vs 70.8%).
+- **Where Hindsight is ahead:** single-session preference (56.7% vs 36.7%, 30 questions) and multi-session (86.0% vs 82.6%). Hindsight's extracted facts summarize what the user likes; the ledger shows raw messages, found by their words.
+- **What changed since the first run.** The first run of this comparison, with the 0.2.0 ledger, scored 88.2% (31 vs 19 against Hindsight, p = 0.12). The ledger now shows the top-ranked assistant reply, and assistant replies only a little longer than an excerpt, in full. Single-session assistant went from 92.9% to 98.2%; overall the two runs are within noise (15 vs 10, p = 0.42).
 
-Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall response; here the reader gets the `context` string AMB stored, which carries the same facts in a different layout. All three used the question date AMB used (midnight UTC). Store and retrieval times are not from the same machine. With this repository's own answer rules instead of AMB's generic prompt, the same ledger scores 92.6% (see above). Every answer is in [bench/longmemeval/results/](bench/longmemeval/results/), and the method in [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory).
+Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall response; here the reader gets the `context` string AMB stored, which carries the same facts in a different layout. All three used the question date AMB used (midnight UTC). Store and retrieval times are not from the same machine. With this repository's own answer rules instead of AMB's generic prompt, the same ledger scores 92.0–92.6% (see above). Every answer is in [bench/longmemeval/results/](bench/longmemeval/results/), and the method in [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory).
 
 ### Design
 

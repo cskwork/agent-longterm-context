@@ -59,6 +59,7 @@ All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples s
 | File in `results/` | Configuration | Answer model | Questions | Accuracy |
 |---|---|---|---|---|
 | [s500-ledger-guide-haiku-5-5.jsonl](results/s500-ledger-guide-haiku-5-5.jsonl) | **auto, 16k ledger, answer rules** | Haiku 5.5 | S, 500 | **92.6%** |
+| [s500-ledger-guide-rerun-haiku-5-5.jsonl](results/s500-ledger-guide-rerun-haiku-5-5.jsonl) | same, current code (2026-12-07) | Haiku 5.5 | S, 500 | 92.0% |
 | [s50-ledger-guide-sonnet-5-5.jsonl](results/s50-ledger-guide-sonnet-5-5.jsonl) | **auto, 16k ledger, answer rules** | Sonnet 5.5 | S, 50 | **94.0%** |
 | [s50-full-haiku-5-5.jsonl](results/s50-full-haiku-5-5.jsonl) | full history, no rules | Haiku 5.5 | S, 50 | 92.0% |
 | [s50-full-sonnet-5-5.jsonl](results/s50-full-sonnet-5-5.jsonl) | full history, no rules | Sonnet 5.5 | S, 50 | 94.0% |
@@ -98,17 +99,18 @@ node bench/longmemeval/swap-report.mjs runs/swap-alc/results.jsonl runs/swap-hin
 
 [swap-report.mjs](swap-report.mjs) prints accuracy by question type, context size, and an exact McNemar test on the questions only one of two runs got right.
 
-Published run, 2026-12-07: answer model `claude-haiku-5-5`, judge `claude-sonnet-5-5`, all 500 LongMemEval-S questions, AMB result files as of that date.
+Published runs, 2026-12-07: answer model `claude-haiku-5-5`, judge `claude-sonnet-5-5`, all 500 LongMemEval-S questions, AMB result files as of that date.
 
 | File in `results/` | Memory | Accuracy | Mean context tokens |
 |---|---|---|---|
-| [swap-s500-alc-haiku-5-5.jsonl](results/swap-s500-alc-haiku-5-5.jsonl) | this repository, 16k ledger | 88.2% | 12,618 |
+| [swap-s500-alc-haiku-5-5.jsonl](results/swap-s500-alc-haiku-5-5.jsonl) | this repository, 16k ledger, current code | 89.2% | 12,714 |
+| [swap-s500-alc-0.2.0-haiku-5-5.jsonl](results/swap-s500-alc-0.2.0-haiku-5-5.jsonl) | this repository, 16k ledger, 0.2.0 | 88.2% | 12,618 |
 | [swap-s500-hindsight-haiku-5-5.jsonl](results/swap-s500-hindsight-haiku-5-5.jsonl) | Hindsight (AMB run, published 94.6% with Gemini 3.1 Pro) | 90.6% | 46,399 |
 | [swap-s500-hybrid-search-haiku-5-5.jsonl](results/swap-s500-hybrid-search-haiku-5-5.jsonl) | hybrid-search (AMB run, published 74.0% with Gemini 3.1 Pro) | 74.6% | 25,979 |
 
-Paired: Hindsight alone right 31, this repository alone right 19 (p = 0.12); hybrid-search alone right 30, this repository alone right 98 (p = 1.3 × 10⁻⁹).
+Paired, current code: Hindsight alone right 24, this repository alone right 17 (p = 0.35); hybrid-search alone right 26, this repository alone right 99 (p = 3.2 × 10⁻¹¹). With the 0.2.0 ledger the counts were 31 vs 19 (p = 0.12) and 30 vs 98 (p = 1.3 × 10⁻⁹). Current code against 0.2.0: 15 vs 10 (p = 0.42).
 
-Retries. A question whose answer call ended without a structured answer, or whose judge did not start with yes or no, was rerun with the same command. That happened to 13, 1 and 2 answer calls (this repository, Hindsight, hybrid-search; each succeeded on rerun) and to a few judge calls in all three. The result files hold the run that completed.
+Retries. A question whose answer call ended without a structured answer, or whose judge did not start with yes or no, was rerun with the same command. That happened to 13, 1 and 2 answer calls (this repository with 0.2.0, Hindsight, hybrid-search) and to 9 questions with the current code; each succeeded on rerun and to a few judge calls in all three. The result files hold the run that completed.
 
 Not the same as the original runs. In Hindsight's own AMB run, Gemini read the JSON of Hindsight's recall response (`json.dumps(raw)`); this run uses the `context` string AMB stored, the same facts in a different layout. Context tokens are characters / 4 for every memory, as AMB counts them.
 
