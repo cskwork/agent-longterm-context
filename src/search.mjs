@@ -119,3 +119,59 @@ export function rrf(lists, K = 60) {
   return score;
 }
 
+
+// ───────────────────────── 패시지 색인용 질의 (스키마 3) ─────────────────────────
+// 출처: 2026-12-07 실무 기록 평가에서 Gemini 4 Neon 이 제안·시제품화한 방식(docs/coding-agent-tuning.md).
+
+// 조사 목록(패시지 질의용). 원래 목록에 '인데'·'에선'·'이면'을 더했다.
+const JOSA_Q = [
+  '으로부터', '에서부터', '에게서', '한테서', '으로써', '으로서', '이라고', '이라는', '이라면', '인데', '에선', '이면', '이나', '이랑', '하고', '라고', '라는', '에는', '에도', '와는', '과는', '로는', '으론', '에서', '에게', '한테', '까지', '부터', '처럼', '보다', '으로',
+  '은', '는', '이', '가', '을', '를', '에', '의', '로', '와', '과', '도', '만', '나', '랑', '요',
+].sort((a, b) => b.length - a.length);
+
+/**
+ * 조사 떼기(패시지 질의용). 영숫자+한글("dev에선", "3은")은 영숫자 어간만 남긴다(한글 꼬리가 조사이거나 2자 이하일 때).
+ * 남는 글자가 2자 미만이면 떼지 않는다. @param {string} word
+ */
+function stripJosaQuery(word) {
+  if (!HANGUL_END_RE.test(word)) return word;
+  const mixed = word.match(/^([a-z0-9]+)([가-힣]+)$/i);
+  if (mixed && (JOSA_Q.includes(mixed[2]) || mixed[2].length <= 2)) return mixed[1];
+  for (const j of JOSA_Q) {
+    if (!word.endsWith(j)) continue;
+    const rest = word.slice(0, -j.length);
+    if ([...rest].length >= 2) return rest;
+    if (j === '으로') return word;
+  }
+  return word;
+}
+
+/**
+ * 패시지 검색어: 하이픈 식별자("wait-for", "lms-sse-api")는 통째로 먼저, 나머지는 낱말별로 조사를 떼서. 한국어 불용어 사전은 쓰지 않는다.
+ * @param {string} query @returns {string[]}
+ */
+export function passageTerms(query) {
+  if (typeof query !== 'string' || query.trim() === '') throw new AlcError('INVALID_INPUT', 'query 가 비어 있음');
+  const out = [];
+  const lower = query.toLowerCase();
+  for (const m of lower.matchAll(/[a-z0-9]+(?:-[a-z0-9]+)+/g)) if (!out.includes(m[0])) out.push(m[0]);
+  for (const m of lower.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const w = stripJosaQuery(m[0]);
+    if ([...w].length < 2 || STOPWORDS.has(w) || out.includes(w)) continue;
+    out.push(w);
+  }
+  return out;
+}
+
+/** 한글 2자 묶음(바이그램)을 공백으로 이은 글. 한글 색인(pass_ko)에 넣는다 @param {string} text */
+export function koBigrams(text) {
+  const out = [];
+  for (const m of text.matchAll(/[가-힣]{2,}/g)) for (let i = 0; i < m[0].length - 1; i++) out.push(m[0].slice(i, i + 2));
+  return out.join(' ');
+}
+
+/** 한글 검색어 → 바이그램 구절 질의("확인 인해" 순서 일치). 한글이 2자 미만이면 null @param {string} term */
+export function koPhrase(term) {
+  const bigrams = koBigrams(term);
+  return bigrams ? `"${bigrams}"` : null;
+}

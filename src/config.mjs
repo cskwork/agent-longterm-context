@@ -3,6 +3,7 @@
 // {
 //   "banks":  { "/abs/project/path": "my-project" },   // 작업 폴더 → 뱅크. 하위 폴더(워크트리 포함)도 같은 뱅크. 가장 긴 경로가 이긴다.
 //   "recall": { "budget": 8000, "ledger": "hits", "excludeRoles": ["tool"], "minWeight": 10 }  // 자동 회상·context_recall 기본값
+//   ledger: session(세션의 사용자 발화 전부) | hits(걸린 발화와 앞뒤) | focus(스키마 3 패시지 검색 + 걸린 대목·에이전트 답. 도구 줄은 색인에 없어 excludeRoles 와 무관)
 //   minWeight: 자동 회상 전용. 가장 잘 맞은 원문의 드문 낱말 가중치 합(signal.bestWeight)이 이보다 낮으면 아무것도 붙이지 않는다.
 // }
 //
@@ -16,10 +17,10 @@ import { validateName } from './paths.mjs';
 import { ROLES } from './store.mjs';
 import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 
-export const LEDGER_MODES = ['session', 'hits'];
+export const LEDGER_MODES = ['session', 'hits', 'focus'];
 
 /**
- * @typedef {{budget?: number, ledger?: 'session'|'hits', excludeRoles?: string[], minWeight?: number, recency?: {halfLifeDays: number, weight: number}}} RecallDefaults
+ * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, recency?: {halfLifeDays: number, weight: number}}} RecallDefaults
  * @typedef {{banks: [string, string][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
  */
 

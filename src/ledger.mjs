@@ -182,3 +182,138 @@ function cap(text, n) {
   const f = flat(text);
   return f.length > n ? `${f.slice(0, n)}…` : f;
 }
+
+// ───────────────────────── 원장 'focus' (패시지 검색용) ─────────────────────────
+// 2026-12-07 실무 기록 평가에서 Gemini 4 Neon 이 제안·시제품화한 방식. hits 원장과 다른 점:
+// - 걸린 발화는 순위별 폭(상위 3: 1,500자, 10위까지 800자, 그 밖 550자), 최상위 하나는 3,600자. 사용자 발화도 같은 폭.
+// - 긴 원문은 걸린 패시지 둘레를 잘라 보이고(같은 원문에서 패시지 2개까지), 발췌 위치는 드문 낱말 가중치 합이 큰 곳.
+// - 사용자 적중 뒤 다음 사용자 발화 전까지의 마지막 에이전트 답을 함께 싣는다(질문과 결과를 한 쌍으로).
+// - 같은 발췌(공백·시각·hex 무시)는 한 번만 싣는다.
+const FOCUS_TIERS = [[3, 1500], [10, 800]];
+const FOCUS_DEFAULT = 550;
+const FOCUS_FULL = 3600;
+const FOCUS_CONTEXT = 450;
+const FOCUS_RESERVE = 120;
+
+/**
+ * 드문 낱말 가중치 합이 가장 큰 대목을 고른다. @param {string} text @param {string[]} terms
+ * @param {Map<string, number>} weights @param {number} width
+ */
+export function bestWindowWeighted(text, terms, weights, width) {
+  const f = flat(text);
+  if (f.length <= width) return f;
+  const lower = f.toLowerCase();
+  /** @type {[number, number, number][]} [위치, 검색어 번호, 가중치] */
+  const pos = [];
+  terms.forEach((t, ti) => {
+    const w = weights.get(t) ?? 1;
+    if (w <= 0) return;
+    for (let i = lower.indexOf(t); i >= 0; i = lower.indexOf(t, i + t.length)) pos.push([i, ti, w]);
+  });
+  if (pos.length === 0) return `${f.slice(0, width)}…`;
+  pos.sort((a, b) => a[0] - b[0]);
+  const lead = Math.floor(width * 0.18);
+  let bestStart = 0;
+  let bestScore = -1;
+  for (let i = 0; i < pos.length; i++) {
+    const start = Math.max(0, pos[i][0] - lead);
+    const seen = new Set();
+    let score = 0;
+    for (let j = i; j < pos.length && pos[j][0] < start + width; j++) {
+      if (seen.has(pos[j][1])) continue;
+      seen.add(pos[j][1]);
+      score += pos[j][2];
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestStart = start;
+    }
+  }
+  const end = Math.min(f.length, bestStart + width);
+  return `${bestStart > 0 ? '…' : ''}${f.slice(bestStart, end)}${end < f.length ? '…' : ''}`;
+}
+
+/** 같은 발췌 판정용 서명(80자 미만은 판정 안 함) @param {string} body */
+function snippetSig(body) {
+  const s = body
+    .replace(/^…|…$/g, '')
+    .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, '<T>')
+    .replace(/\b[0-9a-f]{8,}\b/gi, '<H>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (s.length < 80) return null;
+  const mid = Math.floor(s.length / 4);
+  return s.slice(mid, mid + 100);
+}
+
+/**
+ * 패시지 검색 결과를 예산 안에 담는다(세션 순위대로, 표시는 날짜순).
+ * @param {{sessions: any[], terms: string[], termWeights: Map<string, number>, budget: number, now: string}} o
+ * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
+ */
+export function packFocus({ sessions, terms, termWeights, budget, now }) {
+  const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
+  const room = budget - FOCUS_RESERVE;
+  const topHit = sessions.flatMap((s) => s.hits).reduce((b, h) => (!b || h.rank < b.rank ? h : b), null);
+  const fullId = topHit && topHit.rank < 3 ? topHit.id : null;
+  const blocks = [];
+  const omitted = [];
+  const seenSigs = new Set();
+  let used = 0;
+  for (const s of sessions) {
+    /** @type {Map<number, any[]>} */
+    const hitsByEv = new Map();
+    for (const h of s.hits) {
+      if (!hitsByEv.has(h.id)) hitsByEv.set(h.id, []);
+      hitsByEv.get(h.id).push(h);
+    }
+    const nonUserHits = new Set(s.hits.filter((h) => h.role !== 'user').filter((h, i) => i < 3 || h.rank < 10).map((h) => h.id));
+    const keep = new Set();
+    const turns = s.turns;
+    turns.forEach((e, i) => {
+      if (!(e.role === 'user' ? hitsByEv.has(e.id) : nonUserHits.has(e.id))) return;
+      keep.add(e.id);
+      for (let j = i - 1; j >= 0; j--) if (turns[j].role === 'user') { keep.add(turns[j].id); break; }
+      let lastAgent = null;
+      for (let j = i + 1; j < turns.length; j++) {
+        if (turns[j].role === 'user') break;
+        if (turns[j].role === 'agent') lastAgent = turns[j].id;
+      }
+      if (lastAgent !== null) keep.add(lastAgent);
+      for (let j = i + 1; j < turns.length; j++) if (turns[j].role === 'user') { keep.add(turns[j].id); break; }
+    });
+    const rendered = [];
+    for (const e of turns.filter((x) => keep.has(x.id))) {
+      const hs = hitsByEv.get(e.id);
+      const h = hs?.[0];
+      const w = h && e.id === fullId ? FOCUS_FULL : h ? (FOCUS_TIERS.find(([top]) => h.rank < top) ?? [0, FOCUS_DEFAULT])[1] : FOCUS_CONTEXT;
+      const slices = hs && hs.length > 1 && e.text.length > w ? hs.slice(0, 2) : [h];
+      for (const sl of slices) {
+        let src = e.text;
+        if (sl?.passageText && e.text.length > w) {
+          const margin = Math.max(0, Math.floor((w - sl.passageText.length) / 2));
+          src = e.text.slice(Math.max(0, sl.start_pos - margin), Math.min(e.text.length, sl.end_pos + margin));
+        }
+        const body = flat(src).length <= w ? flat(src) : h ? bestWindowWeighted(src, terms, termWeights, w) : cap(src, w);
+        const sig = snippetSig(body);
+        if (sig && seenSigs.has(sig)) continue;
+        if (sig) seenSigs.add(sig);
+        const full = flat(e.text).length;
+        rendered.push(`${h ? '▶' : '-'} ev#${e.id} ${e.role}${full > body.length ? ` [${full}자 중 일부]` : ''}: ${body}`);
+      }
+    }
+    if (rendered.length === 0) continue;
+    const lines = s.session === null ? rendered.map((l) => l.replace(/^(\S+ ev#\d+ \S+)/, `$1 [${dateLabel(now, s.ts)}]`)) : [`### ${dateLabel(now, s.ts)} · 세션 ${s.session} · 일치 ${s.hits.length}건`, ...rendered];
+    const cost = tokens(lines) + 1;
+    if (cost > room - used) {
+      omitted.push(s);
+      continue;
+    }
+    used += cost;
+    blocks.push({ s, lines, first: s.turns[0].id });
+  }
+  blocks.sort((a, b) => (a.s.ts < b.s.ts ? -1 : a.s.ts > b.s.ts ? 1 : a.first - b.first));
+  const lines = blocks.flatMap((b, i) => (i === 0 ? b.lines : ['', ...b.lines]));
+  if (omitted.length) lines.push('', `검색어에 걸린 묶음 ${blocks.length + omitted.length}개 중 ${blocks.length}개만 표시함(예산). 미표시: ${omitted.slice(0, OMITTED_LISTED).map((s) => localDay(s.ts)).join(', ')}${omitted.length > OMITTED_LISTED ? ` 외 ${omitted.length - OMITTED_LISTED}개` : ''}.`);
+  return { lines, shown: blocks.length, omitted: omitted.length, usedTokens: tokens(lines) };
+}

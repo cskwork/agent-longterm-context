@@ -222,7 +222,7 @@ async function autoRecall(args) {
     /** @type {any} */
     let signal = null;
     if (prompt.trim() !== '' && rankTerms(prompt).length > 0) {
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency });
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
       signal = r.signal;
       gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
       if (!gated && r.items.length + r.probes.length + r.events.length > 0) {
