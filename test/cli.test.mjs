@@ -149,3 +149,15 @@ test('auto-recall: ALC_AUTO_RECALL=off 면 붙이지도 남기지도 않는다',
   assert.notEqual(typo.code, 0, '잘못 쓴 값을 조용히 무시하지 않는다');
   assert.match(typo.err, /ALC_AUTO_RECALL 은 on 또는 off/);
 });
+
+test('auto-recall --hook-json·--ledger·--exclude-roles: Codex 용 JSON 으로 감싸고 잘못된 값은 거부한다', (t) => {
+  const home = tmpHome(t);
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'agent', '--text', 'smoker 온도는 107도']).code, 0);
+  const r = alc(home, ['auto-recall', '--bank', 'h', '--hook-json', '--ledger', 'hits', '--exclude-roles', 'tool', '--prompt', 'smoker 온도']);
+  assert.equal(r.code, 0, r.err);
+  const out = JSON.parse(r.out).hookSpecificOutput;
+  assert.equal(out.hookEventName, 'UserPromptSubmit');
+  assert.match(out.additionalContext, /107도/);
+  assert.notEqual(alc(home, ['auto-recall', '--bank', 'h', '--ledger', 'all', '--prompt', 'smoker']).code, 0);
+  assert.notEqual(alc(home, ['auto-recall', '--bank', 'h', '--exclude-roles', 'user', '--prompt', 'smoker']).code, 0);
+});

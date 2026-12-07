@@ -217,3 +217,27 @@ test('recall until: 세션을 펼칠 때도 기준 시각 뒤 발화는 싣지 �
   assert.match(text, /캐시 만료 시간/);
   assert.doesNotMatch(text, /600초/);
 });
+
+test('recall excludeRoles·hits 원장: 도구 줄을 후보에서 빼고, 걸리지 않은 먼 사용자 발화는 싣지 않는다', (t) => {
+  const s = memStore(t, () => '2026-12-02T00:00:00.000Z');
+  const ts = '2026-12-01T00:00:00Z';
+  s.importEvents([
+    { role: 'user', text: '무관한 첫 질문', ts, session: 'a' },
+    { role: 'user', text: '진행해 줘', ts, session: 'a' },
+    { role: 'tool', text: 'Bash grep hostkeyalias', ts, session: 'a' },
+    { role: 'agent', text: 'HostKeyAlias 를 env 파일에 넣었습니다', ts, session: 'a' },
+    { role: 'user', text: '응 고마워', ts, session: 'a' },
+    { role: 'user', text: '다음 작업은 내일', ts, session: 'a' },
+  ]);
+  assert.ok(s.recall({ query: 'hostkeyalias', limit: 30 }).events.some((e) => e.role === 'tool'));
+  const r = s.recall({ query: 'hostkeyalias', limit: 30, excludeRoles: ['tool'] });
+  assert.ok(r.events.every((e) => e.role !== 'tool'));
+  assert.throws(() => s.recall({ query: 'hostkeyalias', excludeRoles: ['user'] }), /excludeRoles/);
+  const full = renderRecall(r, 'raw', 4000, s);
+  const hits = renderRecall(r, 'raw', 4000, s, { ledger: 'hits' });
+  assert.match(full, /무관한 첫 질문/);
+  assert.match(hits, /HostKeyAlias 를 env 파일에/);
+  assert.match(hits, /진행해 줘/);
+  assert.match(hits, /응 고마워/);
+  assert.doesNotMatch(hits, /무관한 첫 질문|다음 작업은 내일/);
+});

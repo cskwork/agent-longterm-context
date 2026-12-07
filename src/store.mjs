@@ -829,9 +829,10 @@ export class Store {
 
   /**
    * 상태 항목·probe·원문을 어휘로 검색한다.
-   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number}} o
+   * excludeRoles: 원문 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
+   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[]}} o
    */
-  recall({ query, since, until, status = 'all', limit = 8 }) {
+  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [] }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
     // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
@@ -866,7 +867,7 @@ export class Store {
 
     // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
-    const found = this.search({ query, since, until, limit: SESSION_POOL }).events.map((e, rank) => ({ ...e, rank }));
+    const found = this.search({ query, since, until, limit: SESSION_POOL, excludeRoles }).events.map((e, rank) => ({ ...e, rank }));
     const sessions = this.#groupSessions(found, s, u);
 
     return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: found.slice(0, limit), sessions };
@@ -932,9 +933,12 @@ export class Store {
 
   /**
    * 원문 순위 검색. 질문 문장을 그대로 넣어도 된다. 결과는 점수 높은 순.
-   * @param {{query: string, since?: string, until?: string, limit?: number}} o
+   * excludeRoles: 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
+   * @param {{query: string, since?: string, until?: string, limit?: number, excludeRoles?: string[]}} o
    */
-  search({ query, since, until, limit = 20 }) {
+  search({ query, since, until, limit = 20, excludeRoles = [] }) {
+    for (const r of excludeRoles) if (!ROLES.includes(r) || r === 'user') throw new AlcError('INVALID_INPUT', `excludeRoles 에는 ${ROLES.filter((x) => x !== 'user').join('|')} 만 쓸 수 있음: ${r}`);
+    const skip = new Set(excludeRoles);
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
     // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
     const terms = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
@@ -966,7 +970,7 @@ export class Store {
     );
     const rows = [...ids]
       .map((id) => fetched.get(id))
-      .filter((e) => !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u));
+      .filter((e) => !skip.has(e.role) && !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u));
 
     // 커버리지: 후보가 포함한 검색어의 희소성(IDF) 합. 한글·영어 낱말을 같은 기준으로 센다.
     // 영어는 낱말 색인(어간 일치)으로, 한글은 부분 문자열(조사 무관)로 포함 여부를 본다.

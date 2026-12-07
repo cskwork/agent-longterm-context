@@ -31,6 +31,8 @@ const HELP = `alc — agent-longterm-context CLI
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
         --log 는 검색 뒤 그 질문을 user 원문으로 남긴다(훅 JSON 의 session_id 가 세션이 된다). 검색할 낱말이 없거나 일치가 없으면 아무것도 출력하지 않는다.
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
+        [--ledger session|hits]: hits 는 걸린 세션의 사용자 발화를 전부 싣지 않고 일치 발화와 그 앞뒤만 싣는다(긴 코딩 세션용).
+        [--exclude-roles tool,...]: 원문 후보에서 뺄 역할(사용자 발화는 뺄 수 없음). [--hook-json]: Codex 훅용 JSON 출력.
   history <항목 id> [--budget n]
   probe --question <질문> [--note 메모] [--item id]... [--event id]...
   probe --id <probe id> [--item id]... [--event id]...
@@ -60,7 +62,7 @@ const SPECS = {
   recall: { since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   diff: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, budget: { type: 'string' } },
 };
@@ -158,16 +160,21 @@ async function autoRecall(args) {
   const { rankTerms } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget } = await import('../src/tokens.mjs');
+  const ledger = v.ledger ?? 'session';
+  if (ledger !== 'session' && ledger !== 'hits') throw new AlcError('INVALID_INPUT', `--ledger 는 session 또는 hits: ${ledger}`);
+  const excludeRoles = v['exclude-roles'] === undefined ? [] : v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean);
   const ctx = createContext();
   try {
     const store = ctx.store(v.bank);
     if (prompt.trim() !== '' && rankTerms(prompt).length > 0) {
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30 });
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles });
       if (r.items.length + r.probes.length + r.events.length > 0) {
-        process.stdout.write(`<memory hits: past context found for this message; expand with context_read>
-${renderRecall(r, 'raw', checkBudget(int('budget', v.budget) ?? 4000), store)}
+        const out = `<memory hits: past context found for this message; expand with context_read>
+${renderRecall(r, 'raw', checkBudget(int('budget', v.budget) ?? 4000), store, { ledger })}
 </memory hits>
-`);
+`;
+        // Codex 의 UserPromptSubmit 훅은 JSON 출력의 additionalContext 로 맥락을 붙인다
+        process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
       }
     }
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
