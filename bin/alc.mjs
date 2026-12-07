@@ -36,9 +36,12 @@ const HELP = `alc — agent-longterm-context CLI
         [--ledger session|hits] [--exclude-roles tool] [--hook-json] [--min-weight n]: 원장 방식, 후보에서 뺄 역할, Codex 용 JSON 출력,
         약한 일치 거르기(가장 잘 맞은 원문의 드문 낱말 가중치 합이 n 미만이면 붙이지 않음. 상태 항목·probe 가 걸리면 거르지 않는다).
         [--session s]: 세션 이름(훅 JSON 의 session_id 대신). 기본은 세션마다 처음 붙인 한 번만 회상한다(firstPromptOnly).
-        그 뒤 프롬프트에는 기억 도구를 쓰라는 한 줄 안내만 붙인다(reminder). 세션 이름이 없으면 매번 회상한다.
+        그 뒤 프롬프트는 다시 검색해, 이 대화에 없고 아직 붙이지 않은 기억이 강하게 맞을 때만(가중치 laterMinWeight 기본 10 이상)
+        예산 laterBudget(기본 2000)으로 붙인다. 아니면 기억 도구를 쓰라는 한 줄 안내만 붙인다(reminder). 세션 이름이 없으면 매번 회상한다.
+        가중치 = 원문 한 조각이 담은 프롬프트 낱말의 드묾 점수 ln(1 + 조각 수 / 그 낱말이 든 조각 수) 의 합.
         [--every-prompt]: 매 프롬프트 회상(firstPromptOnly 끄기). [--first-prompt-only]: 설정과 관계없이 켜기. [--no-reminder]: 한 줄 안내 끄기.
-        뱅크·예산·원장·firstPromptOnly·reminder 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
+        [--later-min-weight n] [--later-budget n]: 이후 프롬프트의 기준·예산(--later-budget 0 이면 이후 프롬프트는 다시 검색하지 않음).
+        뱅크·예산·원장·firstPromptOnly·reminder·laterMinWeight·laterBudget 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
         대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
         사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
@@ -78,7 +81,7 @@ const SPECS = {
   recall: { since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' } },
   'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   migrate: { apply: { type: 'boolean' }, 'include-automated': { type: 'boolean' }, map: { type: 'string', multiple: true }, 'hindsight-url': { type: 'string' }, 'hindsight-file': { type: 'string' }, 'claude-dir': { type: 'string' }, 'codex-dir': { type: 'string' } },
@@ -234,30 +237,61 @@ async function autoRecall(args) {
     const reminder = !v['no-reminder'] && (d.reminder ?? true);
     const marker = firstOnly && session ? path.join(ctx.home, 'recalled', bank, crypto.createHash('sha1').update(session).digest('hex')) : null;
     const repeat = marker !== null && fs.existsSync(marker);
+    // Later prompts in a session (after the first recall): search again, keep only past context that is not in this
+    // conversation and was not attached before, and attach it only when it matches strongly (laterMinWeight) at laterBudget.
+    // Weight = sum of the rarity weights (ln(1 + passages / df)) of the prompt words that one past passage contains.
+    const laterMinWeight = v['later-min-weight'] !== undefined ? Number(v['later-min-weight']) : d.laterMinWeight ?? 10;
+    if (!(laterMinWeight >= 0)) throw new AlcError('INVALID_INPUT', `--later-min-weight 는 0 이상 숫자: ${v['later-min-weight']}`);
+    const laterBudget = int('later-budget', v['later-budget']) ?? d.laterBudget ?? 2000;
+    if (laterBudget !== 0) checkBudget(laterBudget);
+    const searchable = prompt.trim() !== '' && rankTerms(prompt).length > 0;
     let out = '';
+    let body = '';
     let gated = false;
+    /** @type {number|null} */
+    let laterWeight = null;
     /** @type {any} */
     let signal = null;
-    if (!repeat && prompt.trim() !== '' && rankTerms(prompt).length > 0) {
+    if (!repeat && searchable) {
       const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
       signal = r.signal;
       gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
       if (!gated && r.items.length + r.probes.length + r.events.length > 0) {
         out = `<memory hits: past context found for this message; expand with context_read>
-${renderRecall(r, 'raw', budget, store, { ledger })}
+${(body = renderRecall(r, 'raw', budget, store, { ledger }))}
+</memory hits>
+`;
+      }
+    } else if (repeat && searchable && laterBudget > 0) {
+      const attached = new Set(fs.readFileSync(/** @type {string} */ (marker), 'utf8').split('\n').filter(Boolean).map(Number));
+      const own = new Set([session, `conversation:${session}`]);
+      /** @param {any} e */
+      const fresh = (e) => !own.has(e.session) && !attached.has(e.id);
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
+      signal = r.signal;
+      const qw = r.signal?.queryWeight ?? 0;
+      const freshEvents = r.events.filter(fresh);
+      laterWeight = Math.max(0, ...freshEvents.map((e) => e.coverage * qw));
+      if (laterWeight > 0 && laterWeight >= laterMinWeight) {
+        const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0);
+        body = renderRecall({ ...r, items: [], probes: [], events: freshEvents, sessions }, 'raw', laterBudget, store, { ledger });
+        out = `<memory hits: new past context for this message, not in this conversation; expand with context_read>
+${body}
 </memory hits>
 `;
       }
     }
-    if (repeat && reminder) out = `<memory reminder>${REMINDER(bank)}</memory reminder>\n`;
-    if (out && marker && !repeat) {
+    if (repeat && !out && reminder) out = `<memory reminder>${REMINDER(bank)}</memory reminder>\n`;
+    // The marker lists the event ids already attached in this session, one per line.
+    const shownIds = [...body.matchAll(/ev#(\d+)/g)].map((m) => `${m[1]}\n`).join('');
+    if (marker && !repeat && out) {
       fs.mkdirSync(path.dirname(marker), { recursive: true });
-      fs.writeFileSync(marker, '');
-    }
+      fs.writeFileSync(marker, shownIds);
+    } else if (marker && repeat && shownIds) fs.appendFileSync(marker, shownIds);
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }

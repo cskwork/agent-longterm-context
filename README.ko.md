@@ -149,7 +149,7 @@ claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-pro
 }
 ```
 
-사용자가 보내는 글마다 먼저 검색해 원장을 붙이고, `--log` 는 그 글을 저장해 다음 세션에서 찾을 수 있게 한다. 예산 4,000 은 평소 대화의 비용을 낮게 유지하는 값이고, 벤치마크는 16,000 을 썼다. 다른 클라이언트(Codex, Cursor), 범위(scope), 세션 시작 때 상태를 넣는 SessionStart 훅은 [docs/clients.md](docs/clients.md). 0.4.0 부터 훅은 세션마다 한 번만 회상하고(`recall.firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 `context_recall` 을 쓰라는 한 줄 안내만 붙인다. Hindsight 훅과 같은 방식이다. 실제 세션의 두 번째 이후 프롬프트 120개에서, 매 프롬프트 회상이 더 붙였을 기억이 꼭 필요했던 경우는 1번이었다. 매 메시지마다 검색하려면 `<ALC_HOME>/config.json` 에 `"firstPromptOnly": false` 를 넣거나 `--every-prompt` 를 준다. 자세한 내용: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
+사용자가 보내는 글마다 먼저 검색해 원장을 붙이고, `--log` 는 그 글을 저장해 다음 세션에서 찾을 수 있게 한다. 예산 4,000 은 평소 대화의 비용을 낮게 유지하는 값이고, 벤치마크는 16,000 을 썼다. 다른 클라이언트(Codex, Cursor), 범위(scope), 세션 시작 때 상태를 넣는 SessionStart 훅은 [docs/clients.md](docs/clients.md). 0.5.0 부터 훅은 세션마다 첫 프롬프트에서 한 번 크게 회상한다(`recall.firstPromptOnly`, 기본 켬). 그 뒤 프롬프트는 다시 검색하지만, 이 대화에 없는 새 기억이 강하게 맞을 때만(가중치 `laterMinWeight` 10 이상) 작은 예산(`laterBudget` 2000)으로 붙이고, 아니면 `context_recall` 을 쓰라는 한 줄 안내만 붙인다. 실제 세션에서 매 메시지 회상보다 약 94% 적게 붙이면서, 판정자가 꼭 필요하다고 본 이후 프롬프트는 모두 기준 위에 있었다. 매 메시지 크게 회상하려면 `<ALC_HOME>/config.json` 에 `"firstPromptOnly": false` 를 넣거나 `--every-prompt` 를 준다. 자세한 내용: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
 
 CLI 만으로도 쓸 수 있다.
 

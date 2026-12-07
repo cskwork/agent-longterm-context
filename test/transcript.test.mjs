@@ -168,7 +168,7 @@ test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로
   assert.equal(bankForCwd(c, '/w/aidt/worktrees/x'), 'aidt');
   assert.equal(bankForCwd(c, '/w/aidt/sub'), 'sub');
   assert.equal(bankForCwd(c, '/w/aidt-other'), null);
-  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, recency: undefined });
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, laterMinWeight: undefined, laterBudget: undefined, recency: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
   for (const recall of [{ budget: 0 }, { recency: { halfLifeDays: 30, weight: null } }, { minWeight: 'x' }]) {
@@ -273,6 +273,50 @@ test('auto-recall firstPromptOnly: 세션마다 처음 붙인 한 번만 회상�
   assert.equal(ask('s4').stdout, '');
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { firstPromptOnly: false } }));
   assert.match(ask('s4').stdout, /aidt-stg/);
+});
+
+test('auto-recall 이후 프롬프트: 이 대화에 없고 아직 붙이지 않은 기억이 강하게 맞을 때만 laterBudget 으로 붙인다', (t) => {
+  const home = tmpHome(t);
+  const proj = path.join(home, 'proj');
+  fs.mkdirSync(proj);
+  // 작은 뱅크는 낱말 드묾 점수가 작아(조각 34개면 낱말 하나 최대 ln(35)≈3.6) 기준을 5로 낮춘다
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { laterMinWeight: 5 } }));
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const log = (session, text) => assert.equal(run(['log', '--bank', 'proj', '--role', 'user', '--session', session, '--text', text]).status, 0);
+  log('old-a', '제주 감귤 농장 배송 일정은 화요일 오전으로 정했다');
+  log('old-b', '크로아티아 두브로브니크 숙소는 구시가지 성벽 근처로 예약했다');
+  for (let i = 0; i < 30; i++) log(`filler-${i}`, `평범한 작업 메모 ${i} 오늘 회의 정리`);
+  // 지금 세션(conversation:live)에 이미 있는 대화: 다시 붙이면 안 된다
+  log('conversation:live', '크로아티아 두브로브니크 렌터카는 공항에서 받기로 했다');
+  const ask = (prompt, extra = []) => run(['auto-recall', ...extra], JSON.stringify({ prompt, cwd: proj, session_id: 'live' }));
+  // 첫 프롬프트: 평소처럼 회상
+  assert.match(ask('제주 감귤 농장 배송 일정?').stdout, /화요일/);
+  const marker = fs.readdirSync(path.join(home, 'recalled', 'proj')).map((f) => path.join(home, 'recalled', 'proj', f))[0];
+  const firstIds = fs.readFileSync(marker, 'utf8').trim().split('\n');
+  assert.ok(firstIds.length > 0);
+  // 같은 주제를 다시 물으면: 이미 붙인 원문뿐이라 안내만
+  assert.match(ask('제주 감귤 농장 배송 일정 다시?').stdout, /^<memory reminder>/);
+  // 새 주제가 강하게 맞으면: 다른 세션의 원문만 붙이고, 지금 세션의 원문은 빼고, 표식에 id 를 더한다
+  const later = ask('크로아티아 두브로브니크 숙소 어디로 했지?').stdout;
+  assert.match(later, /^<memory hits: new past context/);
+  assert.match(later, /구시가지/);
+  assert.doesNotMatch(later, /렌터카/);
+  assert.ok(fs.readFileSync(marker, 'utf8').trim().split('\n').length > firstIds.length);
+  // 붙인 뒤 같은 질문: 이미 붙였으므로 안내만
+  assert.match(ask('크로아티아 두브로브니크 숙소 어디로 했지?').stdout, /^<memory reminder>/);
+  // 약한 일치(기준 위로 올림) 또는 laterBudget 0 이면 안내만
+  log('old-c', '노르웨이 트롬쇠 오로라 투어는 금요일 밤 출발');
+  assert.match(ask('노르웨이 트롬쇠 오로라 투어?', ['--later-min-weight', '1000']).stdout, /^<memory reminder>/);
+  assert.match(ask('노르웨이 트롬쇠 오로라 투어?', ['--later-budget', '0']).stdout, /^<memory reminder>/);
+  assert.match(ask('노르웨이 트롬쇠 오로라 투어?').stdout, /금요일/);
+  // 설정 검사
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { laterMinWeight: -1 } }));
+  assert.match(ask('x 질문').stderr, /laterMinWeight/);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { laterBudget: 1.5 } }));
+  assert.match(ask('x 질문').stderr, /laterBudget/);
 });
 
 test('auto-recall --min-weight: 흔한 낱말로만 걸리면 붙이지 않고 계측에 gated 를 남긴다', (t) => {

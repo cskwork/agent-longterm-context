@@ -39,7 +39,7 @@
      "recall": { "budget": 8000, "ledger": "focus" }
    }
    ```
-   자동 회상은 세션마다 첫 프롬프트에서 한 번만 결과를 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 `context_recall` 을 쓰라는 한 줄 안내만 붙인다(`reminder`, 기본 켬). Hindsight 훅과 같은 방식이다. 실제 세션에서 두 번째 이후 프롬프트에 더 붙였을 기억이 꼭 필요했던 경우는 120개 중 1개였다. 동작과 측정: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
+   자동 회상은 세션마다 첫 프롬프트에서 한 번 크게 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 이 대화에 없는 새 기억이 강하게 맞을 때만(`laterMinWeight` 10) 작게(`laterBudget` 2000) 붙인다. 붙일 것이 없으면 `context_recall` 을 쓰라는 한 줄 안내만 붙인다(`reminder`). 동작과 측정: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
 7. Claude Code — MCP 를 사용자 범위로 등록한다. `--bank` 를 주지 않으면 작업 폴더의 연결로 뱅크가 정해진다.
    ```sh
    claude mcp add --scope user agent-longterm-context -- node <REPO>/src/mcp.mjs

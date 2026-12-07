@@ -2,19 +2,20 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
-## [0.4.0] — 2026-12-08
+## [0.5.0] — 2026-12-08
 
-Global setup and moving off Hindsight. Details and numbers: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
+Global setup, moving off Hindsight, and session-aware auto-recall. Details and numbers: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
 
 ### Changed
 
-- **Auto-recall works the way the Hindsight hook does.** The first prompt of a session gets the recalled context. Later prompts in the same session get only a one-line `<memory reminder>` to use `context_recall` / `context_read`. A prompt with no match leaves no marker, so the next prompt tries again. Calls without a session name (the benchmarks) still recall every time. To get the 0.3.0 behaviour back, set `recall.firstPromptOnly: false` or pass `--every-prompt`.
-- Why: replaying 28 real sessions, per-prompt recall would add a median 25,283 characters to 98.1% of later prompts. A Sonnet judge rated that extra context needed for 1 of 120 sampled later prompts, helpful for 26, and irrelevant for 93.
+- **Auto-recall is session-aware.** The first prompt of a session gets the full recall (budget as before). Later prompts search again, drop past context that is already in this conversation or was already attached, and attach the rest only when it matches strongly (`recall.laterMinWeight`, default 10) at a small budget (`recall.laterBudget`, default 2000). Otherwise they get a one-line `<memory reminder>` to use `context_recall` / `context_read`. The marker file `<ALC_HOME>/recalled/<bank>/<sha1(session)>` lists the attached event ids. Calls without a session name (the benchmarks) still recall in full every time. To recall in full on every prompt, set `recall.firstPromptOnly: false` or pass `--every-prompt`.
+- Why: replaying 28 real sessions (2,376 later prompts), full recall on every prompt would add a median 25,283 characters to 97.6% of them; a Sonnet judge rated that extra context needed for 1 of 120 random later prompts and irrelevant for 93. Strong matches only (weight ≥ 10) were needed for 6 of 120 and helpful for 57, and every judged needed case was above the threshold. At budget 2000 the 14-day total drops from 51.9M to 3.2M characters, and the key facts mostly stay.
 
 ### Added
 
-- **`recall.reminder`** (config, default `true`) and `auto-recall --no-reminder`: the one-line reminder on later prompts.
-- **Bench `bench/migrated-history/session_recall_extract.mjs` + `judge_session_recall.py`**: what first-prompt-only recall leaves out, judged per prompt.
+- **`recall.laterMinWeight`, `recall.laterBudget`** (config, defaults 10 and 2000) and `auto-recall --later-min-weight` / `--later-budget` (0 = no search on later prompts).
+- **`recall.reminder`** (config, default `true`) and `auto-recall --no-reminder`: the one-line reminder on later prompts with nothing to attach.
+- **Bench `bench/migrated-history/session_recall_extract.mjs` + `judge_session_recall.py`**: replay real sessions, measure what later prompts would add (fresh-only weight, separate later budget), judged per prompt.
 - **`recall.firstPromptOnly`** (config, default `true`) and `auto-recall --first-prompt-only` / `--every-prompt` / `--session`. Recall is attached once per session, then skipped. On 2,447 real prompts, 98.6% matched something, and per-prompt recall at budget 4000 piled up 844k characters in the top 10% of sessions; first-prompt-only keeps it at about 13k per session.
 - **Global setup is the default** in [AGENTS.md](AGENTS.md): home folder mapped to one bank, user-scope MCP, user-level Claude Code and Codex hooks. Project-only setup is the alternative.
 - **`integrations/hermes/alc`**: a Hermes memory provider (prefetch recall, turn logging, `alc_recall`/`alc_read`/`alc_remember`/`alc_state` tools).
