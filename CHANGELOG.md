@@ -11,9 +11,15 @@ Draft for 0.3.0. The release waits for the fixes tracked in [issue #1](https://g
 - **Every comparison number in this project was measured with a 16k-token ledger.** The hook example and the advantages list suggest a 4,000-token budget, and accuracy at 4k has not been measured here. An independent same-condition evaluation on real coding-session history ([issue #1](https://github.com/kimseungdae/agent-longterm-context/issues/1)) found the 4k ledger below Hindsight recall at 4k (36.2% vs 44.9%), and the 16k ledger on par with Hindsight recall at 16k (51.5% vs 50.0%). At 4k, older statements of a rule could be answered as if they were still current.
 - Planned before 0.3.0 (issue #1): state the budget next to every comparison in the README, prefer the latest statement on the same topic in the ledger and mark superseded ones, and re-measure 4k and 16k on a question set not used for tuning.
 
+### Upgrade notes
+
+- **Schema 3.** Opening a schema 1 or 2 bank adds a passage index (`passages`, `pass_words`, `pass_ko`) and fills it from existing raw events; raw events are not changed. Measured on a 135k-event bank: 8.0 s once, and the bank grows about 25% (367 MB → 462 MB). New events are indexed as they are stored.
+
 ### Fixed
 
 - Skip task notifications when logging and recalling auto-recall prompts, and exclude previously stored notifications from recall output without deleting raw history.
+- **`since`/`until` now also apply to the session turns the ledger expands** ([#2](https://github.com/kimseungdae/agent-longterm-context/pull/2)). Before, a matched session brought in all its turns, so messages outside the range leaked into the ledger; this affected 7 of 100 questions in a real coding-history sample. Calls without `since`/`until` are unchanged.
+- **Long prompts no longer time out the auto-recall hook** ([#5](https://github.com/kimseungdae/agent-longterm-context/pull/5)). Search uses at most the first 32 query terms (`MAX_SEARCH_TERMS`), collects Korean candidates once as ids and reuses them for document frequency, and fetches candidate rows in one query. A 12,601-character prompt on a 135k-event bank: recall 106.7 s → 2.6 s, whole hook 141 s → 2.7 s. Results for 69 real questions (at most 17 terms each) are identical.
 
 ### Changed
 
@@ -31,6 +37,23 @@ Draft for 0.3.0. The release waits for the fixes tracked in [issue #1](https://g
 | hybrid-search (AMB context) | 74.6% | 26.0k tokens |
 
 The gap to Hindsight is not significant (McNemar p = 0.35; 0.12 with 0.2.0); the gap to hybrid-search is (p = 3.2 × 10⁻¹¹).
+
+- **`alc import-transcript`** for a Stop hook ([#4](https://github.com/kimseungdae/agent-longterm-context/pull/4)): reads new lines of a Claude Code or Codex transcript (JSONL) and stores user and assistant messages plus a one-line summary of each tool call (role `tool`, e.g. `Bash git status`), under session `conversation:<id>`. `Store.importEventsOnce` skips events with the same session, time, role, and text inside one transaction, so re-reading after a lost or broken cursor, a replaced file, or two concurrent hooks never duplicates history. Do not combine it with `auto-recall --log`, or user messages are stored twice. The Codex parser follows the 2026-12 rollout format (codex-cli 0.170.0).
+- **Recall options for coding-agent history** ([#3](https://github.com/kimseungdae/agent-longterm-context/pull/3)), all opt-in on `alc auto-recall`; defaults are unchanged:
+  - `--exclude-roles tool` (`excludeRoles` in `Store.recall`/`search`): drops roles from raw candidates. User messages cannot be excluded. In one real bank, 75% of 135k events were tool lines.
+  - `--ledger hits`: a matched session shows only the matching turns and the user turns right before and after them, instead of every user message.
+  - `--hook-json`: wraps the output as `hookSpecificOutput.additionalContext` for a Codex `UserPromptSubmit` hook.
+- **Passage index and `--ledger focus`** ([#6](https://github.com/kimseungdae/agent-longterm-context/pull/6)). Non-tool events are split at natural boundaries into ~1,100-character passages; passages that differ only in whitespace, ISO times, or long hex strings are indexed once (latest wins). `Store.searchPassages` fuses English BM25, Korean bigram BM25, and IDF-weighted coverage with RRF, using exact document frequencies. The `focus` ledger shows matched turns with a rank-based width, centres long messages on the best-matching passage, adds the assistant's reply after a user hit, shows each excerpt once, and leaves out tool lines.
+
+| Real coding history, 69 questions (issue #1), Haiku reads twice, blind Sonnet judge | Accuracy (run 1 / run 2) | Recall time (median) |
+|---|---|---|
+| Default ledger, 4k | 37.7% / 34.8% | ~1 s |
+| Default ledger, 8k | 47.8% / 50.7% | ~1 s |
+| 8k, `hits` + `--exclude-roles tool` | 55.1% / 50.7% | 1.1 s |
+| 8k, `focus` | **62.3% / 63.8%** | 0.33 s |
+| Hindsight recall, 4k (reference) | 44.9% / 44.9% | 6.4 s CPU |
+
+`focus` beats the default 8k ledger in both runs (McNemar p = 0.041 / 0.049) and Hindsight at 4k (p = 0.008 / 0.011); `hits` vs default is not significant (p = 0.125 / equal). These options were designed from the errors on the same 69 questions, so the numbers may be optimistic; they will be re-measured on new questions. On LongMemEval-S (500 questions, 16k, pre-registered) `focus` showed no difference from the default ledger (default vs `focus`: 90.6% vs 89.2%, p = 0.28; 90.4% vs 90.0%, p = 0.87) and placed fewer answer turns in context on multi-session questions (96.7% → 88.4%), so `session` stays the default. See [bench/longmemeval/README.md](bench/longmemeval/README.md#ledger-focus-on-longmemeval-pre-registered-2026-12-07); `swap.mjs` and `retrieval.mjs` take `--ledger`.
 
 ## [0.2.0] — 2026-12-07
 
