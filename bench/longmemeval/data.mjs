@@ -10,22 +10,27 @@ export function lmeDate(s) {
 }
 
 export const EVENT_MAX = 20000;
+export const SESSION_ID_SCHEME = 'anonymous-v1';
 
 /**
  * Haystack → rows for Store.importEvents. Long turns are split into ≤EVENT_MAX chunks
- * (nothing dropped), empty turns are skipped. meta[i] belongs to rows[i].
+ * (nothing dropped), empty turns are skipped. Only evaluator metadata keeps the
+ * original session IDs, which can identify evidence and abstention questions.
  */
 export function haystackRows(q) {
   const rows = [];
   const meta = [];
+  const aliases = new Map();
   q.haystack_sessions.forEach((session, si) => {
     const ts = lmeDate(q.haystack_dates[si]);
     const sid = String(q.haystack_session_ids[si]);
+    if (!aliases.has(sid)) aliases.set(sid, `S${String(aliases.size + 1).padStart(6, '0')}`);
+    const alias = aliases.get(sid);
     session.forEach((turn, ti) => {
       for (let i = 0; i < turn.content.length; i += EVENT_MAX) {
         const text = turn.content.slice(i, i + EVENT_MAX);
         if (text.trim() === '') continue;
-        rows.push({ ts, role: turn.role === 'user' ? 'user' : 'agent', session: sid, text });
+        rows.push({ ts, role: turn.role === 'user' ? 'user' : 'agent', session: alias, text });
         meta.push({ session: sid, turn: ti, hasAnswer: turn.has_answer === true });
       }
     });
