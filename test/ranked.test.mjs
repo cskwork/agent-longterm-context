@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from '../src/sqlite.mjs';
 import { rankTerms, rrf } from '../src/search.mjs';
-import { Store } from '../src/store.mjs';
+import { MAX_SEARCH_TERMS, Store } from '../src/store.mjs';
 import { memStore, tmpHome } from './helpers.mjs';
 
 test('rankTerms: 질문 문장 그대로, 불용어·한 글자 제외, 조사 떼기, 개수 제한 없음', () => {
@@ -93,4 +93,12 @@ test('스키마 1 뱅크를 열면 낱말 색인을 만들고 기존 원문을 �
   } finally {
     reopened.close(); // Windows 는 열린 파일을 못 지우므로 임시 폴더 정리 전에 닫는다
   }
+});
+test('search·recall: 긴 붙여넣기는 앞쪽 MAX_SEARCH_TERMS 개 검색어만 쓴다', (t) => {
+  const s = memStore(t);
+  s.importEvents([{ ts: '2023-05-20T00:00:00Z', role: 'user', text: '낱말1 캐시 만료 정책' }]);
+  const long = Array.from({ length: MAX_SEARCH_TERMS + 40 }, (_, i) => `낱말${i + 1}`).join(' ');
+  assert.equal(s.search({ query: long }).terms.length, MAX_SEARCH_TERMS);
+  assert.equal(s.recall({ query: long }).terms.length, MAX_SEARCH_TERMS);
+  assert.equal(s.search({ query: long }).events[0]?.text, '낱말1 캐시 만료 정책', '앞쪽 검색어로는 여전히 찾는다');
 });

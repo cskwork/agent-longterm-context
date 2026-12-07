@@ -36,6 +36,8 @@ export const LIMITS = { subject: 200, body: 4000, text: 20000, reason: 1000, que
 const SCHEMA_VERSION = 2;
 /** 검색어 하나당 모으는 후보 수 상한 */
 export const CANDIDATES_PER_TERM = 1000;
+/** 순위 검색에 쓰는 검색어 최대 개수(질문 앞쪽부터). 긴 붙여넣기에서 회상 시간을 묶어 둔다 */
+export const MAX_SEARCH_TERMS = 32;
 /** 회상에서 세션으로 묶기 전에 모으는 원문 수 */
 export const SESSION_POOL = 200;
 const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
@@ -831,7 +833,9 @@ export class Store {
    */
   recall({ query, since, until, status = 'all', limit = 8 }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
-    const terms = rankTerms(query);
+    // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
+    // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
+    const terms = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (terms.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
@@ -908,17 +912,20 @@ export class Store {
     return [...want].sort((a, b) => a - b).map((id) => ({ ...this.event(id), asked: ids.includes(id) }));
   }
 
-  /** 검색어별 후보(3자 이상 trigram, 2자 이하 LIKE)를 모아 행으로 돌려준다 */
+  /** 검색어 하나의 후보 id(3자 이상 trigram, 2자 이하 LIKE). 최근 것부터 CANDIDATES_PER_TERM 개까지 @returns {number[]} */
+  #findIds({ table, fts, cols, term: t }) {
+    const rows = usesTrigram(t)
+      ? this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ? ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(ftsPhrase(t))
+      : this.db
+          .prepare(`SELECT id FROM ${table} WHERE ${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`)
+          .all(...cols.map(() => likePattern(t)));
+    return /** @type {any[]} */ (rows).map((r) => r.id);
+  }
+
+  /** 검색어별 후보를 모아 행으로 돌려준다 */
   #find({ table, fts, cols, terms }) {
     const ids = new Set();
-    for (const t of terms) {
-      const rows = usesTrigram(t)
-        ? this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ? ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(ftsPhrase(t))
-        : this.db
-            .prepare(`SELECT id FROM ${table} WHERE ${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`)
-            .all(...cols.map(() => likePattern(t)));
-      for (const r of /** @type {any[]} */ (rows)) ids.add(r.id);
-    }
+    for (const term of terms) for (const id of this.#findIds({ table, fts, cols, term })) ids.add(id);
     if (ids.size === 0) return [];
     return this.db.prepare(`SELECT * FROM ${table} WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify([...ids])).map(plain);
   }
@@ -928,7 +935,9 @@ export class Store {
    * @param {{query: string, since?: string, until?: string, limit?: number}} o
    */
   search({ query, since, until, limit = 20 }) {
-    const terms = rankTerms(query);
+    // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
+    // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
+    const terms = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
@@ -941,13 +950,22 @@ export class Store {
       : [];
     const hangul = terms.filter(hasHangul);
     const ids = new Set(bm);
-    if (hangul.length) for (const r of this.#find({ table: 'events', fts: 'events_fts', cols: ['text'], terms: hangul })) ids.add(r.id);
+    // 한글 검색어별 후보 id. 아래 df 계산에 다시 쓴다(같은 질의를 두 번 돌리고 행 전체를 읽던 것을 없앰)
+    /** @type {Map<string, number[]>} */
+    const hangulIds = new Map();
+    for (const t of hangul) {
+      const list = this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t });
+      hangulIds.set(t, list);
+      for (const id of list) ids.add(id);
+    }
     if (ids.size === 0) return { terms, events: [] };
 
-    const get = this.db.prepare('SELECT * FROM events WHERE id = ?');
     const bmRank = new Map(bm.map((id, r) => [id, r]));
+    const fetched = new Map(
+      this.db.prepare('SELECT * FROM events WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify([...ids])).map((r) => [r.id, plain(r)]),
+    );
     const rows = [...ids]
-      .map((id) => plain(get.get(id)))
+      .map((id) => fetched.get(id))
       .filter((e) => !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u));
 
     // 커버리지: 후보가 포함한 검색어의 희소성(IDF) 합. 한글·영어 낱말을 같은 기준으로 센다.
@@ -960,7 +978,7 @@ export class Store {
       let df;
       let hit;
       if (hasHangul(t)) {
-        df = this.#find({ table: 'events', fts: 'events_fts', cols: ['text'], terms: [t] }).length;
+        df = hangulIds.get(t).length;
         hit = new Set(rows.filter((e) => e.text.toLowerCase().includes(t)).map((e) => e.id));
       } else {
         df = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM events_words WHERE events_words MATCH ?').get(ftsPhrase(t))).n;
