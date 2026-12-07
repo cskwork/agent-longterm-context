@@ -1,4 +1,4 @@
-# agent-longterm-context
+# agent-longterm-context (ALC)
 
 **Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies.**
 
