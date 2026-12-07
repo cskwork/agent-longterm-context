@@ -283,6 +283,27 @@ export class Store {
     }));
   }
 
+  /**
+   * 멱등 가져오기: 세션·시각·역할·본문이 모두 같은 원문이 이미 있으면 건너뛴다. 확인과 삽입은 한 트랜잭션(BEGIN IMMEDIATE)이라
+   * 같은 대화 기록을 두 훅이 동시에 가져오거나 진행 위치 기록에 실패해 다시 가져와도 원문이 겹치지 않는다.
+   * @param {{role: string, text: string, session?: string, ts: string}[]} list
+   * @returns {{added: number, skipped: number}}
+   */
+  importEventsOnce(list) {
+    if (!Array.isArray(list)) throw new AlcError('INVALID_INPUT', 'events 는 배열이어야 함');
+    const has = this.db.prepare('SELECT 1 FROM events WHERE session IS ? AND ts = ? AND role = ? AND text = ? LIMIT 1');
+    return this.tx(() => {
+      let added = 0;
+      for (const [i, e] of list.entries()) {
+        if (e.ts === undefined) throw new AlcError('INVALID_INPUT', `events[${i}].ts 가 없음 (가져오기는 원래 시각이 필요함)`);
+        if (has.get(e.session ?? null, isoTime('ts', e.ts), e.role, e.text)) continue;
+        this.#insertEvent(e);
+        added++;
+      }
+      return { added, skipped: list.length - added };
+    });
+  }
+
   /** @param {number} id */
   event(id) {
     const row = this.db.prepare('SELECT * FROM events WHERE id = ?').get(posInt('event id', id));

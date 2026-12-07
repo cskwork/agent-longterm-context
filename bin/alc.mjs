@@ -33,6 +33,10 @@ const HELP = `alc — agent-longterm-context CLI
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
         [--ledger session|hits]: hits 는 걸린 세션의 사용자 발화를 전부 싣지 않고 일치 발화와 그 앞뒤만 싣는다(긴 코딩 세션용).
         [--exclude-roles tool,...]: 원문 후보에서 뺄 역할(사용자 발화는 뺄 수 없음). [--hook-json]: Codex 훅용 JSON 출력.
+  import-transcript [--file 경로] [--format claude|codex] [--verbose]
+        Claude Code·Codex 대화 기록(JSONL)의 새 줄을 원문으로 넣는다(사용자·에이전트 발화, 도구 호출 한 줄 요약). --file 이 없으면
+        표준입력의 훅 JSON(transcript_path, session_id)을 읽는다(Stop 훅). 같은 원문은 두 번 넣지 않는다. 세션 이름은 conversation:<id>.
+        사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
   history <항목 id> [--budget n]
   probe --question <질문> [--note 메모] [--item id]... [--event id]...
   probe --id <probe id> [--item id]... [--event id]...
@@ -63,6 +67,7 @@ const SPECS = {
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
   'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' } },
+  'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   diff: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, budget: { type: 'string' } },
 };
@@ -184,6 +189,39 @@ ${renderRecall(r, 'raw', checkBudget(int('budget', v.budget) ?? 4000), store, { 
   return 0;
 }
 
+/** 대화 기록 가져오기 (Stop 훅). 새 줄만 넣고 아무것도 출력하지 않는다(--verbose 면 요약). @param {string[]} args */
+async function importTranscriptCmd(args) {
+  const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS['import-transcript'] }, allowPositionals: true, strict: true });
+  if (positionals.length) throw new AlcError('INVALID_INPUT', 'import-transcript: 위치 인자는 받지 않음 (--file 또는 표준입력의 훅 JSON)');
+  if (process.env.ALC_AUTO_RECALL === 'off') return 0;
+  if (v.format !== undefined && v.format !== 'claude' && v.format !== 'codex') throw new AlcError('INVALID_INPUT', `--format 은 claude 또는 codex: ${v.format}`);
+  let file = v.file;
+  /** @type {string|undefined} */
+  let sessionId;
+  if (file === undefined) {
+    let hook;
+    try {
+      hook = JSON.parse(readStdin());
+    } catch (err) {
+      throw new AlcError('INVALID_INPUT', `import-transcript: 표준입력이 훅 JSON 이 아님: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (typeof hook?.transcript_path !== 'string' || !hook.transcript_path) return 0;
+    file = hook.transcript_path;
+    sessionId = typeof hook.session_id === 'string' ? hook.session_id : undefined;
+  }
+  const { createContext } = await import('../src/tools.mjs');
+  const { importTranscript } = await import('../src/transcript.mjs');
+  const ctx = createContext();
+  try {
+    const store = ctx.store(v.bank);
+    const r = importTranscript(store, { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId });
+    if (v.verbose) process.stdout.write(`${JSON.stringify({ bank: store.bank, ...r })}\n`);
+  } finally {
+    ctx.close();
+  }
+  return 0;
+}
+
 async function main(argv) {
   const cmd = argv[0];
   if (cmd === undefined || cmd === 'help' || cmd === '--help' || cmd === '-h') {
@@ -209,6 +247,7 @@ async function main(argv) {
     return 0;
   }
   if (cmd === 'auto-recall') return autoRecall(argv.slice(1));
+  if (cmd === 'import-transcript') return importTranscriptCmd(argv.slice(1));
   if (!(cmd in SPECS)) throw new AlcError('INVALID_INPUT', `알 수 없는 명령: ${cmd} (alc help 참고)`);
   const { values, positionals } = parseArgs({ args: argv.slice(1), options: { ...COMMON, ...SPECS[/** @type {keyof typeof SPECS} */ (cmd)] }, allowPositionals: true, strict: true });
   const [tool, args] = toolArgs(cmd, values, positionals);
