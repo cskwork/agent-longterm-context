@@ -4,15 +4,62 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-07
+
+Coding-agent memory. This release (from the cskwork fork) adds what a coding agent needs to remember its own work: the agent's replies, not just the user's prompts. It also adds a ledger tuned for coding transcripts.
+
+### Results on real coding sessions
+
+The test set has 69 questions about real coding-agent sessions (135k events, 75% of them tool lines). Haiku 5.5 answered each question twice, and a Sonnet 5.5 judge graded the answers without knowing which condition produced them. Details are in [docs/coding-agent-tuning.md](docs/coding-agent-tuning.md).
+
+| Condition | Accuracy, run 1 / run 2 | Recall CPU per turn |
+|---|---|---|
+| Hindsight recall, 4k | 44.9 / 44.9% | 6.4 s |
+| 0.2.0 defaults, 4k | 37.7 / 34.8% | ~1 s |
+| 0.2.0 defaults, 8k | 47.8 / 50.7% | ~1 s |
+| **8k + passage index + `focus` ledger** | **62.3 / 63.8%** | ~0.3 s |
+
+`focus` beats Hindsight 4k in both runs (exact McNemar p = 0.008, 0.011). These numbers are optimistic, because the settings were chosen on the same 69 questions.
+
+The pre-registered check on LongMemEval-S found no difference: 500 questions, 16k, two runs, with `session` vs `focus` at 90.6 vs 89.2% (p = 0.28) and 90.4 vs 90.0% (p = 0.87). So `focus` is opt-in for coding histories, and `session` stays the default. See [bench/longmemeval/README.md](bench/longmemeval/README.md#ledger-focus-on-longmemeval-pre-registered-2026-12-07).
+
+### Added
+
+- **`alc import-transcript`** (a Stop hook). It reads new lines from Claude Code and Codex JSONL transcripts and stores user messages, agent replies, and one-line tool summaries. It is idempotent and keeps a cursor per bank. A file rewritten at the same path is read again from the start.
+- **Folder-to-bank mapping** in `<ALC_HOME>/config.json` (`banks`). Worktrees and subfolders use the same bank, and hooks do nothing in folders that are not mapped.
+- **Passage index (schema 3)** and **`recall.ledger = "focus"`**:
+  - Non-tool events are split into passages of about 1,100 characters. Repeated passages are indexed once, keeping the newest.
+  - Search combines Hangul bigrams and English words with BM25 and true document frequency.
+  - The ledger shows the matched excerpts, the agent's reply after a matched user turn, and each excerpt only once.
+  - Older banks migrate on open. Code before 0.3.0 cannot open a schema 3 bank.
+- **`recall.ledger = "hits"`** and **`recall.excludeRoles`**.
+- **`auto-recall --hook-json`** for the Codex UserPromptSubmit hook.
+- **Telemetry** in `<ALC_HOME>/logs/*.jsonl`: time, CPU time and output size for each recall and each import.
+- **Bench:** `--ledger` for `swap.mjs` and `retrieval.mjs`.
+
 ### Fixed
 
-- Skip task notifications when logging and recalling auto-recall prompts, and exclude previously stored notifications from recall output without deleting raw history.
+- **Hook timeout on long prompts.** A long pasted prompt took 141 s to recall, past the 15 s hook limit. It now takes 2.7 s, because search terms are capped at 32 and candidates are collected by id only.
+- **Codex transcripts.**
+  - Only `response_item` records are read, so boundaries are no longer duplicated.
+  - User messages that appear only in the completion event are kept, and so are question titles from the question tool.
+- **Claude Code transcripts.** User messages sent while the agent was working (`queued_command`) are imported. Compaction summaries are skipped.
+- **Leak through `until`.** Recall no longer shows events after `until`.
+- Task notifications are skipped when logging and recalling auto-recall prompts. Notifications already stored are excluded from recall output, and raw history is not deleted.
 
 ### Changed
 
-- **Assistant replies in the ledger.** The highest-ranked non-user hit is shown in full (up to 12,000 characters) when it ranks in the top 3, and an assistant reply at most 1.5 times its excerpt window is shown whole instead of cut. Budget rules are unchanged. In the same-reader comparison, single-session assistant went from 92.9% to 98.2%; overall 88.2% → 89.2%, within noise (p = 0.42). A rerun of the auto-recall configuration with answer rules scored 92.0% (0.2.0: 92.6%; an intermediate build: 90.8%).
+- **Assistant replies in the ledger.**
+  - The highest-ranked non-user hit is shown in full (up to 12,000 characters) when it ranks in the top 3.
+  - An assistant reply no longer than 1.5 times its excerpt window is shown whole instead of cut.
+  - On LongMemEval-S, single-session-assistant rose from 92.9% to 98.2%. Overall accuracy went from 88.2% to 89.2%, within noise (p = 0.42).
 
-### Added
+### Not enabled
+
+`minWeight` (a relevance gate) and `recency` are available as options but off by default. Neither showed a significant gain.
+
+
+### Same-reader comparison (bench)
 
 - **Same-reader comparison with other memory systems.** [bench/longmemeval/swap.mjs](bench/longmemeval/swap.mjs) answers with a fixed model, AMB's prompt, and the official judge, changing only the memory: this repository's ledger, or the context another system retrieved in its published [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark) run. [swap-report.mjs](bench/longmemeval/swap-report.mjs) adds a paired McNemar test.
 
