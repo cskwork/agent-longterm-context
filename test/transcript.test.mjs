@@ -99,7 +99,7 @@ test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로
   assert.equal(bankForCwd(c, '/w/aidt/worktrees/x'), 'aidt');
   assert.equal(bankForCwd(c, '/w/aidt/sub'), 'sub');
   assert.equal(bankForCwd(c, '/w/aidt-other'), null);
-  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'] });
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, recency: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
 });
@@ -156,4 +156,39 @@ test('CLI: 연결 안 된 폴더에서는 훅이 아무것도 하지 않고, 연
   assert.deepEqual([logs[0].bank, logs[0].budget, logs[0].ledger], ['proj', 2000, 'hits']);
   assert.ok(Number.isInteger(logs[0].cpu_ms));
   assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: '/elsewhere' })).stdout, '');
+});
+
+test('auto-recall --min-weight: 흔한 낱말로만 걸리면 붙이지 않고 계측에 gated 를 남긴다', (t) => {
+  const home = tmpHome(t);
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const store = new Store({ file: bankFile(home, 'g'), bank: 'g' });
+  const ts = '2026-12-01T00:00:00Z';
+  const rows = [{ role: 'agent', text: 'HostKeyAlias 를 env 파일에 넣어 해결함', ts, session: 's0' }];
+  for (let i = 0; i < 40; i++) rows.push({ role: 'user', text: `오늘 작업 진행 ${i}`, ts, session: `s${i + 1}` });
+  store.importEvents(rows);
+  store.close();
+  const weak = run(['auto-recall', '--bank', 'g', '--min-weight', '3', '--prompt', '오늘 작업 진행']);
+  assert.equal(weak.stdout, '');
+  const strong = run(['auto-recall', '--bank', 'g', '--min-weight', '3', '--prompt', 'hostkeyalias 어떻게 해결했지']);
+  assert.match(strong.stdout, /HostKeyAlias/);
+  const logs = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(logs.map((l) => l.gated), [true, false]);
+  assert.ok(logs[0].best_weight < 3 && logs[1].best_weight >= 3);
+});
+
+test('recall recency: 같은 정도로 맞으면 최근 세션이 앞선다', (t) => {
+  const home = tmpHome(t);
+  const store = new Store({ file: bankFile(home, 'r'), bank: 'r', now: () => '2026-12-07T00:00:00.000Z' });
+  t.after(() => store.close());
+  store.importEvents([
+    { role: 'agent', text: '배포 규칙: 프론트는 직접 수정', ts: '2026-09-01T00:00:00Z', session: 'old' },
+    { role: 'agent', text: '배포 규칙: 프론트는 담당자에게 넘김', ts: '2026-12-02T00:00:00Z', session: 'new' },
+  ]);
+  const plain = store.recall({ query: '배포 규칙', limit: 10 }).sessions.map((g) => g.session);
+  const recent = store.recall({ query: '배포 규칙', limit: 10, recency: { halfLifeDays: 30, weight: 2 } }).sessions.map((g) => g.session);
+  assert.equal(recent[0], 'new');
+  assert.deepEqual([...plain].sort(), ['new', 'old']);
 });

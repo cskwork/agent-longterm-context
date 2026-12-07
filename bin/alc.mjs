@@ -31,7 +31,8 @@ const HELP = `alc — agent-longterm-context CLI
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
         --log 는 검색 뒤 그 질문을 user 원문으로 남긴다(훅 JSON 의 session_id 가 세션이 된다). 검색할 낱말이 없거나 일치가 없으면 아무것도 출력하지 않는다.
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
-        [--ledger session|hits] [--exclude-roles tool] [--hook-json]: 원장 방식, 후보에서 뺄 역할, Codex 용 JSON 출력.
+        [--ledger session|hits] [--exclude-roles tool] [--hook-json] [--min-weight n]: 원장 방식, 후보에서 뺄 역할, Codex 용 JSON 출력,
+        약한 일치 거르기(가장 잘 맞은 원문의 드문 낱말 가중치 합이 n 미만이면 붙이지 않음. 상태 항목·probe 가 걸리면 거르지 않는다).
         뱅크·예산·원장 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
         대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
@@ -64,7 +65,7 @@ const SPECS = {
   recall: { since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' } },
   'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   diff: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, budget: { type: 'string' } },
@@ -210,11 +211,18 @@ async function autoRecall(args) {
     if (!LEDGER_MODES.includes(ledger)) throw new AlcError('INVALID_INPUT', `--ledger 는 ${LEDGER_MODES.join('|')} 중 하나: ${ledger}`);
     const excludeRoles = v['exclude-roles'] !== undefined ? v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean) : d.excludeRoles ?? [];
     const budget = checkBudget(int('budget', v.budget) ?? d.budget ?? 4000);
+    const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
+    if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
     const store = ctx.store(bank);
     let out = '';
+    let gated = false;
+    /** @type {any} */
+    let signal = null;
     if (prompt.trim() !== '' && rankTerms(prompt).length > 0) {
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles });
-      if (r.items.length + r.probes.length + r.events.length > 0) {
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency });
+      signal = r.signal;
+      gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
+      if (!gated && r.items.length + r.probes.length + r.events.length > 0) {
         out = `<memory hits: past context found for this message; expand with context_read>
 ${renderRecall(r, 'raw', budget, store, { ledger })}
 </memory hits>
@@ -224,7 +232,7 @@ ${renderRecall(r, 'raw', budget, store, { ledger })}
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx.home, 'auto-recall', { bank, budget, ledger, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx.home, 'auto-recall', { bank, budget, ledger, gated, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }

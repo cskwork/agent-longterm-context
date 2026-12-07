@@ -2,7 +2,8 @@
 //
 // {
 //   "banks":  { "/abs/project/path": "my-project" },   // 작업 폴더 → 뱅크. 하위 폴더(워크트리 포함)도 같은 뱅크. 가장 긴 경로가 이긴다.
-//   "recall": { "budget": 8000, "ledger": "hits", "excludeRoles": ["tool"] }  // 자동 회상·context_recall 기본값
+//   "recall": { "budget": 8000, "ledger": "hits", "excludeRoles": ["tool"], "minWeight": 10 }  // 자동 회상·context_recall 기본값
+//   minWeight: 자동 회상 전용. 가장 잘 맞은 원문의 드문 낱말 가중치 합(signal.bestWeight)이 이보다 낮으면 아무것도 붙이지 않는다.
 // }
 //
 // banks 가 하나라도 있으면 "옵트인" 모드다: 훅(auto-recall, import-transcript)은 연결된 폴더에서만 동작하고
@@ -17,7 +18,7 @@ import { ROLES } from './store.mjs';
 export const LEDGER_MODES = ['session', 'hits'];
 
 /**
- * @typedef {{budget?: number, ledger?: 'session'|'hits', excludeRoles?: string[]}} RecallDefaults
+ * @typedef {{budget?: number, ledger?: 'session'|'hits', excludeRoles?: string[], minWeight?: number, recency?: {halfLifeDays: number, weight: number}}} RecallDefaults
  * @typedef {{banks: [string, string][], recall: RecallDefaults, file: string|null}} Config
  */
 
@@ -47,7 +48,9 @@ function checkRecall(r, file) {
   if (r.excludeRoles !== undefined && (!Array.isArray(r.excludeRoles) || r.excludeRoles.some((x) => !ROLES.includes(x) || x === 'user'))) {
     throw new AlcError('CONFIG', `${file}: recall.excludeRoles 는 ${ROLES.filter((x) => x !== 'user').join('|')} 의 배열`);
   }
-  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles };
+  if (r.minWeight !== undefined && !(typeof r.minWeight === 'number' && r.minWeight >= 0)) throw new AlcError('CONFIG', `${file}: recall.minWeight 는 0 이상 숫자`);
+  if (r.recency !== undefined && !(r.recency && r.recency.halfLifeDays > 0 && r.recency.weight >= 0)) throw new AlcError('CONFIG', `${file}: recall.recency 는 {halfLifeDays > 0, weight >= 0}`);
+  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, recency: r.recency };
 }
 
 /**

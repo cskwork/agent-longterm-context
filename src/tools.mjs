@@ -381,7 +381,7 @@ export const TOOLS = [
     run(a, ctx) {
       const store = ctx.store(a.bank);
       const d = ctx.config.recall;
-      const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8, excludeRoles: d.excludeRoles });
+      const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8, excludeRoles: d.excludeRoles, recency: d.recency });
       return { data: r, text: renderRecall(r, a.depth ?? 'raw', checkBudget(a.budget ?? d.budget ?? DEFAULT_RECALL_BUDGET), store, { ledger: d.ledger }) };
     },
   },

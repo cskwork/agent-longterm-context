@@ -836,9 +836,11 @@ export class Store {
 
   /**
    * 상태 항목·probe·원문을 어휘로 검색한다.
-   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number}} o
+   * recency: 세션 선택에서 최근 세션을 앞세운다. 점수 = 1/(60+첫 적중 순위) × (1 + weight × 0.5^(경과 일/halfLifeDays)).
+   *   예산에 다 못 싣는 경우 오래된 세션 대신 최근 세션이 실린다(바뀐 규칙의 새 버전이 빠지는 것을 줄인다).
+   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}}} o
    */
-  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [] }) {
+  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [], recency }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     const terms = rankTerms(query);
     if (terms.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
@@ -871,10 +873,30 @@ export class Store {
 
     // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
-    const found = this.search({ query, since, until, limit: SESSION_POOL, excludeRoles }).events.map((e, rank) => ({ ...e, rank }));
-    const sessions = this.#groupSessions(found);
+    const res = this.search({ query, since, until, limit: SESSION_POOL, excludeRoles });
+    const found = res.events.map((e, rank) => ({ ...e, rank }));
+    let sessions = this.#groupSessions(found);
+    if (recency) {
+      const { halfLifeDays: h, weight: w } = recency;
+      if (!(h > 0) || !(w >= 0)) throw new AlcError('INVALID_INPUT', `recency 는 halfLifeDays > 0, weight >= 0: ${JSON.stringify(recency)}`);
+      const now = Date.parse(this.now());
+      const score = (g) => {
+        const last = g.hits.reduce((m, e) => (e.ts > m ? e.ts : m), g.hits[0].ts);
+        const age = Math.max(0, (now - Date.parse(last)) / 86400000);
+        return (1 / (60 + g.hits[0].rank)) * (1 + w * 0.5 ** (age / h));
+      };
+      sessions = sessions.map((g) => ({ g, sc: score(g) })).sort((a, b) => b.sc - a.sc).map((x) => x.g);
+    }
+    // 관련도 신호: 상위 원문이 질문의 드문 낱말 가중치를 얼마나 덮는지(0~1). 자동 회상에서 약한 일치를 거르는 데 쓴다.
+    // bestWeight = 상위 20건 중 가장 많이 덮은 원문의 드문 낱말 가중치 합(흔한 낱말만 걸리면 낮다)
+    const top = found.slice(0, 20);
+    const signal = {
+      coverage: top.length ? Math.max(...top.map((e) => e.coverage)) : 0,
+      bestWeight: top.length ? Math.max(...top.map((e) => e.coverage * res.queryWeight)) : 0,
+      queryWeight: res.queryWeight,
+    };
 
-    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: found.slice(0, limit), sessions };
+    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: found.slice(0, limit), sessions, signal };
   }
 
   /**
@@ -944,7 +966,7 @@ export class Store {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
-    if (terms.length === 0) return { terms, events: [] };
+    if (terms.length === 0) return { terms, events: [], queryWeight: 0 };
     const POOL = Math.max(limit * 5, 200);
     // 후보: 영어·숫자 낱말은 낱말 색인(bm25 순), 한글 낱말은 trigram/LIKE
     const words = terms.filter((t) => !hasHangul(t));
@@ -954,7 +976,7 @@ export class Store {
     const hangul = terms.filter(hasHangul);
     const ids = new Set(bm);
     if (hangul.length) for (const r of this.#find({ table: 'events', fts: 'events_fts', cols: ['text'], terms: hangul })) ids.add(r.id);
-    if (ids.size === 0) return { terms, events: [] };
+    if (ids.size === 0) return { terms, events: [], queryWeight: 0 };
 
     const get = this.db.prepare('SELECT * FROM events WHERE id = ?');
     const bmRank = new Map(bm.map((id, r) => [id, r]));
@@ -968,6 +990,8 @@ export class Store {
     const cand = JSON.stringify(rows.map((e) => e.id));
     const weightOf = new Map(rows.map((e) => [e.id, 0]));
     const matched = new Map(rows.map((e) => [e.id, 0]));
+    /** @type {Map<string, number>} */
+    const dfOf = new Map();
     for (const t of terms) {
       let df;
       let hit;
@@ -978,6 +1002,7 @@ export class Store {
         df = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM events_words WHERE events_words MATCH ?').get(ftsPhrase(t))).n;
         hit = new Set(this.db.prepare('SELECT rowid AS id FROM events_words WHERE events_words MATCH ? AND rowid IN (SELECT value FROM json_each(?))').all(ftsPhrase(t), cand).map((r) => r.id));
       }
+      dfOf.set(t, df);
       if (df === 0) continue;
       const w = Math.log(1 + total / df);
       for (const id of hit) {
@@ -985,7 +1010,16 @@ export class Store {
         matched.set(id, matched.get(id) + 1);
       }
     }
-    for (const e of rows) e.score = matched.get(e.id);
+    // 질문 전체 가중치(코퍼스에 있는 낱말만). coverage = 원문이 덮은 몫
+    let queryWeight = 0;
+    for (const t of terms) {
+      const df = dfOf.get(t);
+      if (df) queryWeight += Math.log(1 + total / df);
+    }
+    for (const e of rows) {
+      e.score = matched.get(e.id);
+      e.coverage = queryWeight > 0 ? weightOf.get(e.id) / queryWeight : 0;
+    }
     // 두 순위: bm25(낱말 빈도·문서 길이 반영) + 희소성 가중 커버리지. RRF 로 합친다.
     const byCoverage = [...rows].sort((a, b) => weightOf.get(b.id) - weightOf.get(a.id) || (bmRank.get(a.id) ?? POOL) - (bmRank.get(b.id) ?? POOL) || b.id - a.id).map((e) => e.id);
     const byId = new Map(rows.map((e) => [e.id, e]));
@@ -998,7 +1032,7 @@ export class Store {
       .sort((a, b) => b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
       .slice(0, limit)
       .map(([id]) => byId.get(id));
-    return { terms, events: out };
+    return { terms, events: out, queryWeight };
   }
 
   /** 뱅크 요약 수치 */
