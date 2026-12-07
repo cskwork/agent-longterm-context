@@ -1,6 +1,6 @@
 # Session-aware auto-recall: all evaluations
 
-This page collects every evaluation behind the auto-recall changes in 0.5.0 and 0.6.0. Each section names the script and the result file, so each number can be checked.
+This page collects every evaluation behind the auto-recall changes in 0.5.0 and 0.6.0. Each section names the script and the result file, so each number can be checked. The final comparison is [section 4](#4-final-comparison-no-memory-vs-hindsight-vs-alc-multi-turn), and the recommendation is [at the end](#recommendation).
 
 ## What changed
 
@@ -23,6 +23,7 @@ The Hindsight hook did steps 1 and 3 only (it never re-recalled; `autoInjectEver
 | ↳ questions where the gate attached context (389) | single | 93.8% | 74.8% | **92.0%** |
 | ↳ questions with the reminder only (111) | single | 88.3% | 71.2% | 64.0% |
 | LoCoMo, 20 sessions × 10 questions, later questions (180) | multi | 78.3% (8k) | 68.9% | 73.9% |
+| **Final: LoCoMo, 30 × 10, all 300 (Hindsight 66.7%, no memory 0.0%)** | multi | **79.7%** | 71.7% | **75.7%** |
 | ↳ later questions where the gate attached context | multi | 86.8% / 92.0% | 80.9% (68) | **92.0%** (50) |
 | ↳ later questions with the reminder only | multi | 73.2% / 73.1% | 61.6% (112) | 66.9% (130) |
 
@@ -100,9 +101,71 @@ Per type and further detail: [../longmemeval/README.md](../longmemeval/README.md
 - **Search on reminder:** with only the reminder, the model searched by itself in 38 of 112 (2k) and 22 of 130 (8k) questions. Most times it answered from the conversation so far. In the single-turn LongMemEval run, it searched every time.
 - **Small banks:** a LoCoMo bank is one conversation (hundreds of passages), so word weights are small and few later questions pass the gate (28 to 38%). In the real bank (53,646 passages), weights are larger.
 
+## 4. Final comparison: no memory vs Hindsight vs ALC (multi-turn)
+
+This is one run with five conditions, made on 2026-12-08 with LoCoMo and [../locomo/run.mjs](../locomo/run.mjs). Everything except the memory is held fixed:
+
+- **Sessions:** 30 sessions (3 per conversation), 10 questions in a row each, 300 questions per condition. Every condition gets the same questions in the same order.
+- **Models and limits:** Haiku 5.5 answers, a Sonnet 5.5 judge, and the same limits for every condition.
+- **System prompt:** one system prompt for all five conditions. It names no memory system, tag, or tool.
+- **Statistics:** paired exact McNemar on the same questions, Holm-corrected over the 10 pairs. The 95% CIs come from a bootstrap over sessions.
+- **Files:** [../locomo/results/final-5cond-30x10-haiku-5-5.jsonl](../locomo/results/final-5cond-30x10-haiku-5-5.jsonl) and [../locomo/results/final-5cond-30x10-report.md](../locomo/results/final-5cond-30x10-report.md). The report is the output of [../locomo/report.py](../locomo/report.py).
+
+The five conditions:
+
+| Condition | What the model gets |
+|---|---|
+| `none` | The harness only: no hook and no memory tools. |
+| `hindsight` | The Hindsight hook's default (`autoInject: "reflect"`, never re-injected): Hindsight's reflect answer on the first prompt and nothing on later prompts. The model also gets Hindsight recall as a tool. Each conversation was stored with Hindsight's own retain (LLM fact extraction, 272 documents), and consolidation was allowed to finish ([../locomo/hindsight_ingest.mjs](../locomo/hindsight_ingest.mjs), [../locomo/hindsight_mcp.mjs](../locomo/hindsight_mcp.mjs)). |
+| `every` | ALC before 0.5.0: the full 8k recall on every prompt. |
+| `later2k` | ALC 0.5.0 defaults. |
+| `later8k` | ALC 0.6.0 defaults. |
+
+| Condition | All [95% CI] | First (30) | Later (270) [95% CI] | Median input tokens, later turns | Cost (answers + judge) |
+|---|---|---|---|---|---|
+| none | 0.0% | 0.0% | 0.0% | 1,076 | $5.49 |
+| hindsight | 66.7% [62.0, 71.7] | 80.0% | 65.2% [60.0, 70.7] | 22,671 | $6.98 |
+| every | **79.7%** [75.0, 84.3] | 80.0% | **79.6%** [75.2, 83.7] | 80,070 | $12.30 |
+| later2k | 71.7% [67.0, 76.3] | 83.3% | 70.4% [65.2, 75.6] | 30,568 | $6.49 |
+| later8k | 75.7% [70.7, 80.7] | 86.7% | 74.4% [69.6, 79.3] | 43,861 | $7.10 |
+
+Paired results on all 300 questions. "A only" and "B only" count the questions that only one of the two got right.
+
+| A vs B | A only | B only | p (Holm) | Reading |
+|---|---|---|---|---|
+| every vs hindsight | 62 | 23 | **0.0002** | ALC every-prompt beats Hindsight |
+| later8k vs hindsight | 54 | 27 | **0.014** | ALC 0.6.0 beats Hindsight |
+| later2k vs hindsight | 57 | 42 | 0.24 | no significant difference |
+| every vs later2k | 36 | 12 | **0.0036** | 2k on later prompts loses accuracy |
+| every vs later8k | 27 | 15 | 0.24 | no significant difference (point estimate −4.0) |
+| later8k vs later2k | 26 | 14 | 0.24 | no significant difference (point estimate +4.0) |
+| any memory vs none | 200 to 239 | 0 | < 0.0001 | memory is required for these questions |
+
+By LoCoMo category, Hindsight is best on multi-hop questions: category 1 gives Hindsight 60.8%, every 49.0%, and later8k 39.2% (n = 51). It is weaker on single-hop questions: category 4 gives Hindsight 68.6%, every 90.3%, and later8k 85.7% (n = 175). Its LLM-extracted facts join information across sessions, and ALC's raw-message ledger finds exact single facts.
+
+Later turns by what was attached:
+
+| Condition | Later turns | Accuracy | Same questions under every |
+|---|---|---|---|
+| later8k, gate attached 8k | 73 | 87.7% | 89.0% |
+| later8k, reminder only | 197 | 69.5% (the model searched in 23) | 76.1% |
+| later2k, gate attached 2k | 101 | 85.1% | 87.1% |
+| later2k, reminder only | 169 | 61.5% (the model searched in 40) | 75.1% |
+| hindsight, nothing attached | 270 | 65.2% (the model searched in 97) | 79.6% |
+
 ## Live observation
 
 In the session that built this, the gate attached new context on 4 later prompts (budget 2000), and all 4 were unrelated. Words such as "release", "test", "single", and "근데" matched other projects. This is anecdotal (n = 4). It fits the 47.5% `irrelevant` rate of strong matches in section 1.
+
+## Recommendation
+
+1. **Use ALC, not Hindsight.** In the controlled multi-turn comparison, ALC with 0.6.0 defaults beats Hindsight's default hook: 75.7% vs 66.7%, Holm p = 0.014. Every-prompt ALC beats Hindsight by more: 79.7% vs 66.7%, p = 0.0002. The same holds on the 40 questions from migrated history: 85.0% vs 67.5% at 8k. On single-turn LongMemEval with the same reader, the two are close: 89.2% vs 90.6%. ALC needs no LLM to store. Hindsight runs an LLM on every retain.
+2. **Default: 0.6.0 (`firstPromptOnly` on, `laterMinWeight` 10, `laterBudget` 8000).** It is not significantly worse than every-prompt recall: −4.0 points on LoCoMo (p = 0.24) and 92.0% vs 93.8% on gated LongMemEval questions. It reads about 45% fewer input tokens on later turns (43,861 vs 80,070), and it attaches about 72% fewer characters in real sessions. Do not go back to 2k: 2k is significantly worse than every-prompt recall (p = 0.0036).
+3. **If accuracy matters more than context size, use every-prompt recall.** Set `"recall": {"firstPromptOnly": false}` or pass `--every-prompt`. It has the best point estimate in every benchmark here, at about 1.8 times the input tokens of 0.6.0 on later turns. For long sessions, it attaches about 3.5 times as much over 14 days (51.9M vs 14.8M characters).
+4. **Next improvements, which are not measured yet:**
+   - Make the reminder path stronger, because the model seldom searches after a reminder.
+   - Scale the gate with bank size.
+   - Try fact-level memory for multi-hop questions, where Hindsight wins.
 
 ## Known limits
 

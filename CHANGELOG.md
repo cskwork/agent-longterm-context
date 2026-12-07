@@ -2,6 +2,15 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [0.6.1] — 2026-12-08
+
+Final controlled comparison and recommendation: [bench/session-recall/README.md](bench/session-recall/README.md#recommendation). No change to defaults.
+
+### Added
+
+- **LoCoMo final run: no memory vs Hindsight vs ALC**, 30 multi-turn sessions × 10 questions, the same 300 questions per condition, one neutral system prompt, Haiku 5.5 + Sonnet 5.5 judge, paired McNemar with Holm correction. No memory 0.0%, Hindsight (its default reflect hook + recall tool) 66.7%, ALC every-prompt 79.7%, ALC 0.5.0 71.7%, ALC 0.6.0 75.7%. ALC 0.6.0 beats Hindsight (p = 0.014) and is not significantly below every-prompt recall (p = 0.24) with about 45% fewer input tokens on later turns. Hindsight leads on multi-hop questions (60.8% vs 39.2–49.0%).
+- **`bench/locomo/`**: `none` and `hindsight` conditions, `hindsight_ingest.mjs` (store LoCoMo through Hindsight's retain), `hindsight_mcp.mjs` (Hindsight recall as a tool), `report.py` (session-bootstrap CIs, paired McNemar, Holm). The runner's system prompt no longer names any memory system.
+
 ## [0.6.0] — 2026-12-08
 
 Later-prompt recall at 8000, and every evaluation in one place: [bench/session-recall/README.md](bench/session-recall/README.md).

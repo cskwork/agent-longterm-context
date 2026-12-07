@@ -38,17 +38,24 @@ const { values: opt } = parseArgs({
     'judge-model': { type: 'string', default: 'claude-sonnet-5-5' },
     concurrency: { type: 'string', default: '4' },
     'max-turns': { type: 'string', default: '12' },
+    'hindsight-api': { type: 'string', default: 'http://127.0.0.1:8888' },
     samples: { type: 'string' },
   },
 });
 if (!opt.data || !opt.out) throw new Error('--data and --out are required');
+// ALC conditions run the real hook with these flags. `none` has no hook and no memory tools (the harness alone).
+// `hindsight` reproduces the Hindsight hook's default (autoInject "reflect", autoInjectEveryTurns 0): the reflect
+// answer on the first prompt of the session, nothing on later prompts, plus Hindsight recall as a tool
+// (bench/locomo/hindsight_mcp.mjs; bank locomo-<sample_id>, stored by hindsight_ingest.mjs).
 const CONDITIONS = {
+  none: null,
+  hindsight: null,
   every: ['--every-prompt'],
   later2k: ['--later-budget', '2000'],
   later8k: ['--later-budget', '8000'],
 };
 const conds = opt.conditions.split(',');
-for (const c of conds) if (!CONDITIONS[c]) throw new Error(`unknown condition ${c}`);
+for (const c of conds) if (!(c in CONDITIONS)) throw new Error(`unknown condition ${c}`);
 const OUT = path.resolve(opt.out);
 fs.mkdirSync(OUT, { recursive: true });
 const RESULTS = path.join(OUT, 'results.jsonl');
@@ -133,8 +140,9 @@ function claude(args, input) {
   });
 }
 
+// The same system prompt for every condition: it names no memory system, tag or tool.
 const SYSTEM = (a, b, today) => `You are an assistant with long-term memory of the past conversations between ${a} and ${b}. The user asks you questions about them, one after another, in this chat.
-Before a message reaches you, a memory hook may add one of these under it: <memory hits> (past messages found by searching memory for that message, oldest first; lines marked with a triangle matched) or <memory reminder> (nothing new was attached). Memory is also available through context_recall (lexical search over the past messages) and context_read (expand hits by id).
+Before a message reaches you, a memory hook may add past context under it. You may also have memory tools; when the answer is not in this chat or in the attached context, use them.
 Today is ${today.slice(0, 10)}.
 Answer from memory and from this chat. You answer in one turn and the user cannot reply, so never ask a question back. If the memory does not contain the information, say you don't know. Answer with a short phrase, then stop.`;
 
@@ -145,6 +153,15 @@ Response: ${resp}
 Is the response correct? It is correct if it states the gold answer's key information (dates may use another format or relative wording that resolves to the same date; extra detail is fine if it does not contradict). Answer only "yes" or "no".`;
 
 const BASE = ['-p', '--output-format', 'json', '--setting-sources', '', '--disable-slash-commands', '--tools', ''];
+
+async function hindsightReflect(bank, query) {
+  const ctrl = AbortSignal.timeout(90000);
+  const r = await fetch(`${opt['hindsight-api']}/v1/default/banks/${encodeURIComponent(bank)}/reflect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, budget: 'low' }), signal: ctrl });
+  if (!r.ok) throw new Error(`reflect ${r.status} ${(await r.text()).slice(0, 300)}`);
+  const text = ((await r.json()).text ?? '').trim();
+  // the hook's injection block, shortened to its first instructions
+  return text ? `<hindsight_memory>\nAutomatically retrieved by Hindsight from memory. First judge relevance; if it does not relate to the question, ignore it.\n${text}\n</hindsight_memory>` : '';
+}
 
 function autoRecall(home, now, session, cond, prompt) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/alc.mjs'), 'auto-recall', '--bank', BANK, '--session', session, '--budget', opt.budget, '--ledger', 'focus', '--prompt', prompt, ...CONDITIONS[cond]], {
@@ -160,16 +177,20 @@ async function runSession(item, cond, homes, data, done) {
   const { home, now } = homes.get(item.sample);
   const session = `sim:${cond}:${item.sim}:${opt.seed}`;
   const claudeSession = crypto.randomUUID();
-  const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: now, ALC_TZ: 'UTC' } } } };
+  const hsBank = `locomo-${item.sample}`;
+  const mcp = cond === 'hindsight'
+    ? { mcpServers: { hs: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'bench/locomo/hindsight_mcp.mjs'), '--bank', hsBank, '--api', opt['hindsight-api']] } } }
+    : { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: now, ALC_TZ: 'UTC' } } } };
+  const tools = cond === 'hindsight' ? ['mcp__hs__hindsight_recall'] : ['mcp__alc__context_recall', 'mcp__alc__context_read'];
   const sys = SYSTEM(sample.conversation.speaker_a, sample.conversation.speaker_b, now);
   // A session that stopped part way cannot be resumed (new Claude session, wiped markers): run it again from the start.
   // report.mjs keeps the last row per (cond, sim, turn).
   if (item.questions.every((_, k) => done.has(`${cond}|${item.sim}|${k}`))) return;
   for (const [k, q] of item.questions.entries()) {
-    const ctx = autoRecall(home, now, session, cond, q.question);
-    const kind = ctx.startsWith('<memory hits: new') ? 'later-hits' : ctx.startsWith('<memory hits') ? 'hits' : ctx.startsWith('<memory reminder') ? 'reminder' : 'none';
-    const args = [...BASE, '--model', opt.model, '--max-turns', opt['max-turns'], '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp),
-      '--allowedTools', 'mcp__alc__context_recall', 'mcp__alc__context_read', '--system-prompt', sys,
+    const ctx = cond === 'none' ? '' : cond === 'hindsight' ? (k === 0 ? await hindsightReflect(hsBank, q.question) : '') : autoRecall(home, now, session, cond, q.question);
+    const kind = ctx.startsWith('<hindsight_memory>') ? 'hs-reflect' : ctx.startsWith('<memory hits: new') ? 'later-hits' : ctx.startsWith('<memory hits') ? 'hits' : ctx.startsWith('<memory reminder') ? 'reminder' : 'none';
+    const memoryArgs = cond === 'none' ? ['--strict-mcp-config'] : ['--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', ...tools];
+    const args = [...BASE, '--model', opt.model, '--max-turns', opt['max-turns'], ...memoryArgs, '--system-prompt', sys,
       ...(k === 0 ? ['--session-id', claudeSession] : ['--resume', claudeSession])];
     const t0 = Date.now();
     const a = await claude(args, ctx ? `${q.question}\n\n${ctx}` : q.question);
@@ -187,12 +208,14 @@ async function runSession(item, cond, homes, data, done) {
 }
 
 const data = JSON.parse(fs.readFileSync(opt.data, 'utf8'));
+const lastDay = (s) => new Date(Date.parse(sessionsOf(s.conversation).reduce((m, x) => (x.ts > m ? x.ts : m), '')) + 86400e3).toISOString();
 const items = plan(data);
 const done = new Set(fs.existsSync(RESULTS) ? fs.readFileSync(RESULTS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((r) => `${r.cond}|${r.sim}|${r.turn}`) : []);
 // One bank per conversation and condition, so session markers never mix between conditions.
 const homesByCond = new Map();
 for (const c of conds) {
   const homes = new Map();
+  if (!CONDITIONS[c]) { homesByCond.set(c, new Map(data.map((s) => [s.sample_id, { home: null, now: lastDay(s) }]))); continue; }
   for (const s of data) {
     if (!items.some((i) => i.sample === s.sample_id)) continue;
     const home = path.join(OUT, 'banks', c, s.sample_id);
