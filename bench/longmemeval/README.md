@@ -114,6 +114,21 @@ Retries. A question whose answer call ended without a structured answer, or whos
 
 Not the same as the original runs. In Hindsight's own AMB run, Gemini read the JSON of Hindsight's recall response (`json.dumps(raw)`); this run uses the `context` string AMB stored, the same facts in a different layout. Context tokens are characters / 4 for every memory, as AMB counts them.
 
+### Ledger `focus` on LongMemEval (pre-registered, 2026-12-07)
+
+`--ledger focus` (passage index, schema 3) was designed on a different dataset: 69 questions about real coding-agent sessions, where it raised accuracy with paired significance in both runs. This check asks whether it carries over to LongMemEval, which played no part in its design. The hypothesis, conditions, metric and decision rule were written down before any run: two runs per condition, and a difference counts only if the exact McNemar test gives p < 0.05 in both runs, in the same direction. No constant was changed after seeing these results.
+
+Setup: `swap.mjs`, all 500 questions of S, 16k budget, answer `claude-haiku-5-5`, judge `claude-sonnet-5-5`, two independent runs per condition.
+
+| Run | `session` (default) | `focus` | Only `session` right | Only `focus` right | p | `focus` − `session`, 95% CI |
+|---|---|---|---|---|---|---|
+| r1 | 90.6% | 89.2% | 19 | 12 | 0.28 | −1.4 pp (−3.6 to +0.8) |
+| r2 | 90.4% | 90.0% | 19 | 17 | 0.87 | −0.4 pp (−2.8 to +2.0) |
+
+Result: **no difference** under the pre-registered rule. `focus` is not better on general chat memory. These runs also do not show that the two are equivalent: a loss of up to about 3.6 points is not ruled out. Free metric: evidence complete @16k was 98.1% for `session` and 94.7% for `focus`. The biggest drop was multi-session (96.7% → 88.4%), where `focus` shows the matched passage instead of every turn. In the first run, multi-session accuracy was 81.8% vs 77.7%; in the second it was 84.3% vs 81.0%. That is why `focus` stays an option for coding-agent histories (tool lines, long repeated prompts) and `session` stays the default.
+
+Files: `results/swap-s500-alc-r1|r2-haiku-5-5.jsonl` (`session`), `results/swap-s500-focus-r1|r2-haiku-5-5.jsonl`.
+
 ## Retrieval metrics (no LLM)
 
 The question text is the query. All 470 answerable questions of each set.

@@ -27,6 +27,7 @@ const { values: opt } = parseArgs({
     data: { type: 'string' },
     k: { type: 'string', default: '5,10,20' },
     budgets: { type: 'string', default: '4000,8000,16000' },
+    ledger: { type: 'string', default: 'session' },
     types: { type: 'boolean', default: false },
     limit: { type: 'string' },
   },
@@ -57,7 +58,7 @@ for (const q of elements(opt.data)) {
   const ranked = store.search({ query: q.question, limit: 200 }).events.map((e) => e.id);
   acc.searchMs += performance.now() - t0;
   const sessions = [...new Set(ranked.map((id) => sessionOf.get(id)))];
-  const r = store.recall({ query: q.question, limit: 50 });
+  const r = store.recall({ query: q.question, limit: 50, passages: opt.ledger === 'focus' });
 
   const t = byType.get(q.question_type) ?? { n: 0, sess: zero(KS), complete: zero(BUDGETS) };
   byType.set(q.question_type, t);
@@ -76,7 +77,7 @@ for (const q of elements(opt.data)) {
     acc.turnHit[k] += answerTurns.filter((id) => topTurns.has(id)).length;
   }
   for (const b of BUDGETS) {
-    const text = renderRecall(r, 'raw', b, store);
+    const text = renderRecall(r, 'raw', b, store, { ledger: opt.ledger });
     const shown = new Set([...text.matchAll(/^[▶-] ev#(\d+) /gm)].map((m) => Number(m[1])));
     acc.tokens[b] += estimateTokens(text);
     if (answerTurns.every((id) => shown.has(id))) {
