@@ -38,14 +38,14 @@ test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메�
   ]);
 });
 
-test('parseCodex: 완료 이벤트가 있으면 사용자·도구는 이벤트로, 지시문 주입은 뺀다', () => {
+test('parseCodex: 응답 항목만 읽고(완료 이벤트는 무시) 지시문 주입은 빼며, exec 코드에서 명령을 꺼낸다', () => {
   const recs = [
     { type: 'session_meta', timestamp: '2026-12-01T00:00:00Z', payload: { id: 'c1', cwd: '/p' } },
     { type: 'response_item', timestamp: '2026-12-01T00:00:01Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions\n...' }] } },
     { type: 'response_item', timestamp: '2026-12-01T00:00:01Z', payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'system' }] } },
     { type: 'event_msg', timestamp: '2026-12-01T00:00:02Z', payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: 'CPU 줄여 줘' }] } } },
     { type: 'response_item', timestamp: '2026-12-01T00:00:02Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'CPU 줄여 줘' }] } },
-    { type: 'response_item', timestamp: '2026-12-01T00:00:03Z', payload: { type: 'custom_tool_call', name: 'exec', input: 'tools.exec_command(...)' } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:03Z', payload: { type: 'custom_tool_call', name: 'exec', input: 'await Promise.allSettled([tools.exec_command({cmd:"rg cpu src"}),tools.exec_command({cmd:"git status"})])' } },
     { type: 'event_msg', timestamp: '2026-12-01T00:00:03Z', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/zsh', '-lc', 'rg cpu src'] } } },
     { type: 'response_item', timestamp: '2026-12-01T00:00:04Z', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '재정렬 후보를 100으로 줄였습니다.' }] } },
   ];
@@ -53,7 +53,7 @@ test('parseCodex: 완료 이벤트가 있으면 사용자·도구는 이벤트�
   assert.equal(session, 'c1');
   assert.deepEqual(turns.map((t) => [t.role, t.text]), [
     ['user', 'CPU 줄여 줘'],
-    ['tool', 'exec rg cpu src'],
+    ['tool', 'exec rg cpu src (+1)'],
     ['agent', '재정렬 후보를 100으로 줄였습니다.'],
   ]);
 });
@@ -112,19 +112,19 @@ test('importTranscript: 진행 위치가 깨지거나 없어져도, 뱅크가 �
   assert.equal(n, 5);
 });
 
-test('importTranscript: Codex 는 Stop 경계에서 응답 항목과 완료 이벤트가 나뉘어도 한 번만 넣고, 명령 실행 외 도구 호출은 남긴다', (t) => {
+test('importTranscript: Codex 는 완료 이벤트가 다른 시각·모양으로 와도 한 번만 넣고, 이벤트 없는 발화·도구 호출도 남긴다', (t) => {
   const home = tmpHome(t);
   const file = path.join(home, 'rollout.jsonl');
-  const ts = '2026-12-01T00:00:01Z';
   const first = [
-    { type: 'session_meta', timestamp: ts, payload: { id: 'c2' } },
-    { type: 'response_item', timestamp: ts, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '로그 확인해 줘' }] } },
-    { type: 'response_item', timestamp: ts, payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"tail app.log"}' } },
-    { type: 'response_item', timestamp: ts, payload: { type: 'function_call', name: 'send_message', arguments: '{"target":"review","message":"검토"}' } },
+    { type: 'session_meta', timestamp: '2026-12-01T00:00:00Z', payload: { id: 'c2' } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:01Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '로그 확인해 줘' }] } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:02Z', payload: { type: 'custom_tool_call', name: 'exec', input: 'tools.exec_command({cmd:"tail app.log"})' } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:03Z', payload: { type: 'function_call', name: 'send_message', arguments: '{"target":"review","message":"검토"}' } },
   ];
   const second = [
-    { type: 'event_msg', timestamp: ts, payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: '로그 확인해 줘' }] } } },
-    { type: 'event_msg', timestamp: ts, payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/zsh', '-lc', 'tail app.log'] } } },
+    { type: 'event_msg', timestamp: '2026-12-01T00:00:04Z', payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: '로그 확인해 줘' }] } } },
+    { type: 'event_msg', timestamp: '2026-12-01T00:00:05Z', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/zsh', '-lc', 'tail app.log'] } } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:06Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '이벤트 없이 남은 질문' }] } },
   ];
   const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
   t.after(() => store.close());
@@ -133,9 +133,19 @@ test('importTranscript: Codex 는 Stop 경계에서 응답 항목과 완료 이�
   fs.appendFileSync(file, jsonl(second));
   importTranscript(store, { home, file });
   const rows = store.db.prepare('SELECT role, text FROM events ORDER BY id').all().map((r) => `${r.role}:${r.text}`);
-  // 첫 Stop 에서는 완료 이벤트가 아직 없어 응답 항목으로 넣고, 둘째 Stop 의 완료 이벤트는 같은 시각·본문이라 겹치지 않는다
-  assert.deepEqual(rows.filter((r) => r.startsWith('user:')), ['user:로그 확인해 줘']);
-  assert.deepEqual(rows.filter((r) => r.startsWith('tool:')), ['tool:exec tail app.log', 'tool:send_message']);
+  assert.deepEqual(rows, ['user:로그 확인해 줘', 'tool:exec tail app.log', 'tool:send_message', 'user:이벤트 없이 남은 질문']);
+});
+
+test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면 처음부터 다시 읽는다', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'session.jsonl');
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
+  fs.writeFileSync(file, jsonl(claudeLines.slice(0, 3)));
+  assert.equal(importTranscript(store, { home, file }).added, 3);
+  const other = claudeLines.slice(0, 3).map((r, i) => ({ ...r, sessionId: 's9', timestamp: `2026-12-02T00:00:0${i}Z` }));
+  fs.writeFileSync(file, jsonl(other));
+  assert.equal(importTranscript(store, { home, file }).added, 3);
 });
 
 test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로가 이긴다', (t) => {
