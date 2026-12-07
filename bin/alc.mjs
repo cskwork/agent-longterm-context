@@ -31,7 +31,8 @@ const HELP = `alc — agent-longterm-context CLI
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
         --log 는 검색 뒤 그 질문을 user 원문으로 남긴다(훅 JSON 의 session_id 가 세션이 된다). 검색할 낱말이 없거나 일치가 없으면 아무것도 출력하지 않는다.
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
-        [--ledger session|hits]: hits 는 걸린 세션의 사용자 발화를 전부 싣지 않고 일치 발화와 그 앞뒤만 싣는다(긴 코딩 세션용).
+        [--ledger session|hits|focus]: hits 는 걸린 세션의 사용자 발화를 전부 싣지 않고 일치 발화와 그 앞뒤만 싣는다(긴 코딩 세션용).
+          focus 는 패시지 색인(스키마 3, 도구 줄 제외)으로 찾아 걸린 대목과 그 뒤 에이전트 답을 싣는다.
         [--exclude-roles tool,...]: 원문 후보에서 뺄 역할(사용자 발화는 뺄 수 없음). [--hook-json]: Codex 훅용 JSON 출력.
   import-transcript [--file 경로] [--format claude|codex] [--verbose]
         Claude Code·Codex 대화 기록(JSONL)의 새 줄을 원문으로 넣는다(사용자·에이전트 발화, 도구 호출 한 줄 요약). --file 이 없으면
@@ -166,13 +167,13 @@ async function autoRecall(args) {
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget } = await import('../src/tokens.mjs');
   const ledger = v.ledger ?? 'session';
-  if (ledger !== 'session' && ledger !== 'hits') throw new AlcError('INVALID_INPUT', `--ledger 는 session 또는 hits: ${ledger}`);
+  if (!['session', 'hits', 'focus'].includes(ledger)) throw new AlcError('INVALID_INPUT', `--ledger 는 session|hits|focus: ${ledger}`);
   const excludeRoles = v['exclude-roles'] === undefined ? [] : v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean);
   const ctx = createContext();
   try {
     const store = ctx.store(v.bank);
     if (prompt.trim() !== '' && rankTerms(prompt).length > 0) {
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles });
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, passages: ledger === 'focus' });
       if (r.items.length + r.probes.length + r.events.length > 0) {
         const out = `<memory hits: past context found for this message; expand with context_read>
 ${renderRecall(r, 'raw', checkBudget(int('budget', v.budget) ?? 4000), store, { ledger })}

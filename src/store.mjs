@@ -22,7 +22,8 @@ import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 import { bankFile, validateName } from './paths.mjs';
-import { countMatches, ftsPhrase, hasHangul, likePattern, rankTerms, rrf, usesTrigram } from './search.mjs';
+import { countMatches, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
+import { chunkText, passageHash } from './passages.mjs';
 
 export const KINDS = ['constraint', 'goal', 'decision', 'preference', 'fact', 'intent', 'question'];
 export const CERTAINTIES = ['confirmed', 'inferred'];
@@ -33,7 +34,7 @@ export const OPS = ['ADD', 'UPDATE', 'CONFIRM', 'REJECT', 'LINK', 'BRANCH', 'MER
 export const MAIN = 'main';
 
 export const LIMITS = { subject: 200, body: 4000, text: 20000, reason: 1000, question: 1000, note: 2000, session: 200, ref: 32 };
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 /** 검색어 하나당 모으는 후보 수 상한 */
 export const CANDIDATES_PER_TERM = 1000;
 /** 순위 검색에 쓰는 검색어 최대 개수(질문 앞쪽부터). 긴 붙여넣기에서 회상 시간을 묶어 둔다 */
@@ -47,6 +48,26 @@ const q = (list) => list.map((x) => `'${x}'`).join(',');
 // 낱말 색인(스키마 2): 낱말 단위 + 영어 어간(porter). bm25 순위에 쓴다. trigram 색인은 한국어·부분 일치용으로 그대로 둔다.
 // 세션 색인(스키마 2): 회상 결과를 세션 단위로 묶어 보여 줄 때 그 세션의 발화를 찾는다.
 const WORDS_DDL = "CREATE VIRTUAL TABLE events_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2'); CREATE INDEX events_session ON events(session, id);";
+
+// 패시지 색인(스키마 3): 도구가 아닌 원문을 약 1,100자 조각으로 나눠, 같은 내용은 최신 1건만 둔다(src/passages.mjs).
+// pass_words = 낱말 색인(bm25), pass_ko = 한글 2자 묶음 색인(bm25 와 실제 df). 원문(events)은 그대로 두고 색인만 더한다.
+const PASSAGES_DDL = `
+CREATE TABLE passages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id INTEGER NOT NULL REFERENCES events(id),
+  ts TEXT NOT NULL,
+  role TEXT NOT NULL,
+  session TEXT,
+  start_pos INTEGER NOT NULL,
+  end_pos INTEGER NOT NULL,
+  hash TEXT NOT NULL UNIQUE,
+  dup_count INTEGER NOT NULL DEFAULT 1,
+  text TEXT NOT NULL
+);
+CREATE INDEX passages_event ON passages(event_id);
+CREATE VIRTUAL TABLE pass_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE pass_ko USING fts5(text, tokenize = 'unicode61');
+`;
 
 const DDL = `
 CREATE TABLE events (
@@ -219,12 +240,18 @@ export class Store {
     this.tx(() => {
       const v = /** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version;
       if (v === SCHEMA_VERSION) return;
-      if (v === 1) {
+      if (v === 1 || v === 2) {
         // 스키마 1 → 2: 낱말 색인을 만들고 기존 원문을 채운다
-        this.db.exec(WORDS_DDL);
-        this.db.exec('INSERT INTO events_words (rowid, text) SELECT id, text FROM events');
+        if (v === 1) {
+          this.db.exec(WORDS_DDL);
+          this.db.exec('INSERT INTO events_words (rowid, text) SELECT id, text FROM events');
+        }
+        // 스키마 2 → 3: 패시지 색인을 만들고 기존 원문을 시각순으로 채운다(같은 내용은 최신이 남는다)
+        this.db.exec(PASSAGES_DDL);
+        for (const e of /** @type {any[]} */ (this.db.prepare("SELECT id, ts, role, session, text FROM events WHERE role != 'tool' ORDER BY ts, id").all())) this.#indexPassages(e);
       } else if (v === 0) {
         this.db.exec(DDL);
+        this.db.exec(PASSAGES_DDL);
         this.db
           .prepare("INSERT INTO branches (name, base, status, reason, created_at) VALUES (?, NULL, 'open', '기본 분기', ?)")
           .run(MAIN, '0000-01-01T00:00:00.000Z');
@@ -268,7 +295,40 @@ export class Store {
     const id = Number(this.db.prepare('INSERT INTO events (ts, role, session, text) VALUES (?, ?, ?, ?)').run(ts, role, sess, body).lastInsertRowid);
     this.db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)').run(id, body);
     this.db.prepare('INSERT INTO events_words (rowid, text) VALUES (?, ?)').run(id, body);
+    this.#indexPassages({ id, ts, role, session: sess, text: body });
     return { id, ts, role, session: sess, text: body };
+  }
+
+  /**
+   * 원문 하나를 패시지로 나눠 색인한다. 도구 줄·기계 프롬프트는 넣지 않는다.
+   * 같은 내용(passageHash)이 이미 있으면 더 늦은 원문이 그 자리를 차지하고(색인도 바꿈), 더 이른 원문은 개수만 센다.
+   * @param {{id: number, ts: string, role: string, session: string|null, text: string}} e
+   */
+  #indexPassages({ id, ts, role, session, text: body }) {
+    if (role === 'tool' || isMachinePrompt(body)) return;
+    const byHash = this.db.prepare('SELECT id, ts FROM passages WHERE hash = ?');
+    for (const ch of chunkText(body)) {
+      const h = passageHash(ch.text);
+      const ex = /** @type {any} */ (byHash.get(h));
+      if (ex && ts < ex.ts) {
+        this.db.prepare('UPDATE passages SET dup_count = dup_count + 1 WHERE id = ?').run(ex.id);
+        continue;
+      }
+      let pid;
+      if (ex) {
+        pid = ex.id;
+        this.db.prepare('UPDATE passages SET event_id = ?, ts = ?, role = ?, session = ?, start_pos = ?, end_pos = ?, dup_count = dup_count + 1, text = ? WHERE id = ?')
+          .run(id, ts, role, session, ch.start, ch.end, ch.text, pid);
+        this.db.prepare('DELETE FROM pass_words WHERE rowid = ?').run(pid);
+        this.db.prepare('DELETE FROM pass_ko WHERE rowid = ?').run(pid);
+      } else {
+        pid = Number(this.db.prepare('INSERT INTO passages (event_id, ts, role, session, start_pos, end_pos, hash, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, ts, role, session, ch.start, ch.end, h, ch.text).lastInsertRowid);
+      }
+      this.db.prepare('INSERT INTO pass_words (rowid, text) VALUES (?, ?)').run(pid, ch.text);
+      const ko = koBigrams(ch.text);
+      if (ko) this.db.prepare('INSERT INTO pass_ko (rowid, text) VALUES (?, ?)').run(pid, ko);
+    }
   }
 
   /**
@@ -853,7 +913,7 @@ export class Store {
    * excludeRoles: 원문 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
    * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[]}} o
    */
-  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [] }) {
+  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [], passages = false }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
     // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
@@ -888,10 +948,14 @@ export class Store {
 
     // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
-    const found = this.search({ query, since, until, limit: SESSION_POOL, excludeRoles }).events.map((e, rank) => ({ ...e, rank }));
-    const sessions = this.#groupSessions(found, s, u);
+    // passages: 패시지 색인으로 찾는다(도구 줄은 색인에 없음). 원장 'focus' 가 쓴다.
+    const res = passages ? this.searchPassages({ query, since, until, limit: SESSION_POOL }) : this.search({ query, since, until, limit: SESSION_POOL, excludeRoles });
+    const found = res.events.map((e, rank) => ({ ...e, rank }));
+    const sessions = passages ? this.#groupPassageSessions(found, s, u) : this.#groupSessions(found, s, u);
 
-    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: found.slice(0, limit), sessions };
+    // 패시지 검색은 같은 원문의 여러 조각이 따로 걸릴 수 있어 events 는 원문 단위로 한 번씩
+    const events = passages ? [...new Map(found.map((e) => [e.id, e])).values()] : found;
+    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: events.slice(0, limit), sessions, searchTerms: res.terms, termWeights: /** @type {any} */ (res).termWeights };
   }
 
   /**
@@ -912,6 +976,83 @@ export class Store {
       const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
       return { session: g.session, ts: turns[0].ts, hits: g.hits, turns };
     });
+  }
+
+  /**
+   * 패시지 적중을 세션별로 묶는다(세션 순서 = 첫 적중 순). turns 는 그 세션의 도구가 아닌 발화(기계 프롬프트 제외, since/until 안).
+   * @param {any[]} hits @param {string|null} since @param {string|null} until
+   */
+  #groupPassageSessions(hits, since, until) {
+    const groups = new Map();
+    for (const e of hits) {
+      const key = e.session === null ? `ev:${e.id}` : `s:${e.session}`;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { session: e.session, hits: [] }));
+      g.hits.push(e);
+    }
+    const bySession = this.db.prepare("SELECT * FROM events WHERE session = ? AND role != 'tool' ORDER BY id");
+    return [...groups.values()].map((g) => {
+      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
+      return { session: g.session, ts: (turns[0] ?? g.hits[0]).ts, hits: g.hits, turns: turns.length ? turns : g.hits };
+    });
+  }
+
+  /**
+   * 패시지 순위 검색(스키마 3). 영어·숫자 낱말은 pass_words bm25, 한글은 2자 묶음 구절로 pass_ko bm25.
+   * 두 bm25 목록과 희소성(실제 df 로 계산한 IDF) 가중 커버리지 목록을 RRF 로 합친다. 결과는 패시지 단위(같은 원문의 여러 조각이 따로 걸릴 수 있음).
+   * @param {{query: string, since?: string, until?: string, limit?: number}} o
+   */
+  searchPassages({ query, since, until, limit = 20 }) {
+    const terms = passageTerms(query).slice(0, MAX_SEARCH_TERMS);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
+    const s = since === undefined ? null : isoTime('since', since);
+    const u = until === undefined ? null : isoTime('until', until);
+    /** @type {Map<string, number>} */
+    const termWeights = new Map();
+    const none = { terms, events: [], queryWeight: 0, termWeights };
+    if (terms.length === 0) return none;
+    const POOL = 500;
+    const total = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
+    const words = terms.filter((t) => !hasHangul(t));
+    const kos = terms.filter(hasHangul).map(koPhrase).filter(Boolean);
+    const bmEn = words.length ? this.db.prepare(`SELECT rowid AS id FROM pass_words WHERE pass_words MATCH ? ORDER BY bm25(pass_words) LIMIT ${POOL}`).all(words.map(ftsPhrase).join(' OR ')).map((r) => r.id) : [];
+    const bmKo = kos.length ? this.db.prepare(`SELECT rowid AS id FROM pass_ko WHERE pass_ko MATCH ? ORDER BY bm25(pass_ko) LIMIT ${POOL}`).all(kos.join(' OR ')).map((r) => r.id) : [];
+    const candIds = [...new Set([...bmEn, ...bmKo])];
+    if (candIds.length === 0) return none;
+    const cand = JSON.stringify(candIds);
+    const rows = /** @type {any[]} */ (this.db.prepare('SELECT * FROM passages WHERE id IN (SELECT value FROM json_each(?))').all(cand)).map(plain);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const weightOf = new Map(rows.map((r) => [r.id, 0]));
+    let queryWeight = 0;
+    for (const t of terms) {
+      const ko = hasHangul(t);
+      const phrase = ko ? koPhrase(t) : ftsPhrase(t);
+      if (!phrase) continue;
+      const tbl = ko ? 'pass_ko' : 'pass_words';
+      const df = /** @type {any} */ (this.db.prepare(`SELECT COUNT(*) AS n FROM ${tbl} WHERE ${tbl} MATCH ?`).get(phrase)).n;
+      if (!df) continue;
+      const w = Math.log(1 + total / df);
+      termWeights.set(t, w);
+      queryWeight += w;
+      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? AND rowid IN (SELECT value FROM json_each(?))`).all(phrase, cand))) {
+        if (weightOf.has(r.id)) weightOf.set(r.id, weightOf.get(r.id) + w);
+      }
+    }
+    const byCov = [...rows].sort((a, b) => weightOf.get(b.id) - weightOf.get(a.id) || b.ts.localeCompare(a.ts)).map((r) => r.id);
+    const lists = [byCov];
+    if (bmEn.length) lists.push(bmEn);
+    if (bmKo.length) lists.push(bmKo);
+    const fused = rrf(lists);
+    const events = [...fused]
+      .sort((a, b) => b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
+      .map(([id]) => byId.get(id))
+      .filter((p) => (s === null || p.ts >= s) && (u === null || p.ts <= u))
+      .slice(0, limit)
+      .map((p) => ({
+        id: p.event_id, passageId: p.id, ts: p.ts, role: p.role, session: p.session, text: p.text, passageText: p.text, start_pos: p.start_pos, end_pos: p.end_pos,
+        coverage: queryWeight > 0 ? weightOf.get(p.id) / queryWeight : 0,
+      }));
+    return { terms, events, queryWeight, termWeights };
   }
 
   /**

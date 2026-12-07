@@ -161,3 +161,13 @@ test('auto-recall --hook-json·--ledger·--exclude-roles: Codex 용 JSON 으로 
   assert.notEqual(alc(home, ['auto-recall', '--bank', 'h', '--ledger', 'all', '--prompt', 'smoker']).code, 0);
   assert.notEqual(alc(home, ['auto-recall', '--bank', 'h', '--exclude-roles', 'user', '--prompt', 'smoker']).code, 0);
 });
+
+test('auto-recall --ledger focus: 패시지 색인으로 찾고 도구 줄은 싣지 않는다', (t) => {
+  const home = tmpHome(t);
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'tool', '--text', 'Bash grep smoker 온도']).code, 0);
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'agent', '--text', 'smoker 온도는 107도']).code, 0);
+  const r = alc(home, ['auto-recall', '--bank', 'h', '--ledger', 'focus', '--prompt', 'smoker 온도']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /107도/);
+  assert.doesNotMatch(r.out, /Bash grep/);
+});

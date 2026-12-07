@@ -6,7 +6,7 @@ import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
 import { CERTAINTIES, KINDS, LIMITS, MAIN, RELS, ROLES, Store } from './store.mjs';
 import { compose, checkBudget, estimateTokens, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
-import { packLedger } from './ledger.mjs';
+import { packFocus, packLedger } from './ledger.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 
 export const DEFAULT_STATE_BUDGET = 1500;
@@ -184,7 +184,7 @@ export function renderState(st, limit) {
   }).text;
 }
 
-/** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'}} [opts] */
+/** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts] */
 export function renderRecall(r, depth, limit, store, { ledger = 'session' } = {}) {
   const header = [`# 회상: ${JSON.stringify(r.query)} (bank=${r.bank}, 검색어 ${r.terms.join(' ')}${r.since ? `, since ${r.since}` : ''}${r.until ? `, until ${r.until}` : ''})`];
   const found = r.items.length + r.probes.length + r.events.length;
@@ -229,8 +229,12 @@ export function renderRecall(r, depth, limit, store, { ledger = 'session' } = {}
   const hasState = sections.some((x) => x.lines.length > 0);
   const head = hasState ? compose({ header, budget: Math.max(MIN_BUDGET, Math.floor(limit / 2)), footerHint, sections }) : { text: header.join('\n'), usedTokens: estimateTokens(header.join('\n')) };
   const title = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 사용자 발화는 원문 그대로, 그 밖은 전체 상위권의 사용자 외 최상위 발화 하나(상한 적용)와 짧은 답은 전문, 나머지는 걸린 대목. 펼치기: context_read)';
-  const prefix = [head.text, '', title].join('\n');
-  const packed = packLedger({ sessions: r.sessions, terms: r.terms, budget: limit - estimateTokens(prefix) - 2, now: store.now(), mode: ledger });
+  const focusTitle = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 긴 원문은 걸린 대목만, 사용자 적중 뒤 에이전트 답을 함께. 도구 줄은 없음. 펼치기: context_read)';
+  const prefix = [head.text, '', ledger === 'focus' ? focusTitle : title].join('\n');
+  const room = limit - estimateTokens(prefix) - 2;
+  const packed = ledger === 'focus'
+    ? packFocus({ sessions: r.sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now() })
+    : packLedger({ sessions: r.sessions, terms: r.terms, budget: room, now: store.now(), mode: ledger });
   return [prefix, ...packed.lines].join('\n');
 }
 

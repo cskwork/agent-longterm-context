@@ -47,6 +47,7 @@ const { values: opt } = parseArgs({
     model: { type: 'string', default: 'claude-haiku-5-5' },
     'judge-model': { type: 'string', default: 'claude-sonnet-5-5' },
     budget: { type: 'string', default: '16000' },
+    ledger: { type: 'string', default: 'session' },
     concurrency: { type: 'string', default: '4' },
   },
 });
@@ -118,7 +119,7 @@ function alcContext(q) {
     store.importEvents(haystackRows(q).rows);
     const ingestMs = performance.now() - t0;
     const t1 = performance.now();
-    const ledger = renderRecall(store.recall({ query: q.question, limit: 50 }), 'raw', Number(opt.budget), store);
+    const ledger = renderRecall(store.recall({ query: q.question, limit: 50, passages: opt.ledger === 'focus' }), 'raw', Number(opt.budget), store, { ledger: opt.ledger });
     return { context: ambFormat([ledger]), ingest_ms: Math.round(ingestMs), retrieve_ms: Math.round(performance.now() - t1) };
   } finally {
     store.close();
