@@ -2,7 +2,8 @@
 // For each session: recall on the first prompt (the attached set F). For each later prompt: recall again and keep
 // only the session blocks that are not this session (already in the conversation) and not wholly inside F.
 // Recall is limited to events before the prompt (until = prompt time), so later history does not leak in.
-// Usage: node session_recall_extract.mjs <bank> <days> <budget> <out.jsonl>
+// Usage: node session_recall_extract.mjs <bank> <days> <budget>[,<later budget>] <out.jsonl>
+// With two budgets, the first prompt renders at the first and later prompts at the second.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,8 @@ const { resolveHome } = await import(path.join(REPO, 'src/paths.mjs'));
 const { rankTerms } = await import(path.join(REPO, 'src/search.mjs'));
 const { isMachinePrompt } = await import(path.join(REPO, 'src/machine-prompts.mjs'));
 
-const [bank, days, budget, out] = process.argv.slice(2);
+const [bank, days, budgets, out] = process.argv.slice(2);
+const [budget, laterBudget = budget] = budgets.split(',');
 const since = Date.now() - Number(days) * 86400e3;
 const root = path.join(os.homedir(), '.claude/projects');
 const home = resolveHome();
@@ -53,7 +55,7 @@ for (const dir of fs.readdirSync(root)) {
       let r;
       try { r = store.recall({ query: t.text.slice(0, 20000), until, limit: 30, passages: true }); } catch { continue; }
       if (r.items.length + r.probes.length + r.events.length === 0) { if (firstIds === null) continue; }
-      const text = r.events.length + r.items.length + r.probes.length ? renderRecall(r, 'raw', Number(budget), store, { ledger: 'focus' }) : '';
+      const text = r.events.length + r.items.length + r.probes.length ? renderRecall(r, 'raw', Number(firstIds === null ? budget : laterBudget), store, { ledger: 'focus' }) : '';
       const { blocks: bs } = blocks(text);
       const ids = evIds(text);
       const sess = sessionOf(ids);
@@ -70,7 +72,10 @@ for (const dir of fs.readdirSync(root)) {
         if (bi.some((id) => sess.get(id) === conv)) return false; // already in this conversation
         return bi.some((id) => !firstIds.has(id)); // not already attached at the first prompt
       });
-      rows.push({ conv, k, kind: 'later', prompt: t.text.slice(0, 3000), prev, weight: r.signal?.bestWeight ?? 0, chars: text.length, fresh_chars: fresh.join('\n').length, recall: fresh.join('\n') });
+      // the match strength of the fresh part only: an event from another session that was not attached at the first prompt
+      const qw = r.signal?.queryWeight ?? 0;
+      const freshWeight = Math.max(0, ...r.events.filter((e) => e.session !== conv && !firstIds.has(e.id)).map((e) => e.coverage * qw));
+      rows.push({ conv, k, kind: 'later', prompt: t.text.slice(0, 3000), prev, weight: r.signal?.bestWeight ?? 0, fresh_weight: freshWeight, chars: text.length, fresh_chars: fresh.join('\n').length, recall: fresh.join('\n') });
     }
   }
 }

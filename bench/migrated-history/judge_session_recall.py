@@ -2,7 +2,8 @@
 
 Labels: needed (a specific past fact the reply depends on), helpful (relevant background, reply is fine without it),
 irrelevant (unrelated or only shares words). The judge sees the last 4 turns before the prompt, not the full session.
-Usage: python3 judge_session_recall.py rows.jsonl out.jsonl [later_sample=120]
+Usage: python3 judge_session_recall.py rows.jsonl out.jsonl [later_sample=120] [min_fresh_weight]
+With min_fresh_weight, only later prompts whose fresh part matches at least that strongly are sampled, and first prompts are skipped.
 """
 import json
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 
 ROWS, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 N = int(sys.argv[3]) if len(sys.argv) > 3 else 120
+MIN_W = float(sys.argv[4]) if len(sys.argv) > 4 else None
 CLEAN = Path("/tmp/alc-eval-clean")
 
 SYS = "You judge whether retrieved memory is needed for a reply. Output only JSON."
@@ -58,7 +60,7 @@ def judge(row):
         v = json.loads(m.group(0)) if m else {}
     except Exception as e:  # keep the row, mark the failure
         v = {"label": "error", "why": str(e)[:200]}
-    return {k: row[k] for k in ("conv", "k", "kind", "weight")} | {"fresh_chars": row.get("fresh_chars"), "prompt": row["prompt"][:300]} | v
+    return {k: row[k] for k in ("conv", "k", "kind", "weight")} | {"fresh_weight": row.get("fresh_weight"), "fresh_chars": row.get("fresh_chars"), "prompt": row["prompt"][:300]} | v
 
 
 def main():
@@ -66,6 +68,9 @@ def main():
     rows = [json.loads(l) for l in ROWS.read_text().splitlines() if l.strip()]
     first = [r for r in rows if r["kind"] == "first" and r["recall"]]
     later = [r for r in rows if r["kind"] == "later" and r["recall"]]
+    if MIN_W is not None:
+        first = []
+        later = [r for r in later if r.get("fresh_weight", 0) >= MIN_W]
     random.Random(7).shuffle(later)
     sample = first + later[:N]
     with ThreadPoolExecutor(8) as ex:
