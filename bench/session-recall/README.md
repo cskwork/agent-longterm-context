@@ -120,6 +120,7 @@ The five conditions:
 | `every` | ALC before 0.5.0: the full 8k recall on every prompt. |
 | `later2k` | ALC 0.5.0 defaults. |
 | `later8k` | ALC 0.6.0 defaults. |
+| `later8kr` | ALC 0.6.2: the same flags as `later8k`, with the new reminder wording (run after the other five, on the same questions and order). |
 
 | Condition | All [95% CI] | First (30) | Later (270) [95% CI] | Median input tokens, later turns | Cost (answers + judge) |
 |---|---|---|---|---|---|
@@ -128,6 +129,7 @@ The five conditions:
 | every | **79.7%** [75.0, 84.3] | 80.0% | **79.6%** [75.2, 83.7] | 80,070 | $12.30 |
 | later2k | 71.7% [67.0, 76.3] | 83.3% | 70.4% [65.2, 75.6] | 30,568 | $6.49 |
 | later8k | 75.7% [70.7, 80.7] | 86.7% | 74.4% [69.6, 79.3] | 43,861 | $7.10 |
+| **later8kr** (0.6.2: later8k + new reminder) | **78.7%** [74.3, 83.3] | 86.7% | **77.8%** [73.0, 82.6] | 45,026 | $7.26 |
 
 Paired results on all 300 questions. "A only" and "B only" count the questions that only one of the two got right.
 
@@ -140,6 +142,13 @@ Paired results on all 300 questions. "A only" and "B only" count the questions t
 | every vs later8k | 27 | 15 | 0.24 | no significant difference (point estimate −4.0) |
 | later8k vs later2k | 26 | 14 | 0.24 | no significant difference (point estimate +4.0) |
 | any memory vs none | 200 to 239 | 0 | < 0.0001 | memory is required for these questions |
+| later8kr vs hindsight | 59 | 23 | **0.0008** | ALC 0.6.2 beats Hindsight |
+| later8kr vs every | 17 | 20 | 0.74 | no significant difference (point estimate −1.0) |
+| later8kr vs later8k | 20 | 11 | 0.45 | the new reminder: +3.0, not significant |
+
+(Holm over the 15 pairs of six conditions; the five-condition values above are from the 10-pair correction.)
+
+**The reminder fix (0.6.2).** In 0.6.0 the reminder said "for earlier decisions, reasons, or work… call context_recall", and models answered from the first-prompt ledger: they searched in 23 of 197 reminder turns. The new wording says memory was searched only for the first prompt, to search before answering when the answer is not in the conversation, and to search again with related words and in the other language for lists. Models then searched in 49 of 197, and reminder-turn accuracy rose from 69.5% to 73.6% (every-prompt on the same questions: 76.1%). Multi-hop rose from 39.2% to 49.0%, the same as every-prompt. Hindsight's 60.8% is still higher, but the paired difference is not significant (11 vs 5, p = 0.21). Median input tokens on later turns: 45,026 (0.6.0: 43,861; every-prompt: 80,070).
 
 By LoCoMo category, Hindsight is best on multi-hop questions: category 1 gives Hindsight 60.8%, every 49.0%, and later8k 39.2% (n = 51). It is weaker on single-hop questions: category 4 gives Hindsight 68.6%, every 90.3%, and later8k 85.7% (n = 175). Its LLM-extracted facts join information across sessions, and ALC's raw-message ledger finds exact single facts.
 
@@ -159,13 +168,14 @@ In the session that built this, the gate attached new context on 4 later prompts
 
 ## Recommendation
 
-1. **Use ALC, not Hindsight.** In the controlled multi-turn comparison, ALC with 0.6.0 defaults beats Hindsight's default hook: 75.7% vs 66.7%, Holm p = 0.014. Every-prompt ALC beats Hindsight by more: 79.7% vs 66.7%, p = 0.0002. The same holds on the 40 questions from migrated history: 85.0% vs 67.5% at 8k. On single-turn LongMemEval with the same reader, the two are close: 89.2% vs 90.6%. ALC needs no LLM to store. Hindsight runs an LLM on every retain.
-2. **Default: 0.6.0 (`firstPromptOnly` on, `laterMinWeight` 10, `laterBudget` 8000).** It is not significantly worse than every-prompt recall: −4.0 points on LoCoMo (p = 0.24) and 92.0% vs 93.8% on gated LongMemEval questions. It reads about 45% fewer input tokens on later turns (43,861 vs 80,070), and it attaches about 72% fewer characters in real sessions. Do not go back to 2k: 2k is significantly worse than every-prompt recall (p = 0.0036).
+1. **Use ALC, not Hindsight.** In the controlled multi-turn comparison, ALC with 0.6.2 defaults beats Hindsight's default hook: 78.7% vs 66.7%, Holm p = 0.0008 (0.6.0: 75.7%, p = 0.014). Every-prompt ALC beats Hindsight by more: 79.7% vs 66.7%, p = 0.0002. The same holds on the 40 questions from migrated history: 85.0% vs 67.5% at 8k. On single-turn LongMemEval with the same reader, the two are close: 89.2% vs 90.6%. ALC needs no LLM to store. Hindsight runs an LLM on every retain.
+2. **Default: 0.6.2 (`firstPromptOnly` on, `laterMinWeight` 10, `laterBudget` 8000, the new reminder).** It is within 1.0 point of every-prompt recall on LoCoMo (78.7% vs 79.7%, p = 0.74) and 92.0% vs 93.8% on gated LongMemEval questions. It reads about 44% fewer input tokens on later turns (45,026 vs 80,070), and it attaches about 72% fewer characters in real sessions. Do not go back to 2k: 2k is significantly worse than every-prompt recall (p = 0.0036).
 3. **If accuracy matters more than context size, use every-prompt recall.** Set `"recall": {"firstPromptOnly": false}` or pass `--every-prompt`. It has the best point estimate in every benchmark here, at about 1.8 times the input tokens of 0.6.0 on later turns. For long sessions, it attaches about 3.5 times as much over 14 days (51.9M vs 14.8M characters).
 4. **Next improvements, which are not measured yet:**
-   - Make the reminder path stronger, because the model seldom searches after a reminder.
+   - The reminder path still trails every-prompt recall slightly (73.6% vs 76.1%).
    - Scale the gate with bank size.
-   - Try fact-level memory for multi-hop questions, where Hindsight wins.
+   - Multi-hop lists across sessions: Hindsight's extracted facts still lead (60.8% vs 49.0%, n.s.). Query expansion from the first-pass hits (RM3, no LLM) did not help: evidence coverage 47.5% → 47.9% for multi-hop and lower for other categories, so it was not shipped. 30.7% of multi-hop evidence turns share no word with the question; only meaning-level memory closes that gap.
+   - The reminder fix is measured on English LoCoMo only. Its effect on Korean and code sessions is not measured yet; watch `logs/` telemetry and real sessions.
 
 ## Known limits
 

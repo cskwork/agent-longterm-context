@@ -2,6 +2,16 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [0.6.2] — 2026-12-08
+
+### Changed
+
+- **The later-prompt reminder makes the model search.** The old wording ("for earlier decisions, reasons, or work… call context_recall") let models answer from the first-prompt ledger; they searched in 23 of 197 LoCoMo reminder turns. The new one says memory was searched only for the first prompt, to search before answering when the answer is not in the conversation, and to search again with related words and in the other language (Korean/English) for lists. On the same 300 LoCoMo questions: 78.7% (0.6.1: 75.7%; every-prompt 79.7%, p = 0.74; Hindsight 66.7%, p = 0.0008), multi-hop 49.0% (was 39.2%), self-search 49 of 197, median later-turn input tokens 45,026 (was 43,861). [bench/session-recall/README.md](bench/session-recall/README.md#4-final-comparison-no-memory-vs-hindsight-vs-alc-multi-turn)
+
+### Added
+
+- `bench/locomo/evidence_recall.mjs`: no-LLM check of how many evidence turns a recall would attach, per LoCoMo category. It showed that multi-hop misses come from retrieval (30.7% of evidence turns never reach the candidates), not from the budget (1.8%).
+
 ## [0.6.1] — 2026-12-08
 
 Final controlled comparison and recommendation: [bench/session-recall/README.md](bench/session-recall/README.md#recommendation). No change to defaults.

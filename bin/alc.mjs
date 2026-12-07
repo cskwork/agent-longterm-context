@@ -188,7 +188,9 @@ function telemetry({ home, config }, name, rec) {
 }
 
 /** 자동 회상 (UserPromptSubmit 훅). 출력이 그대로 모델 맥락에 붙는다. @param {string[]} args */
-const REMINDER = (bank) => `Past context for this session was attached at its first prompt (bank=${bank}). For earlier decisions, reasons, or work that is not in this conversation, call context_recall, then context_read on the hits (Hermes: alc_recall, alc_read).`;
+// The reminder must make the model search when the answer is not in the conversation: with the old wording, models
+// answered from the first-prompt ledger and searched in 23 of 197 LoCoMo later turns (Hindsight's bare tool: 97 of 270).
+const REMINDER = (bank) => `Memory (bank=${bank}) was searched only for this session's first prompt. If this message needs facts, decisions, or past work that are not in this conversation, search memory before answering: call context_recall with 2-5 distinctive keywords, then context_read on the hits. For lists or facts spread over several sessions, search again with related words and in the other language (Korean/English). (Hermes: alc_recall, alc_read)`;
 
 async function autoRecall(args) {
   const t0 = performance.now();

@@ -53,6 +53,8 @@ const CONDITIONS = {
   every: ['--every-prompt'],
   later2k: ['--later-budget', '2000'],
   later8k: ['--later-budget', '8000'],
+  // same flags as later8k, run after the reminder wording changed (0.6.2)
+  later8kr: ['--later-budget', '8000'],
 };
 const conds = opt.conditions.split(',');
 for (const c of conds) if (!(c in CONDITIONS)) throw new Error(`unknown condition ${c}`);

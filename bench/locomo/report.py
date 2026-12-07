@@ -17,7 +17,7 @@ for line in open(sys.argv[1]):
         r = json.loads(line)
         rows[(r["cond"], r["sim"], r["turn"])] = r
 md = "--markdown" in sys.argv
-ORDER = ["none", "hindsight", "every", "later2k", "later8k"]
+ORDER = ["none", "hindsight", "every", "later2k", "later8k", "later8kr"]
 conds = [c for c in ORDER if any(k[0] == c for k in rows)] + sorted({k[0] for k in rows} - set(ORDER))
 # only questions answered in every condition
 keys = sorted({(s, t) for (_, s, t) in rows})
