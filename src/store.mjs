@@ -281,6 +281,15 @@ export class Store {
     }));
   }
 
+  /**
+   * 한 세션의 가장 늦은 원문 시각(없으면 null). 대화 기록을 다시 가져올 때 이미 들어간 부분을 건너뛰는 데 쓴다.
+   * @param {string} session
+   */
+  lastEventTs(session) {
+    const r = /** @type {any} */ (this.db.prepare('SELECT MAX(ts) AS ts FROM events WHERE session = ?').get(session));
+    return r?.ts ?? null;
+  }
+
   /** @param {number} id */
   event(id) {
     const row = this.db.prepare('SELECT * FROM events WHERE id = ?').get(posInt('event id', id));
@@ -829,7 +838,7 @@ export class Store {
    * 상태 항목·probe·원문을 어휘로 검색한다.
    * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number}} o
    */
-  recall({ query, since, until, status = 'all', limit = 8 }) {
+  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [] }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     const terms = rankTerms(query);
     if (terms.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
@@ -862,7 +871,7 @@ export class Store {
 
     // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
-    const found = this.search({ query, since, until, limit: SESSION_POOL }).events.map((e, rank) => ({ ...e, rank }));
+    const found = this.search({ query, since, until, limit: SESSION_POOL, excludeRoles }).events.map((e, rank) => ({ ...e, rank }));
     const sessions = this.#groupSessions(found);
 
     return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: found.slice(0, limit), sessions };
@@ -925,9 +934,12 @@ export class Store {
 
   /**
    * 원문 순위 검색. 질문 문장을 그대로 넣어도 된다. 결과는 점수 높은 순.
-   * @param {{query: string, since?: string, until?: string, limit?: number}} o
+   * excludeRoles: 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
+   * @param {{query: string, since?: string, until?: string, limit?: number, excludeRoles?: string[]}} o
    */
-  search({ query, since, until, limit = 20 }) {
+  search({ query, since, until, limit = 20, excludeRoles = [] }) {
+    for (const r of excludeRoles) if (!ROLES.includes(r) || r === 'user') throw new AlcError('INVALID_INPUT', `excludeRoles 에는 ${ROLES.filter((x) => x !== 'user').join('|')} 만 쓸 수 있음: ${r}`);
+    const skip = new Set(excludeRoles);
     const terms = rankTerms(query);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
@@ -948,7 +960,7 @@ export class Store {
     const bmRank = new Map(bm.map((id, r) => [id, r]));
     const rows = [...ids]
       .map((id) => plain(get.get(id)))
-      .filter((e) => !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u));
+      .filter((e) => !skip.has(e.role) && !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u));
 
     // 커버리지: 후보가 포함한 검색어의 희소성(IDF) 합. 한글·영어 낱말을 같은 기준으로 센다.
     // 영어는 낱말 색인(어간 일치)으로, 한글은 부분 문자열(조사 무관)로 포함 여부를 본다.

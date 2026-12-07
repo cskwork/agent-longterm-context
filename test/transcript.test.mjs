@@ -1,0 +1,155 @@
+// 대화 기록 가져오기(import-transcript), 작업 폴더 → 뱅크 연결, 코딩용 회상 튜닝
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { bankForCwd, loadConfig } from '../src/config.mjs';
+import { bankFile } from '../src/paths.mjs';
+import { Store } from '../src/store.mjs';
+import { renderRecall } from '../src/tools.mjs';
+import { actionLine, cleanUserText, importTranscript, parseClaude, parseCodex } from '../src/transcript.mjs';
+import { ROOT, tmpHome } from './helpers.mjs';
+
+const jsonl = (recs) => `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`;
+
+const claudeLines = [
+  { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '배포 브랜치가 뭐야?' } },
+  { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:01Z', isMeta: true, message: { role: 'user', content: 'meta' } },
+  { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:02Z', message: { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '심사계는 aidt-stg 로 배포합니다.' }, { type: 'tool_use', name: 'Bash', input: { command: 'git log --oneline\nsecond line' } }] } },
+  { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:03Z', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } },
+  { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:04Z', isSidechain: true, message: { content: [{ type: 'text', text: '하위 에이전트 글' }] } },
+  { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:05Z', message: { role: 'user', content: '<command-name>/model</command-name>\n<command-args>opus</command-args>' } },
+  { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:06Z', message: { role: 'user', content: '<local-command-stdout>Set model</local-command-stdout>' } },
+];
+
+test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메타·하위 에이전트·도구 결과는 뺀다', () => {
+  const { session, turns } = parseClaude(claudeLines);
+  assert.equal(session, 's1');
+  assert.deepEqual(turns.map((t) => [t.role, t.text]), [
+    ['user', '배포 브랜치가 뭐야?'],
+    ['agent', '심사계는 aidt-stg 로 배포합니다.'],
+    ['tool', 'Bash git log --oneline'],
+    ['user', '/model opus'],
+  ]);
+});
+
+test('parseCodex: 완료 이벤트가 있으면 사용자·도구는 이벤트로, 지시문 주입은 뺀다', () => {
+  const recs = [
+    { type: 'session_meta', timestamp: '2026-12-01T00:00:00Z', payload: { id: 'c1', cwd: '/p' } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:01Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions\n...' }] } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:01Z', payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'system' }] } },
+    { type: 'event_msg', timestamp: '2026-12-01T00:00:02Z', payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: 'CPU 줄여 줘' }] } } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:02Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'CPU 줄여 줘' }] } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:03Z', payload: { type: 'custom_tool_call', name: 'exec', input: 'tools.exec_command(...)' } },
+    { type: 'event_msg', timestamp: '2026-12-01T00:00:03Z', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/zsh', '-lc', 'rg cpu src'] } } },
+    { type: 'response_item', timestamp: '2026-12-01T00:00:04Z', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '재정렬 후보를 100으로 줄였습니다.' }] } },
+  ];
+  const { session, turns } = parseCodex(recs);
+  assert.equal(session, 'c1');
+  assert.deepEqual(turns.map((t) => [t.role, t.text]), [
+    ['user', 'CPU 줄여 줘'],
+    ['tool', 'exec rg cpu src'],
+    ['agent', '재정렬 후보를 100으로 줄였습니다.'],
+  ]);
+});
+
+test('cleanUserText·actionLine: 주입 블록 제거, 대상 100자 상한', () => {
+  assert.equal(cleanUserText('<system-reminder>x</system-reminder>\n  질문  '), '질문');
+  assert.equal(cleanUserText('<task-notification>done</task-notification>'), '');
+  assert.equal(actionLine('Read', { file_path: 'a'.repeat(150) }), `Read ${'a'.repeat(100)}…`);
+  assert.equal(actionLine('TodoWrite', { todos: [] }), 'TodoWrite');
+});
+
+test('importTranscript: 새 줄만 넣고, 쓰는 중인 마지막 줄은 다음에 읽는다', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'session.jsonl');
+  fs.writeFileSync(file, jsonl(claudeLines.slice(0, 3)));
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 3, lines: 3, session: 'conversation:s1', skipped: 0 });
+  // 다음 줄 하나와, 줄바꿈 없는 반쪽 줄
+  fs.appendFileSync(file, `${JSON.stringify(claudeLines[5])}\n{"type":"user","sess`);
+  assert.equal(importTranscript(store, { home, file }).added, 1);
+  assert.equal(importTranscript(store, { home, file }).added, 0);
+  const n = /** @type {any} */ (store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE session = 'conversation:s1'").get()).n;
+  assert.equal(n, 4);
+});
+
+test('importTranscript: 진행 위치가 없으면 이미 들어간 세션 시각 이후만 넣는다(옮겨 온 기록과 겹치지 않음)', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'session.jsonl');
+  fs.writeFileSync(file, jsonl(claudeLines));
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
+  store.importEvents([{ role: 'agent', text: '옮겨 온 기록', ts: '2026-12-01T00:00:02Z', session: 'conversation:s1' }]);
+  const r = importTranscript(store, { home, file });
+  assert.equal(r.added, 1);
+  assert.equal(r.skipped, 3);
+});
+
+test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로가 이긴다', (t) => {
+  const home = tmpHome(t);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { '/w/aidt': 'aidt', '/w/aidt/sub': 'sub' }, recall: { budget: 8000, ledger: 'hits', excludeRoles: ['tool'] } }));
+  const c = loadConfig(home);
+  assert.equal(bankForCwd(c, '/w/aidt/worktrees/x'), 'aidt');
+  assert.equal(bankForCwd(c, '/w/aidt/sub'), 'sub');
+  assert.equal(bankForCwd(c, '/w/aidt-other'), null);
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'] });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
+  assert.throws(() => loadConfig(home), /excludeRoles/);
+});
+
+test('recall 튜닝: excludeRoles 는 도구 줄을 후보에서 빼고, hits 원장은 걸리지 않은 사용자 발화를 싣지 않는다', (t) => {
+  const home = tmpHome(t);
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p', now: () => '2026-12-02T00:00:00.000Z' });
+  t.after(() => store.close());
+  const ts = '2026-12-01T00:00:00Z';
+  store.importEvents([
+    { role: 'user', text: '무관한 첫 질문', ts, session: 'a' },
+    { role: 'user', text: '진행해 줘', ts, session: 'a' },
+    { role: 'tool', text: 'Bash grep hostkeyalias', ts, session: 'a' },
+    { role: 'agent', text: 'HostKeyAlias 를 env 파일에 넣었습니다', ts, session: 'a' },
+    { role: 'user', text: '응 고마워', ts, session: 'a' },
+    { role: 'user', text: '다음 작업은 내일', ts, session: 'a' },
+  ]);
+  assert.ok(store.recall({ query: 'hostkeyalias', limit: 30 }).events.some((e) => e.role === 'tool'));
+  const r = store.recall({ query: 'hostkeyalias', limit: 30, excludeRoles: ['tool'] });
+  assert.ok(r.events.every((e) => e.role !== 'tool'));
+  const full = renderRecall(r, 'raw', 4000, store);
+  const hits = renderRecall(r, 'raw', 4000, store, { ledger: 'hits' });
+  assert.match(full, /무관한 첫 질문/);
+  assert.match(full, /다음 작업은 내일/);
+  assert.match(hits, /HostKeyAlias 를 env 파일에/);
+  // 일치 발화 바로 앞뒤 사용자 발화만 남는다
+  assert.match(hits, /진행해 줘/);
+  assert.match(hits, /응 고마워/);
+  assert.doesNotMatch(hits, /무관한 첫 질문|다음 작업은 내일/);
+});
+
+test('CLI: 연결 안 된 폴더에서는 훅이 아무것도 하지 않고, 연결된 폴더에서는 config 기본값과 Codex JSON 출력을 쓴다', (t) => {
+  const home = tmpHome(t);
+  const proj = path.join(home, 'proj');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, ledger: 'hits', excludeRoles: ['tool'] } }));
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const file = path.join(home, 't.jsonl');
+  fs.writeFileSync(file, jsonl(claudeLines));
+  // 연결 안 된 폴더: 조용히 끝, 뱅크도 안 생김
+  assert.deepEqual([run(['import-transcript'], JSON.stringify({ transcript_path: file, cwd: '/elsewhere' })).status, fs.existsSync(bankFile(home, 'default'))], [0, false]);
+  const imp = run(['import-transcript', '--verbose'], JSON.stringify({ transcript_path: file, cwd: path.join(proj, 'sub'), session_id: 's1' }));
+  assert.equal(imp.status, 0, imp.stderr);
+  assert.equal(JSON.parse(imp.stdout).added, 4);
+  const rec = run(['auto-recall', '--hook-json'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: proj }));
+  assert.equal(rec.status, 0, rec.stderr);
+  const out = JSON.parse(rec.stdout).hookSpecificOutput;
+  assert.equal(out.hookEventName, 'UserPromptSubmit');
+  assert.match(out.additionalContext, /aidt-stg/);
+  const logs = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual([logs[0].bank, logs[0].budget, logs[0].ledger], ['proj', 2000, 'hits']);
+  assert.ok(Number.isInteger(logs[0].cpu_ms));
+  assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: '/elsewhere' })).stdout, '');
+});

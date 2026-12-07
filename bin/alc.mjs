@@ -31,6 +31,10 @@ const HELP = `alc — agent-longterm-context CLI
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
         --log 는 검색 뒤 그 질문을 user 원문으로 남긴다(훅 JSON 의 session_id 가 세션이 된다). 검색할 낱말이 없거나 일치가 없으면 아무것도 출력하지 않는다.
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
+        [--ledger session|hits] [--exclude-roles tool] [--hook-json]: 원장 방식, 후보에서 뺄 역할, Codex 용 JSON 출력.
+        뱅크·예산·원장 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
+  import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
+        대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
   history <항목 id> [--budget n]
   probe --question <질문> [--note 메모] [--item id]... [--event id]...
   probe --id <probe id> [--item id]... [--event id]...
@@ -60,7 +64,8 @@ const SPECS = {
   recall: { since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' } },
+  'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   diff: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, budget: { type: 'string' } },
 };
@@ -129,8 +134,48 @@ function toolArgs(cmd, v, pos) {
   throw new AlcError('INVALID_INPUT', `알 수 없는 명령: ${cmd}`);
 }
 
+/** 훅 JSON(표준입력). 프롬프트·세션·작업 폴더·대화 기록 경로를 꺼낸다. @param {string} cmd */
+function readHook(cmd) {
+  const raw = readStdin();
+  try {
+    const hook = JSON.parse(raw);
+    if (hook === null || typeof hook !== 'object') throw new Error('객체가 아님');
+    return hook;
+  } catch (err) {
+    throw new AlcError('INVALID_INPUT', `${cmd}: 표준입력이 훅 JSON 이 아님: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/**
+ * 훅이 쓸 뱅크. --bank > ALC_BANK > config.json 의 작업 폴더 연결 > "default".
+ * config.json 에 연결이 하나라도 있는데 이 폴더가 연결되지 않았으면 null(아무것도 하지 않음).
+ * @param {any} v @param {ReturnType<import('../src/config.mjs').loadConfig>} config @param {string|undefined} cwd
+ */
+async function hookBank(v, config, cwd) {
+  if (v.bank !== undefined) return v.bank;
+  const { resolveDefaultBank } = await import('../src/paths.mjs');
+  if (process.env.ALC_BANK !== undefined) return resolveDefaultBank();
+  const { bankForCwd } = await import('../src/config.mjs');
+  const mapped = bankForCwd(config, cwd ?? process.cwd());
+  if (mapped) return mapped;
+  return config.banks.length ? null : resolveDefaultBank();
+}
+
+/** 계측 한 줄을 <home>/logs/<name>.jsonl 에 덧붙인다(실패해도 훅은 계속) @param {string} home @param {string} name @param {object} rec */
+function telemetry(home, name, rec) {
+  try {
+    const dir = `${home}/logs`;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(`${dir}/${name}.jsonl`, `${JSON.stringify({ ts: new Date().toISOString(), ...rec })}\n`);
+  } catch {
+    // 계측 실패는 회상 결과에 영향을 주지 않는다
+  }
+}
+
 /** 자동 회상 (UserPromptSubmit 훅). 출력이 그대로 모델 맥락에 붙는다. @param {string[]} args */
 async function autoRecall(args) {
+  const t0 = performance.now();
+  const c0 = process.cpuUsage();
   const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS['auto-recall'] }, allowPositionals: true, strict: true });
   if (positionals.length) throw new AlcError('INVALID_INPUT', 'auto-recall: 위치 인자는 받지 않음 (--prompt 또는 표준입력)');
   // 자동화 도구(리뷰어·보고서 생성기 등)가 같은 설정으로 Claude 를 부를 때 끈다: 기계 프롬프트가 기억에 쌓이지 않고, 지난 대화가 그 프롬프트에 붙지 않는다.
@@ -140,37 +185,82 @@ async function autoRecall(args) {
   let prompt = v.prompt;
   /** @type {string|undefined} 훅이 알려 준 세션. --log 로 남기는 원문에 붙는다(회상 결과가 세션 단위로 묶인다). */
   let session;
+  /** @type {string|undefined} */
+  let cwd;
   if (prompt === undefined) {
-    const raw = readStdin();
-    let hook;
-    try {
-      hook = JSON.parse(raw);
-    } catch (err) {
-      throw new AlcError('INVALID_INPUT', `auto-recall: 표준입력이 훅 JSON 이 아님: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    const hook = readHook('auto-recall');
     if (typeof hook.prompt !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 에 prompt(문자열)가 없음');
     if (hook.session_id !== undefined && typeof hook.session_id !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 의 session_id 가 문자열이 아님');
     prompt = hook.prompt;
     session = hook.session_id;
+    cwd = typeof hook.cwd === 'string' ? hook.cwd : undefined;
   }
   const { isMachinePrompt } = await import('../src/machine-prompts.mjs');
   if (isMachinePrompt(prompt)) return 0;
   const { rankTerms } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget } = await import('../src/tokens.mjs');
-  const ctx = createContext();
+  const { LEDGER_MODES } = await import('../src/config.mjs');
+  const ctx = createContext({ cwd });
   try {
-    const store = ctx.store(v.bank);
+    const bank = await hookBank(v, ctx.config, cwd);
+    if (bank === null) return 0;
+    const d = ctx.config.recall;
+    const ledger = v.ledger ?? d.ledger ?? 'session';
+    if (!LEDGER_MODES.includes(ledger)) throw new AlcError('INVALID_INPUT', `--ledger 는 ${LEDGER_MODES.join('|')} 중 하나: ${ledger}`);
+    const excludeRoles = v['exclude-roles'] !== undefined ? v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean) : d.excludeRoles ?? [];
+    const budget = checkBudget(int('budget', v.budget) ?? d.budget ?? 4000);
+    const store = ctx.store(bank);
+    let out = '';
     if (prompt.trim() !== '' && rankTerms(prompt).length > 0) {
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30 });
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles });
       if (r.items.length + r.probes.length + r.events.length > 0) {
-        process.stdout.write(`<memory hits: past context found for this message; expand with context_read>
-${renderRecall(r, 'raw', checkBudget(int('budget', v.budget) ?? 4000), store)}
+        out = `<memory hits: past context found for this message; expand with context_read>
+${renderRecall(r, 'raw', budget, store, { ledger })}
 </memory hits>
-`);
+`;
       }
     }
+    if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
+    const cpu = process.cpuUsage(c0);
+    telemetry(ctx.home, 'auto-recall', { bank, budget, ledger, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+  } finally {
+    ctx.close();
+  }
+  return 0;
+}
+
+/** 대화 기록 가져오기 (Stop 훅). 새 줄만 넣고 아무것도 출력하지 않는다(--verbose 면 요약). @param {string[]} args */
+async function importTranscriptCmd(args) {
+  const t0 = performance.now();
+  const c0 = process.cpuUsage();
+  const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS['import-transcript'] }, allowPositionals: true, strict: true });
+  if (positionals.length) throw new AlcError('INVALID_INPUT', 'import-transcript: 위치 인자는 받지 않음 (--file 또는 표준입력의 훅 JSON)');
+  if (process.env.ALC_AUTO_RECALL === 'off') return 0;
+  let file = v.file;
+  /** @type {string|undefined} */
+  let cwd = v.cwd;
+  /** @type {string|undefined} */
+  let sessionId;
+  if (file === undefined) {
+    const hook = readHook('import-transcript');
+    if (typeof hook.transcript_path !== 'string' || !hook.transcript_path) return 0;
+    file = hook.transcript_path;
+    cwd = typeof hook.cwd === 'string' ? hook.cwd : cwd;
+    sessionId = typeof hook.session_id === 'string' ? hook.session_id : undefined;
+  }
+  if (v.format !== undefined && v.format !== 'claude' && v.format !== 'codex') throw new AlcError('INVALID_INPUT', `--format 은 claude 또는 codex: ${v.format}`);
+  const { createContext } = await import('../src/tools.mjs');
+  const { importTranscript } = await import('../src/transcript.mjs');
+  const ctx = createContext({ cwd });
+  try {
+    const bank = await hookBank(v, ctx.config, cwd);
+    if (bank === null) return 0;
+    const r = importTranscript(ctx.store(bank), { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId });
+    const cpu = process.cpuUsage(c0);
+    telemetry(ctx.home, 'import', { bank, file, ...r, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    if (v.verbose) process.stdout.write(`${JSON.stringify({ bank, ...r })}\n`);
   } finally {
     ctx.close();
   }
@@ -202,6 +292,7 @@ async function main(argv) {
     return 0;
   }
   if (cmd === 'auto-recall') return autoRecall(argv.slice(1));
+  if (cmd === 'import-transcript') return importTranscriptCmd(argv.slice(1));
   if (!(cmd in SPECS)) throw new AlcError('INVALID_INPUT', `알 수 없는 명령: ${cmd} (alc help 참고)`);
   const { values, positionals } = parseArgs({ args: argv.slice(1), options: { ...COMMON, ...SPECS[/** @type {keyof typeof SPECS} */ (cmd)] }, allowPositionals: true, strict: true });
   const [tool, args] = toolArgs(cmd, values, positionals);

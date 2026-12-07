@@ -1,5 +1,9 @@
 // 사용자 원장(ledger): 회상 결과를 보여 주는 단위.
 //
+// mode 'hits'(코딩 에이전트용): 세션의 사용자 발화를 전부 싣지 않고 일치 발화와 그 바로 앞뒤 사용자 발화만 싣는다.
+//   코딩 세션은 길고 사용자 발화 대부분이 "진행", 승인 응답 같은 짧은 지시라, 전부 실으면 예산을 다 먹는다
+//   (실무 기록 69문항 실측: 4k 문맥의 사용자 줄 1,363 대 에이전트 줄 131).
+//
 // 검색에 걸린 원문을 한 건씩 발췌하면 증거가 잘린다(LongMemEval-S 실측: 오답의 61% 가 "정답 발화가 표시되지 않음").
 // 그래서 세션 단위로 보여 준다.
 //   - 사용자 발화는 그 세션 것을 전부, 원문 그대로 싣는다. 사용자가 직접 한 말이 가장 믿을 근거이고(확정/추론 구분과 같은 원리),
@@ -85,10 +89,10 @@ export function dateLabel(now, ts) {
 
 /**
  * 세션들을 순위대로 예산 안에 담고, 날짜순으로 늘어놓은 글을 만든다.
- * @param {{sessions: SessionHit[], terms: string[], budget: number, now: string, userCap?: number, agentWindow?: number, agentTiers?: number[][], agentHits?: number}} o
+ * @param {{sessions: SessionHit[], terms: string[], budget: number, now: string, mode?: 'session'|'hits', userCap?: number, agentWindow?: number, agentTiers?: number[][], agentHits?: number}} o
  * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
  */
-export function packLedger({ sessions, terms, budget, now, userCap = USER_CAP, agentWindow = AGENT_WINDOW, agentTiers = AGENT_WINDOW_TIERS, agentHits: agentHitsPerSession = AGENT_HITS_PER_SESSION }) {
+export function packLedger({ sessions, terms, budget, now, mode = 'session', userCap = USER_CAP, agentWindow = AGENT_WINDOW, agentTiers = AGENT_WINDOW_TIERS, agentHits: agentHitsPerSession = AGENT_HITS_PER_SESSION }) {
   const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
   // 끝 안내문이 가장 길 때(미표시 세션을 최대로 나열)를 먼저 떼어 둔다. 그래야 전체가 예산을 넘지 않는다.
   const room = budget - tokens(footer(sessions.length, 0, sessions));
@@ -136,7 +140,7 @@ export function packLedger({ sessions, terms, budget, now, userCap = USER_CAP, a
     };
     // 전체: 사용자 발화 전부 + 에이전트 일치 발화
     let block = build(s.turns.filter((e) => e.role === 'user' || agentHits.has(e.id)));
-    if (block.cost > Math.min(perSession, room - used)) {
+    if (mode === 'hits' || block.cost > Math.min(perSession, room - used)) {
       // 축소: 일치 발화와 그 바로 앞뒤 사용자 발화
       const keep = new Set();
       s.turns.forEach((e, i) => {
