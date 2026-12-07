@@ -4,6 +4,17 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 ## [Unreleased]
 
+Global setup and moving off Hindsight. Details and numbers: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
+
+### Added
+
+- **`recall.firstPromptOnly`** (config) and `auto-recall --first-prompt-only` / `--session`. Recall is attached once per session, then skipped. On 2,447 real prompts, 98.6% matched something, and per-prompt recall at budget 4000 piled up 844k characters in the top 10% of sessions; first-prompt-only keeps it at about 13k per session.
+- **Global setup is the default** in [AGENTS.md](AGENTS.md): home folder mapped to one bank, user-scope MCP, user-level Claude Code and Codex hooks. Project-only setup is the alternative.
+- **`integrations/hermes/alc`**: a Hermes memory provider (prefetch recall, turn logging, `alc_recall`/`alc_read`/`alc_remember`/`alc_state` tools).
+- **`integrations/pi/alc-memory.ts`**: a Pi extension (recall as a hidden message before a run, turn logging after it).
+- **`tools/migrate-hindsight/`**: export every Hindsight bank and import it into one ALC bank, preferring raw Claude Code / Codex transcripts when they still exist. Idempotent.
+- **Bench `bench/migrated-history/`**: 40 new questions from the migrated history. Hindsight recall 67.5% (4k and 8k tokens) vs ALC focus 77.5% (4000) and 85.0% (8000), not significant (p=0.45, 0.09).
+
 ## [0.4.0] — 2026-12-07
 
 Bring existing memory into ALC with one command.

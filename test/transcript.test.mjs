@@ -168,7 +168,7 @@ test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로
   assert.equal(bankForCwd(c, '/w/aidt/worktrees/x'), 'aidt');
   assert.equal(bankForCwd(c, '/w/aidt/sub'), 'sub');
   assert.equal(bankForCwd(c, '/w/aidt-other'), null);
-  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, recency: undefined });
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, recency: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
   for (const recall of [{ budget: 0 }, { recency: { halfLifeDays: 30, weight: null } }, { minWeight: 'x' }]) {
@@ -229,6 +229,33 @@ test('CLI: 연결 안 된 폴더에서는 훅이 아무것도 하지 않고, 연
   assert.deepEqual([logs[0].bank, logs[0].budget, logs[0].ledger], ['proj', 2000, 'hits']);
   assert.ok(Number.isInteger(logs[0].cpu_ms));
   assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: '/elsewhere' })).stdout, '');
+});
+
+test('auto-recall firstPromptOnly: 세션마다 처음 붙인 한 번만 회상하고, 다른 세션·세션 없는 호출은 그대로 회상한다', (t) => {
+  const home = tmpHome(t);
+  const proj = path.join(home, 'proj');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, firstPromptOnly: true } }));
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const file = path.join(home, 't.jsonl');
+  fs.writeFileSync(file, jsonl(claudeLines));
+  assert.equal(run(['import-transcript'], JSON.stringify({ transcript_path: file, cwd: proj, session_id: 's0' })).status, 0);
+  const ask = (session) => run(['auto-recall'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: proj, session_id: session }));
+  // 일치 없는 첫 프롬프트는 표식을 남기지 않는다: 다음 프롬프트가 첫 회상이 된다
+  assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '전혀없는낱말조합', cwd: proj, session_id: 's1' })).stdout, '');
+  assert.match(ask('s1').stdout, /aidt-stg/);
+  assert.equal(ask('s1').stdout, '');
+  assert.match(ask('s2').stdout, /aidt-stg/);
+  // --session 으로 같은 세션을 이어 받고, 세션이 없으면 매번 회상한다
+  assert.equal(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--prompt', '심사계 배포 브랜치?']).stdout, '');
+  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
+  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
+  // 설정 검증
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { firstPromptOnly: 'yes' } }));
+  assert.match(ask('s3').stderr, /firstPromptOnly/);
 });
 
 test('auto-recall --min-weight: 흔한 낱말로만 걸리면 붙이지 않고 계측에 gated 를 남긴다', (t) => {
