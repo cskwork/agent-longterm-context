@@ -2,6 +2,20 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [Unreleased]
+
+### Added
+
+- **Same-reader comparison with other memory systems.** [bench/longmemeval/swap.mjs](bench/longmemeval/swap.mjs) answers with a fixed model, AMB's prompt, and the official judge, changing only the memory: this repository's ledger, or the context another system retrieved in its published [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark) run. [swap-report.mjs](bench/longmemeval/swap-report.mjs) adds a paired McNemar test.
+
+| LongMemEval-S, 500 questions, Haiku 5.5 reads, Sonnet 5.5 judges | Accuracy | Mean context |
+|---|---|---|
+| agent-longterm-context (16k ledger) | 88.2% | 12.6k tokens |
+| Hindsight (AMB context) | 90.6% | 46.4k tokens |
+| hybrid-search (AMB context) | 74.6% | 26.0k tokens |
+
+The gap to Hindsight is not significant (McNemar p = 0.12); the gap to hybrid-search is (p = 1.3 × 10⁻⁹).
+
 ## [0.2.0] — 2026-12-07
 
 The release that makes recall work. On LongMemEval-S, Claude Haiku 5.5 went from 68.0% (v0.1, 50 questions) to **92.6% on all 500 questions**, at $0.0065 per question and with no LLM call while storing.

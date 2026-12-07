@@ -218,7 +218,28 @@ CLI 에는 훅용 `alc auto-recall` 이 더 있다. 입력 형식은 [AGENTS.md]
 
 ---
 
-## 비교: 일반 RAG · Hindsight · agent-longterm-context
+## 비교: Hindsight · 일반 RAG · agent-longterm-context
+
+### 실측: 같은 모델이 읽고, 기억만 바꿨을 때
+
+답하는 모델이 다르면 공개된 정확도끼리는 비교할 수 없다. [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark)(AMB)에 실린 Hindsight의 LongMemEval-S 94.6%는 Gemini 3.1 Pro가 답한 값이다. 그래서 여기서는 기억만 바꿨다. AMB는 문항마다 각 시스템이 실제로 꺼낸 문맥을 공개한다. 그 문맥과 이 저장소의 16k 원장을 AMB의 LongMemEval 답변 프롬프트(원문 그대로)에 넣어 Claude Haiku 5.5가 답하게 하고, LongMemEval 공식 채점 프롬프트와 Sonnet 5.5로 채점했다. LongMemEval-S 500문항 전부, 2026-12-07.
+
+| | agent-longterm-context | Hindsight | hybrid-search (AMB 기준선) |
+|---|---|---|---|
+| **정확도** | **88.2%** (441/500) | **90.6%** (453/500) | **74.6%** (373/500) |
+| 95% 신뢰구간 | 85.1–90.7 | 87.7–92.9 | 70.6–78.2 |
+| 문항당 문맥 (평균, 글자 수 / 4) | **1.26만 토큰** | 4.64만 토큰 | 2.60만 토큰 |
+| 저장할 때 하는 일 | SQLite 에 넣기만 함. LLM·임베딩 없음 | LLM 추출 | 밀집·희소 임베딩 |
+| 500문항 기록 전체 저장 시간 | **2.0분** (여기서 실측, 노트북 한 대) | 8.4시간 (AMB 공개 실행) | 16.1시간 (AMB 공개 실행) |
+| 문항당 검색 시간 (중앙값) | 34ms (프로세스 안) | 675ms (공개 값, HTTP) | 1,218ms (공개 값) |
+
+- **Hindsight 와의 차이는 통계적으로 유의하지 않다.** 같은 500문항에서 Hindsight 만 맞힌 문항이 31개, 이 기억만 맞힌 문항이 19개다(정확 McNemar p = 0.12). 읽는 모델이 받은 글은 이 기억 쪽이 3.7배 적다.
+- **임베딩 기준선과의 차이는 크고 유의하다.** 이 기억만 맞힌 문항 98개, hybrid-search 만 맞힌 문항 30개(p = 1.3 × 10⁻⁹). 주로 시간 추론(93.7% 대 44.9%)과 정보 갱신(98.6% 대 70.8%)에서 갈렸다.
+- **Hindsight 가 앞선 곳:** 단일 세션 선호(56.7% 대 40.0%, 30문항)와 단일 세션 어시스턴트 발화(98.2% 대 92.9%). Hindsight 가 뽑은 사실은 어시스턴트가 한 말과 사용자의 취향을 요약해 두지만, 원장은 어시스턴트 쪽 발화를 검색에 걸린 부분만 보여 준다.
+
+주의할 점. Hindsight 자체 실행에서는 Gemini 가 Hindsight 회상 응답의 JSON 을 읽었고, 여기서는 AMB 가 저장한 `context` 문자열을 읽는다. 담긴 사실은 같고 배치가 다르다. 세 기억 모두 AMB 가 쓴 질문 날짜(UTC 자정)를 썼다. 저장·검색 시간은 같은 기계에서 잰 값이 아니다. AMB 의 범용 프롬프트 대신 이 저장소의 답변 규칙을 쓰면 같은 원장이 92.6%를 낸다(위 결과). 모든 답은 [bench/longmemeval/results/](bench/longmemeval/results/)에, 방법은 [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory)에 있다.
+
+### 설계 비교
 
 [Hindsight](https://github.com/vectorize-io/hindsight)는 MIT 라이선스의 공개 에이전트 기억 시스템이다. 아래 Hindsight 열은 공개 문서 요약을 기준으로 적었으며, 이 저장소가 직접 검증한 것이 아니다.
 

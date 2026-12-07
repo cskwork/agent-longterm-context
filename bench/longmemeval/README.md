@@ -81,6 +81,37 @@ These came from earlier builds of the code. They are kept to show where the scor
 | [s500-excerpts-haiku-5-5.jsonl](results/dev/s500-excerpts-haiku-5-5.jsonl) | ranked search + auto-recall, hits shown as excerpts | Haiku 5.5 | S, 500 | 84.2% |
 | [s500-ledger-haiku-5-5.jsonl](results/dev/s500-ledger-haiku-5-5.jsonl) | first build of the ledger, 16k, no rules | Haiku 5.5 | S, 500 | 90.0% |
 
+## Same reader, different memory
+
+[swap.mjs](swap.mjs) compares memory systems with everything but the memory held fixed. The [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark) (AMB) publishes one result file per system and dataset (`outputs/longmemeval/<system>/rag/s.json.gz`) holding, for every question, the context that system retrieved. For each question:
+
+1. **Context.** `--memory alc` stores every turn as a raw event (no LLM) and renders the auto-recall ledger (`--budget`, default 16000). `--memory <AMB file>` takes that system's stored `context`. Both are formatted as AMB's rag mode does (`## Memory N`).
+2. **Prompt.** AMB's LongMemEval answer prompt, copied verbatim, with AMB's `{reasoning, answer}` schema. The question date comes from a reference AMB run (`--reference`) for every memory, so all prompts differ only in the context. AMB's published runs carry the date as midnight UTC; the ledger is computed against that same instant.
+3. **Answer and judge.** `--model` answers (one call, structured output). The `answer` field is scored by the official LongMemEval prompts in [judge.mjs](judge.mjs) with `--judge-model`.
+
+```bash
+node bench/longmemeval/swap.mjs --data longmemeval_s_cleaned.json --reference hindsight-s.json.gz --memory alc --name alc --out runs/swap-alc
+node bench/longmemeval/swap.mjs --data longmemeval_s_cleaned.json --reference hindsight-s.json.gz --memory hindsight-s.json.gz --name hindsight --out runs/swap-hindsight
+node bench/longmemeval/swap.mjs --data longmemeval_s_cleaned.json --reference hindsight-s.json.gz --memory hybrid-search-s.json.gz --name hybrid-search --out runs/swap-hybrid
+node bench/longmemeval/swap-report.mjs runs/swap-alc/results.jsonl runs/swap-hindsight/results.jsonl runs/swap-hybrid/results.jsonl
+```
+
+[swap-report.mjs](swap-report.mjs) prints accuracy by question type, context size, and an exact McNemar test on the questions only one of two runs got right.
+
+Published run, 2026-12-07: answer model `claude-haiku-5-5`, judge `claude-sonnet-5-5`, all 500 LongMemEval-S questions, AMB result files as of that date.
+
+| File in `results/` | Memory | Accuracy | Mean context tokens |
+|---|---|---|---|
+| [swap-s500-alc-haiku-5-5.jsonl](results/swap-s500-alc-haiku-5-5.jsonl) | this repository, 16k ledger | 88.2% | 12,618 |
+| [swap-s500-hindsight-haiku-5-5.jsonl](results/swap-s500-hindsight-haiku-5-5.jsonl) | Hindsight (AMB run, published 94.6% with Gemini 3.1 Pro) | 90.6% | 46,399 |
+| [swap-s500-hybrid-search-haiku-5-5.jsonl](results/swap-s500-hybrid-search-haiku-5-5.jsonl) | hybrid-search (AMB run, published 74.0% with Gemini 3.1 Pro) | 74.6% | 25,979 |
+
+Paired: Hindsight alone right 31, this repository alone right 19 (p = 0.12); hybrid-search alone right 30, this repository alone right 98 (p = 1.3 × 10⁻⁹).
+
+Retries. A question whose answer call ended without a structured answer, or whose judge did not start with yes or no, was rerun with the same command. That happened to 13, 1 and 2 answer calls (this repository, Hindsight, hybrid-search; each succeeded on rerun) and to a few judge calls in all three. The result files hold the run that completed.
+
+Not the same as the original runs. In Hindsight's own AMB run, Gemini read the JSON of Hindsight's recall response (`json.dumps(raw)`); this run uses the `context` string AMB stored, the same facts in a different layout. Context tokens are characters / 4 for every memory, as AMB counts them.
+
 ## Retrieval metrics (no LLM)
 
 The question text is the query. All 470 answerable questions of each set.

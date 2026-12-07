@@ -12,6 +12,7 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 ## Why use it
 
+- **Within reach of Hindsight, with a quarter of the context and no LLM to store.** Same reader (Haiku 5.5), same prompt, same judge on all 500 LongMemEval-S questions: 88.2% against Hindsight's 90.6% (not a significant difference, p = 0.12) and 74.6% for an embedding baseline, from 12.6k tokens of context against 46.4k. Storing the 500 haystacks took 2 minutes here; Hindsight's published run took 8.4 hours. [Details](#compared-with-hindsight-and-plain-rag)
 - **Full-history accuracy at a fraction of the cost.** On the same 50 LongMemEval-S questions, Sonnet 5.5 scored 94.0% with this memory and 94.0% with the whole history in its prompt, at $0.086 versus $0.744 per question. Haiku 5.5 scored 94.0% versus 92.0%, at $0.0065 versus $0.254.
 - **Strong with the smallest model.** 92.6% on all 500 questions with Haiku 5.5 (95% CI 90.0–94.6). Reading only the answer sessions, the same model tops out at 94.8%.
 - **Storing is free and instant.** No LLM call and no embedding when a message is saved: about 490 messages go in within 0.36 seconds. Nothing leaves your machine until the model reads the result.
@@ -214,7 +215,28 @@ The CLI adds `alc auto-recall` for the hook. Input formats are in [AGENTS.md](AG
 
 ---
 
-## Compared with plain RAG and Hindsight
+## Compared with Hindsight and plain RAG
+
+### Measured: same reader, different memory
+
+Published accuracies cannot be compared when the answer models differ. Hindsight's 94.6% on LongMemEval-S in the [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark) (AMB) was answered by Gemini 3.1 Pro. So here only the memory changes. AMB publishes, for every question, the exact context each system retrieved. That context, and this repository's 16k ledger, went into AMB's own LongMemEval answer prompt (copied verbatim), were answered by Claude Haiku 5.5, and were scored by the official LongMemEval judge prompts with Sonnet 5.5. All 500 LongMemEval-S questions, 2026-12-07.
+
+| | agent-longterm-context | Hindsight | hybrid-search (AMB baseline) |
+|---|---|---|---|
+| **Accuracy** | **88.2%** (441/500) | **90.6%** (453/500) | **74.6%** (373/500) |
+| 95% confidence interval | 85.1–90.7 | 87.7–92.9 | 70.6–78.2 |
+| Context per question (mean, chars / 4) | **12.6k tokens** | 46.4k tokens | 26.0k tokens |
+| Work done to store | SQLite inserts, no LLM, no embedding | LLM extraction | Dense + sparse embeddings |
+| Time to store all 500 haystacks | **2.0 min** (measured here, one laptop) | 8.4 h (published AMB run) | 16.1 h (published AMB run) |
+| Retrieval per question (median) | 34 ms (in process) | 675 ms (published, over HTTP) | 1,218 ms (published) |
+
+- **Against Hindsight the gap is not statistically significant.** On the same 500 questions Hindsight alone was right on 31 and this memory alone on 19 (exact McNemar p = 0.12). The reader got 3.7 times less text from this memory.
+- **Against the embedding baseline the gap is large and significant:** 98 questions only this memory got right, 30 only hybrid-search did (p = 1.3 × 10⁻⁹), mostly temporal reasoning (93.7% vs 44.9%) and knowledge updates (98.6% vs 70.8%).
+- **Where Hindsight is ahead:** single-session preference (56.7% vs 40.0%, 30 questions) and single-session assistant (98.2% vs 92.9%). Hindsight's extracted facts summarize what the assistant said and what the user likes; the ledger shows the assistant's side only where it matched the search.
+
+Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall response; here the reader gets the `context` string AMB stored, which carries the same facts in a different layout. All three used the question date AMB used (midnight UTC). Store and retrieval times are not from the same machine. With this repository's own answer rules instead of AMB's generic prompt, the same ledger scores 92.6% (see above). Every answer is in [bench/longmemeval/results/](bench/longmemeval/results/), and the method in [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory).
+
+### Design
 
 [Hindsight](https://github.com/vectorize-io/hindsight) is an open-source (MIT) agent memory system. The Hindsight column below summarizes its public docs; this repository has not verified it.
 
