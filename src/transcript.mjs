@@ -17,7 +17,7 @@ import { LIMITS } from './store.mjs';
 /** 도구 실행 요약에서 대상(명령·경로 등)을 보여 주는 글자 수 */
 export const ACTION_TARGET_CAP = 100;
 /** 도구 입력에서 대상으로 쓸 키(앞쪽이 우선) */
-const TARGET_KEYS = ['command', 'cmd', 'file_path', 'path', 'pattern', 'url', 'query', 'skill', 'description', 'prompt'];
+const TARGET_KEYS = ['command', 'cmd', 'file_path', 'path', 'pattern', 'url', 'query', 'question', 'skill', 'description', 'prompt'];
 /** 사용자 발화로 넣지 않는 주입 글(시스템이 만든 것) */
 const INJECTED_PREFIXES = ['<local-command-caveat>', '<local-command-stdout>', '# AGENTS.md instructions', '<environment_context>', '<user_instructions>', '<turn_aborted>', '[Request interrupted'];
 
@@ -53,6 +53,9 @@ export function actionLine(tool, input) {
   } else if (typeof input === 'string') {
     target = input.trim().split('\n')[0];
   }
+  // 사용자에게 묻는 도구(request_user_input 등)는 질문 제목이 곧 내용이다
+  const qs = input && typeof input === 'object' ? /** @type {any} */ (input).questions : undefined;
+  if (!target && Array.isArray(qs)) target = qs.map((q) => (typeof q === 'string' ? q : q?.title ?? q?.question ?? '')).filter(Boolean).join(' / ');
   if (target.length > ACTION_TARGET_CAP) target = `${target.slice(0, ACTION_TARGET_CAP)}…`;
   return target ? `${tool} ${target}` : tool;
 }
@@ -118,13 +121,24 @@ export function codexExecLine(code) {
   return actionLine('exec', code);
 }
 
+/** 파일 전체의 response_item 사용자 발화(정리한 본문) 집합 @param {any[]} recs */
+export function codexItemUsers(recs) {
+  const set = new Set();
+  for (const r of recs) {
+    const p = r?.payload;
+    if (r?.type === 'response_item' && p?.type === 'message' && p.role === 'user') set.add(cleanUserText(textOf(p.content, ['input_text', 'text'])));
+  }
+  return set;
+}
+
 /**
- * Codex rollout 줄들 → 발화. 사용자·에이전트 발화와 도구 호출은 모델 입출력 기록(response_item)에서만 읽는다.
- * 완료 이벤트(event_msg item_completed)는 같은 일을 다른 시각·다른 모양으로 한 번 더 남기고, 사용자 발화는 일부만 남겨
- * (실측 40개 파일: response_item 사용자 발화 155건, UserMessage 이벤트 30건) 두 출처를 섞으면 겹치거나 빠진다.
- * @param {any[]} recs @returns {{session: string|null, turns: Turn[]}}
+ * Codex rollout 줄들 → 발화. 사용자·에이전트 발화와 도구 호출은 모델 입출력 기록(response_item)에서 읽는다.
+ * 완료 이벤트(event_msg item_completed)는 같은 일을 다른 시각·모양으로 한 번 더 남기므로 쓰지 않는다. 예외로 사용자 발화
+ * 이벤트(UserMessage)는 같은 본문의 response_item 이 파일 어디에도 없을 때만 넣는다(실측 55건 중 1건, codex review 요청).
+ * @param {any[]} recs @param {Set<string>} [itemUsers] 파일 전체의 response_item 사용자 발화(새 줄만 넘길 때 필요)
+ * @returns {{session: string|null, turns: Turn[]}}
  */
-export function parseCodex(recs) {
+export function parseCodex(recs, itemUsers = codexItemUsers(recs)) {
   /** @type {Turn[]} */
   const turns = [];
   let session = null;
@@ -134,6 +148,11 @@ export function parseCodex(recs) {
     const ts = r.timestamp;
     if (r.type === 'session_meta') {
       session ??= typeof p.id === 'string' ? p.id : null;
+      continue;
+    }
+    if (r.type === 'event_msg' && p.type === 'item_completed' && p.item?.type === 'UserMessage') {
+      const t = cleanUserText(textOf(p.item.content, ['text', 'Text', 'input_text']));
+      if (t && !itemUsers.has(t)) turns.push({ role: 'user', text: t, ts });
       continue;
     }
     if (r.type !== 'response_item') continue;
@@ -203,9 +222,9 @@ export function importTranscript(store, { home, file, format, sessionId }) {
   // 마지막 조각은 줄바꿈으로 끝나면 빈 문자열이고, 아니면 아직 쓰는 중인 줄이다: 어느 쪽이든 다음에 읽는다
   const complete = parts.length - 1;
   const cursor = readCursor(cfile);
-  // 파일이 줄었거나 다른 파일로 바뀌었으면(첫 줄이 다름) 처음부터 읽는다. 겹침은 저장소가 거른다.
-  const head = crypto.createHash('sha1').update(parts[0] ?? '').digest('hex');
-  const start = cursor && cursor.lines <= complete && cursor.head === head ? cursor.lines : 0;
+  // 이미 읽은 구간이 바뀌었으면(파일 교체·재작성) 처음부터 읽는다. 겹침은 저장소가 거른다.
+  const prefixHash = (n) => crypto.createHash('sha1').update(parts.slice(0, n).join('\n')).digest('hex');
+  const start = cursor && cursor.lines <= complete && cursor.prefix === prefixHash(cursor.lines) ? cursor.lines : 0;
   const all = parts.slice(0, complete).map((l) => {
     try {
       return l.trim() ? JSON.parse(l) : null;
@@ -216,7 +235,7 @@ export function importTranscript(store, { home, file, format, sessionId }) {
   const fmt = format ?? detectFormat(all.slice(0, 50));
   // 세션 id·Codex 이벤트 사용 여부는 파일 전체로 정하고, 넣는 것은 새 줄만
   const whole = fmt === 'codex' ? parseCodex(all.slice(0, 50)) : parseClaude(all);
-  const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)]) : parseClaude(all.slice(start));
+  const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)], codexItemUsers(all)) : parseClaude(all.slice(start));
   const id = sessionId ?? whole.session ?? fresh.session;
   const session = id ? `conversation:${id}`.slice(0, LIMITS.session) : null;
   const rows = [];
@@ -233,6 +252,6 @@ export function importTranscript(store, { home, file, format, sessionId }) {
     }
   }
   const r = store.importEventsOnce(rows);
-  writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, head, session, format: fmt });
+  writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, prefix: prefixHash(complete), session, format: fmt });
   return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad };
 }

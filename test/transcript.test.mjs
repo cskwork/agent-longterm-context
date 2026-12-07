@@ -136,6 +136,15 @@ test('importTranscript: Codex 는 완료 이벤트가 다른 시각·모양으�
   assert.deepEqual(rows, ['user:로그 확인해 줘', 'tool:exec tail app.log', 'tool:send_message', 'user:이벤트 없이 남은 질문']);
 });
 
+test('parseCodex: response_item 에 없는 사용자 이벤트와 질문 도구의 질문 제목은 남긴다', () => {
+  const ts = '2026-12-01T00:00:01Z';
+  const { turns } = parseCodex([
+    { type: 'event_msg', timestamp: ts, payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: 'Review the current code changes' }] } } },
+    { type: 'response_item', timestamp: ts, payload: { type: 'function_call', name: 'request_user_input_async', arguments: '{"questions":[{"title":"테스트 단언을 고칠까요?","options":["예","아니요"]}]}' } },
+  ]);
+  assert.deepEqual(turns.map((t) => [t.role, t.text]), [['user', 'Review the current code changes'], ['tool', 'request_user_input_async 테스트 단언을 고칠까요?']]);
+});
+
 test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면 처음부터 다시 읽는다', (t) => {
   const home = tmpHome(t);
   const file = path.join(home, 'session.jsonl');
@@ -146,6 +155,10 @@ test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면
   const other = claudeLines.slice(0, 3).map((r, i) => ({ ...r, sessionId: 's9', timestamp: `2026-12-02T00:00:0${i}Z` }));
   fs.writeFileSync(file, jsonl(other));
   assert.equal(importTranscript(store, { home, file }).added, 3);
+  // 첫 줄과 줄 수가 같아도 읽은 구간이 바뀌면 다시 읽는다
+  const edited = [other[0], other[1], { ...other[2], message: { content: [{ type: 'text', text: '바뀐 답' }] } }];
+  fs.writeFileSync(file, jsonl(edited));
+  assert.equal(importTranscript(store, { home, file }).added, 1);
 });
 
 test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로가 이긴다', (t) => {
