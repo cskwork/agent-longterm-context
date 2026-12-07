@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { bankFile, resolveHome, validateName } from '../src/paths.mjs';
 import { validate } from '../src/schema.mjs';
 import { ROOT, tmpHome } from './helpers.mjs';
+import { Store } from '../src/store.mjs';
 
 function alc(home, args, input, extra = {}) {
   const env = { ...process.env, ALC_HOME: home };
@@ -15,6 +16,23 @@ function alc(home, args, input, extra = {}) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
+
+test('auto-recall: 기계 알림은 훅과 --prompt 모두 저장·출력하지 않는다', (t) => {
+  const home = tmpHome(t);
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'user', '--text', 'smoker']).code, 0);
+  const prompt = ' \n<task-notification>smoker completed</task-notification> \n';
+  for (const direct of [false, true]) {
+    const args = ['auto-recall', '--bank', 'h', '--log', ...(direct ? ['--prompt', prompt] : [])];
+    const r = alc(home, args, direct ? undefined : JSON.stringify({ prompt, session_id: 'background' }));
+    assert.deepEqual(r, { code: 0, out: '', err: '' });
+  }
+  const s = new Store({ file: bankFile(home, 'h'), bank: 'h' });
+  try {
+    assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM events').get().n, 1);
+  } finally {
+    s.close();
+  }
+});
 
 test('doctor 통과', (t) => {
   const r = alc(tmpHome(t), ['doctor']);

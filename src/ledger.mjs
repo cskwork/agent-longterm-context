@@ -4,7 +4,7 @@
 // 그래서 세션 단위로 보여 준다.
 //   - 사용자 발화는 그 세션 것을 전부, 원문 그대로 싣는다. 사용자가 직접 한 말이 가장 믿을 근거이고(확정/추론 구분과 같은 원리),
 //     분량은 전체의 일부다(같은 데이터에서 정답 발화의 94% 가 사용자 발화, 글자 수로는 전체의 13%).
-//   - 에이전트·도구 발화는 검색에 걸린 것만, 검색어가 가장 많이 모인 대목만 싣는다.
+//   - 에이전트·도구 발화는 검색에 걸린 것만 싣는다. 전체 상위권의 사용자 외 최상위 발화 하나는 전문(상한까지), 짧은 답도 전문, 나머지는 검색어가 가장 많이 모인 대목이다.
 //   - 세션은 날짜순으로 놓고 "기준 시각으로부터 며칠 전"을 적는다. 날짜 계산을 모델에게 맡기지 않는다.
 //   - 예산에 못 실은 세션은 숨기지 않고 끝에 적는다. 무엇이 빠졌는지 알아야 모델이 더 찾는다.
 
@@ -15,6 +15,12 @@ import { estimateTokens } from './tokens.mjs';
 export const USER_CAP = 600;
 /** 에이전트 일치 발화에서 보여 주는 대목 길이(기본). 순위가 높은 일치는 AGENT_WINDOW_TIERS 만큼 더 길게 보여 준다. */
 export const AGENT_WINDOW = 300;
+/** 전체 상위권의 사용자 외 최상위 발화에 대해 전문을 보여 주는 글자 수 상한 */
+export const AGENT_FULL_CAP = 12000;
+/** 전문 후보의 전체 순위 상한(미포함) */
+export const AGENT_FULL_TOP = 3;
+/** 짧은 답을 전문으로 보여 주는 구간 길이 배수 */
+export const AGENT_SHORT_RATIO = 1.5;
 /** [전체 순위 상한, 대목 길이]: 순위가 높을수록 답이 들어 있을 가능성이 크므로 길게 */
 export const AGENT_WINDOW_TIERS = [[3, 1500], [10, 600]];
 /** 한 세션에서 싣는 에이전트 일치 발화 수. 순위가 AGENT_WINDOW_TIERS 안에 드는 일치는 이 제한과 무관하게 싣는다. */
@@ -88,6 +94,10 @@ export function packLedger({ sessions, terms, budget, now, userCap = USER_CAP, a
   const room = budget - tokens(footer(sessions.length, 0, sessions));
   const perSession = Math.floor(room * SESSION_SHARE);
   const topRank = Math.max(0, ...agentTiers.map(([top]) => top));
+  const topAgentHit = sessions.flatMap((s) => s.hits)
+    .filter((h) => h.role !== 'user')
+    .reduce((best, h) => !best || h.rank < best.rank ? h : best, null);
+  const fullAgentId = topAgentHit && topAgentHit.rank < AGENT_FULL_TOP ? topAgentHit.id : null;
   /** @type {{s: SessionHit, lines: string[], first: number}[]} */
   const blocks = [];
   /** @type {SessionHit[]} */
@@ -103,8 +113,11 @@ export function packLedger({ sessions, terms, budget, now, userCap = USER_CAP, a
     /** @param {Ev} e */
     const line = (e) => {
       const hit = hitIds.has(e.id);
-      const width = e.role === 'user' ? userCap : windowFor(e.id);
-      const body = hit ? bestWindow(e.text, terms, width) : cap(e.text, width);
+      const topAgent = e.role !== 'user' && e.id === fullAgentId;
+      const window = windowFor(e.id);
+      const shortAgent = e.role !== 'user' && flat(e.text).length <= window * AGENT_SHORT_RATIO;
+      const width = e.role === 'user' ? userCap : topAgent ? AGENT_FULL_CAP : shortAgent ? flat(e.text).length : window;
+      const body = hit && !topAgent && !shortAgent ? bestWindow(e.text, terms, width) : cap(e.text, width);
       // 잘렸으면 전체 길이를 적는다: 얼마나 가려졌는지 알아야 펼칠지 판단한다
       const full = flat(e.text).length;
       return `${hit ? '▶' : '-'} ev#${e.id} ${e.role}${full > width ? ` [${full}자 중 일부]` : ''}: ${body}`;

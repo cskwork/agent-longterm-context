@@ -1,7 +1,7 @@
 // 사용자 원장: 회상 결과를 세션별·날짜순으로 보여 주는 방식
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bestWindow, dateLabel, daysBefore, packLedger } from '../src/ledger.mjs';
+import { AGENT_FULL_CAP, bestWindow, dateLabel, daysBefore, packLedger } from '../src/ledger.mjs';
 import { estimateTokens } from '../src/tokens.mjs';
 import { renderRecall } from '../src/tools.mjs';
 import { manualClock, memStore } from './helpers.mjs';
@@ -14,6 +14,58 @@ const filler = (n, word = 'lorem') => Array.from({ length: n }, () => word).join
 
 /** 세션 하나를 가져온다 @returns {number[]} 원문 id */
 const session = (store, id, ts, turns) => store.importEvents(turns.map(([role, text]) => ({ ts, role, session: id, text })));
+
+test('원장: 전체 1위 답변은 긴 목록 끝까지, 다른 답변은 일치 구간만 표시한다', (t) => {
+  const s = memStore(t, manualClock(NOW));
+  const list = Array.from({ length: 100 }, (_, i) => `${i + 1}. paprika suggestion ${filler(5)}`).join('\n');
+  session(s, 'list', NOW, [['agent', list]]);
+  const r = s.recall({ query: 'paprika' });
+  assert.equal(r.events[0].role, 'agent');
+  const text = renderRecall(r, 'raw', 4000, s);
+  assert.ok(text.includes(list.replace(/\s+/g, ' ')), '전체 목록을 싣는다');
+  assert.doesNotMatch(text, /자 중 일부/);
+  const lower = { ...r.sessions[0], hits: [{ ...r.sessions[0].hits[0], rank: 3 }] };
+  const excerpt = packLedger({ sessions: [lower], terms: r.terms, budget: 4000, now: NOW }).lines.join('\n');
+  assert.match(excerpt, /자 중 일부/);
+  assert.doesNotMatch(excerpt, /100\. paprika/);
+});
+
+test('원장: 전체 1위의 전문 상한·길이 표시·예산 생략은 사용자 외 역할 모두에 적용된다', () => {
+  for (const role of ['agent', 'tool', 'system', 'note']) {
+    for (const length of [AGENT_FULL_CAP, AGENT_FULL_CAP + 1]) {
+      const body = 'x'.repeat(length - 6) + 'needle';
+      const event = { id: 1, ts: NOW, role, session: null, text: body, rank: 0 };
+      const sessions = [{ session: null, ts: NOW, hits: [event], turns: [event] }];
+      const out = packLedger({ sessions, terms: ['needle'], budget: 5000, now: NOW });
+      assert.equal(out.shown, 1);
+      const line = out.lines[0];
+      assert.ok(line.endsWith(body.slice(0, AGENT_FULL_CAP) + (length > AGENT_FULL_CAP ? '…' : '')));
+      assert.equal(line.includes(`[${length}자 중 일부]`), length > AGENT_FULL_CAP);
+      assert.ok(out.usedTokens <= 5000);
+      const small = packLedger({ sessions, terms: ['needle'], budget: 500, now: NOW });
+      assert.equal(small.shown, 0);
+      assert.equal(small.omitted, 1);
+      assert.ok(small.usedTokens <= 500);
+      assert.doesNotMatch(small.lines.join('\n'), /ev#1/);
+    }
+  }
+});
+
+test('원장: 사용자 1위는 기존 상한을 유지하고 모든 세션에서 사용자 외 최상위 답 하나를 전문으로 표시한다', () => {
+  const user = { id: 1, ts: NOW, role: 'user', session: 'first', text: `needle ${filler(500)}`, rank: 0 };
+  const agent = { ...user, id: 2, role: 'agent', session: 'second', rank: 1 };
+  const other = { ...agent, id: 3, session: 'third', rank: 2 };
+  const sessions = [other, user, agent].map((e) => ({ session: e.session, ts: NOW, hits: [e], turns: [e] }));
+  const out = packLedger({ sessions, terms: ['needle'], budget: 4000, now: NOW });
+  const answer = out.lines.find((l) => l.includes('ev#2'));
+  assert.ok(answer.endsWith(agent.text));
+  assert.doesNotMatch(answer, /자 중 일부/);
+  for (const e of [user, other]) {
+    const line = out.lines.find((l) => l.includes(`ev#${e.id}`));
+    assert.match(line, /자 중 일부/);
+    assert.equal(line.split(': ')[1].length, (e.role === 'user' ? 600 : 1500) + 1);
+  }
+});
 
 test('bestWindow: 첫 일치가 아니라 검색어가 가장 많이 모인 대목을 고른다', () => {
   const text = `The smoker was on sale. ${filler(200)} I bought the smoker on Tuesday for grilling ribs. ${filler(200)}`;
@@ -72,7 +124,7 @@ test('원장: 세션 없는 원문은 머리줄 없이 한 줄, 날짜는 줄 �
   const text = renderRecall(s.recall({ query: 'smoker' }), 'raw', 4000, s);
   assert.match(text, /▶ ev#1 user \[2023-05-28\(일\) 09:00 · 2일 전\]: I bought a smoker/);
   s.log({ role: 'agent', text: `smoker ${filler(400)}` });
-  assert.match(renderRecall(s.recall({ query: 'smoker' }), 'raw', 4000, s), /▶ ev#2 agent \[2023-05-30\(화\) 09:00 · 오늘\] \[\d+자 중 일부\]: smoker/);
+  assert.match(renderRecall(s.recall({ query: 'smoker' }), 'raw', 4000, s), /▶ ev#2 agent \[2023-05-30\(화\) 09:00 · 오늘\]: smoker/);
   assert.doesNotMatch(text, /###/);
 });
 
@@ -132,4 +184,25 @@ test('원장: 순위가 높은 에이전트 일치는 세션당 제한에 밀리
   const text = packLedger({ sessions: [{ session: 'r', ts, hits, turns }], terms: ['paprika'], budget: 4000, now: NOW }).lines.join('\n');
   assert.match(text, /▶ ev#6 agent: paprika fact 4/, '전체 순위 10 안이면 싣는다');
   assert.equal((text.match(/▶ ev#\d+ agent/g) ?? []).length, 3, '세션당 2건 + 순위 높은 1건');
+});
+
+
+test('원장: 짧은 답은 공백 정리 후 구간 배수 경계까지 전문이고 경계 밖은 발췌한다', () => {
+  for (const [rank, width] of [[2, 1500], [3, 600], [10, 300]]) {
+    for (const length of [width + 1, width * 1.5, width * 1.5 + 1]) {
+      const body = 'needle ' + 'x'.repeat(length - 11) + 'tail';
+      const first = { id: 1, ts: NOW, role: 'agent', session: null, text: 'needle', rank: 0 };
+      const answer = { ...first, id: 2, rank, text: body.replace(' ', ' \n  ') };
+      const sessions = [answer, first].map((e) => ({ session: null, ts: NOW, hits: [e], turns: [e] }));
+      const out = packLedger({ sessions, terms: ['needle'], budget: 5000, now: NOW });
+      const line = out.lines.find((l) => l.includes('ev#2'));
+      if (length <= width * 1.5) {
+        assert.ok(line.endsWith(body));
+        assert.doesNotMatch(line, /자 중 일부|…/);
+      } else {
+        assert.match(line, /자 중 일부/);
+        assert.ok(!line.includes('tail'));
+      }
+    }
+  }
 });

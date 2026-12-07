@@ -153,6 +153,8 @@ async function autoRecall(args) {
     prompt = hook.prompt;
     session = hook.session_id;
   }
+  const { isMachinePrompt } = await import('../src/machine-prompts.mjs');
+  if (isMachinePrompt(prompt)) return 0;
   const { rankTerms } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget } = await import('../src/tokens.mjs');

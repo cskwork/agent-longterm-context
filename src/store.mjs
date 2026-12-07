@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
+import { isMachinePrompt } from './machine-prompts.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { countMatches, ftsPhrase, hasHangul, likePattern, rankTerms, rrf, usesTrigram } from './search.mjs';
 
@@ -882,7 +883,7 @@ export class Store {
     }
     const bySession = this.db.prepare('SELECT * FROM events WHERE session = ? ORDER BY id');
     return [...groups.values()].map((g) => {
-      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain);
+      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text));
       return { session: g.session, ts: turns[0].ts, hits: g.hits, turns };
     });
   }
@@ -947,7 +948,7 @@ export class Store {
     const bmRank = new Map(bm.map((id, r) => [id, r]));
     const rows = [...ids]
       .map((id) => plain(get.get(id)))
-      .filter((e) => (s === null || e.ts >= s) && (u === null || e.ts <= u));
+      .filter((e) => !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u));
 
     // 커버리지: 후보가 포함한 검색어의 희소성(IDF) 합. 한글·영어 낱말을 같은 기준으로 센다.
     // 영어는 낱말 색인(어간 일치)으로, 한글은 부분 문자열(조사 무관)로 포함 여부를 본다.

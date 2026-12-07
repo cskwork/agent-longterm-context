@@ -7,6 +7,7 @@ import { validate } from './schema.mjs';
 import { CERTAINTIES, KINDS, LIMITS, MAIN, RELS, ROLES, Store } from './store.mjs';
 import { compose, checkBudget, estimateTokens, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 import { packLedger } from './ledger.mjs';
+import { isMachinePrompt } from './machine-prompts.mjs';
 
 export const DEFAULT_STATE_BUDGET = 1500;
 export const DEFAULT_RECALL_BUDGET = 1500;
@@ -191,7 +192,7 @@ export function renderRecall(r, depth, limit, store) {
   const probeLines = r.probes.flatMap((p) => [
     `- p#${p.id} 질문: ${preview(p.question, 200)}${p.note ? ` / 메모: ${preview(p.note, 160)}` : ''}`,
     ...p.items.map((it) => `  → #${it.id} [${it.kind}·${it.status}${it.heads.length ? `→${it.heads.map((h) => `#${h}`).join(',')}` : ''}] ${flat(it.subject)}: ${preview(it.body, 160)}`),
-    ...p.events.map((e) => `  → ev#${e.id} ${preview(e.text, 200)}`),
+    ...p.events.filter((e) => !isMachinePrompt(e.text)).map((e) => `  → ev#${e.id} ${preview(e.text, 200)}`),
     ...(p.items.length + p.events.length === 0 ? ['  → (아직 답을 못 찾음)'] : []),
   ]);
   const historyLines = [];
@@ -210,7 +211,8 @@ export function renderRecall(r, depth, limit, store) {
       for (const ev of it.sources ?? []) {
         if (shown.has(ev)) continue;
         shown.add(ev);
-        sourceLines.push(`${eventLine(store.event(ev), r.terms)} (#${it.id} 의 출처)`);
+        const event = store.event(ev);
+        if (!isMachinePrompt(event.text)) sourceLines.push(`${eventLine(event, r.terms)} (#${it.id} 의 출처)`);
       }
     }
   }
@@ -226,7 +228,7 @@ export function renderRecall(r, depth, limit, store) {
   // 원문은 세션 원장으로: 상태 쪽이 쓰고 남은 예산을 모두 준다(상태 쪽은 많아도 절반까지).
   const hasState = sections.some((x) => x.lines.length > 0);
   const head = hasState ? compose({ header, budget: Math.max(MIN_BUDGET, Math.floor(limit / 2)), footerHint, sections }) : { text: header.join('\n'), usedTokens: estimateTokens(header.join('\n')) };
-  const title = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 사용자 발화는 원문 그대로, 그 밖의 발화는 걸린 대목만. 펼치기: context_read)';
+  const title = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 사용자 발화는 원문 그대로, 그 밖은 전체 상위권의 사용자 외 최상위 발화 하나(상한 적용)와 짧은 답은 전문, 나머지는 걸린 대목. 펼치기: context_read)';
   const prefix = [head.text, '', title].join('\n');
   const ledger = packLedger({ sessions: r.sessions, terms: r.terms, budget: limit - estimateTokens(prefix) - 2, now: store.now() });
   return [prefix, ...ledger.lines].join('\n');

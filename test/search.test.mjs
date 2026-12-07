@@ -3,6 +3,27 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { likePattern, queryTerms, stripJosa } from '../src/search.mjs';
 import { add, manualClock, memStore } from './helpers.mjs';
+import { isMachinePrompt } from '../src/machine-prompts.mjs';
+import { renderRecall } from '../src/tools.mjs';
+
+test('기계 프롬프트 판별은 확인된 접두사만 인식한다', () => {
+  assert.equal(isMachinePrompt(' \n<task-notification>done</task-notification> '), true);
+  for (const text of ['설명: <task-notification>', '<task-notification-extra>', '<other-notification>', '']) {
+    assert.equal(isMachinePrompt(text), false);
+  }
+});
+
+test('recall: 저장된 알림은 순위·같은 세션 원장에서 빠지고 직접 읽기는 유지된다', (t) => {
+  const s = memStore(t);
+  const texts = [' \n<task-notification>smoker</task-notification>', '<task-notification>unrelated</task-notification>', '<task-notification>smoker</task-notification>', 'smoker advice'];
+  s.importEvents(texts.map((text, i) => ({ text, role: i === 2 ? 'tool' : i === 3 ? 'agent' : 'user', session: i === 2 ? undefined : 'shared', ts: '2026-01-01T00:00:00.000Z' })));
+  const r = s.recall({ query: 'smoker', limit: 1 });
+  assert.deepEqual(r.events.map((e) => [e.id, e.rank]), [[4, 0]]);
+  assert.deepEqual(r.sessions.map((g) => g.turns.map((e) => e.id)), [[4]]);
+  assert.doesNotMatch(renderRecall(r, 'raw', 4000, s), /task-notification/);
+  assert.deepEqual(s.read({ ids: [1, 2, 3], around: 0 }).map((e) => e.text), texts.slice(0, 3));
+  assert.equal(s.recall({ query: 'unrelated' }).events.length, 0);
+});
 
 function seeded(t, clock) {
   const s = memStore(t, clock);

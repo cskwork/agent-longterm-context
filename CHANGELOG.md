@@ -4,6 +4,14 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 ## [Unreleased]
 
+### Fixed
+
+- Skip task notifications when logging and recalling auto-recall prompts, and exclude previously stored notifications from recall output without deleting raw history.
+
+### Changed
+
+- 원장 전체의 사용자 외 최상위 사건이 전체 상위권에 들면 상한까지 전문을 표시한다. 정해진 구간 길이에 비해 짧은 답도 잘림 표시 없이 전문을 표시하며 기존 예산 규칙은 유지한다.
+
 ### Added
 
 - **Same-reader comparison with other memory systems.** [bench/longmemeval/swap.mjs](bench/longmemeval/swap.mjs) answers with a fixed model, AMB's prompt, and the official judge, changing only the memory: this repository's ledger, or the context another system retrieved in its published [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark) run. [swap-report.mjs](bench/longmemeval/swap-report.mjs) adds a paired McNemar test.
