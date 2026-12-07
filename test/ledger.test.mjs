@@ -206,3 +206,14 @@ test('원장: 짧은 답은 공백 정리 후 구간 배수 경계까지 전문�
     }
   }
 });
+
+test('recall until: 세션을 펼칠 때도 기준 시각 뒤 발화는 싣지 않는다', (t) => {
+  const s = memStore(t, () => '2026-12-07T00:00:00.000Z');
+  s.importEvents([
+    { role: 'user', text: '캐시 만료 시간 정해 줘', ts: '2026-12-01T00:00:00Z', session: 's' },
+    { role: 'user', text: '나중에 정한 값은 600초', ts: '2026-12-03T00:00:00Z', session: 's' },
+  ]);
+  const text = renderRecall(s.recall({ query: '캐시 만료', until: '2026-12-02T00:00:00Z' }), 'raw', 4000, s);
+  assert.match(text, /캐시 만료 시간/);
+  assert.doesNotMatch(text, /600초/);
+});

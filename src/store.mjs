@@ -863,17 +863,17 @@ export class Store {
     // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
     const found = this.search({ query, since, until, limit: SESSION_POOL }).events.map((e, rank) => ({ ...e, rank }));
-    const sessions = this.#groupSessions(found);
+    const sessions = this.#groupSessions(found, s, u);
 
     return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: found.slice(0, limit), sessions };
   }
 
   /**
    * 순위순 원문을 세션별로 묶는다(세션 순서 = 첫 적중 순). 각 세션에 그 세션의 발화 전부(id 순)를 붙인다.
-   * 세션이 없는 원문은 한 건이 한 묶음이다.
-   * @param {any[]} hits
+   * 세션이 없는 원문은 한 건이 한 묶음이다. since/until 이 있으면 펼친 발화도 그 범위 안만(범위 밖 발화가 새지 않게).
+   * @param {any[]} hits @param {string|null} [since] @param {string|null} [until]
    */
-  #groupSessions(hits) {
+  #groupSessions(hits, since = null, until = null) {
     const groups = new Map();
     for (const e of hits) {
       const key = e.session === null ? `ev:${e.id}` : `s:${e.session}`;
@@ -883,7 +883,7 @@ export class Store {
     }
     const bySession = this.db.prepare('SELECT * FROM events WHERE session = ? ORDER BY id');
     return [...groups.values()].map((g) => {
-      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text));
+      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
       return { session: g.session, ts: turns[0].ts, hits: g.hits, turns };
     });
   }
