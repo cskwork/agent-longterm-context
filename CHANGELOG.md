@@ -2,13 +2,20 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
-## [Unreleased]
+## [0.4.0] — 2026-12-08
 
 Global setup and moving off Hindsight. Details and numbers: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
 
+### Changed
+
+- **Auto-recall works the way the Hindsight hook does.** The first prompt of a session gets the recalled context. Later prompts in the same session get only a one-line `<memory reminder>` to use `context_recall` / `context_read`. A prompt with no match leaves no marker, so the next prompt tries again. Calls without a session name (the benchmarks) still recall every time. To get the 0.3.0 behaviour back, set `recall.firstPromptOnly: false` or pass `--every-prompt`.
+- Why: replaying 28 real sessions, per-prompt recall would add a median 25,283 characters to 98.1% of later prompts. A Sonnet judge rated that extra context needed for 1 of 120 sampled later prompts, helpful for 26, and irrelevant for 93.
+
 ### Added
 
-- **`recall.firstPromptOnly`** (config) and `auto-recall --first-prompt-only` / `--session`. Recall is attached once per session, then skipped. On 2,447 real prompts, 98.6% matched something, and per-prompt recall at budget 4000 piled up 844k characters in the top 10% of sessions; first-prompt-only keeps it at about 13k per session.
+- **`recall.reminder`** (config, default `true`) and `auto-recall --no-reminder`: the one-line reminder on later prompts.
+- **Bench `bench/migrated-history/session_recall_extract.mjs` + `judge_session_recall.py`**: what first-prompt-only recall leaves out, judged per prompt.
+- **`recall.firstPromptOnly`** (config, default `true`) and `auto-recall --first-prompt-only` / `--every-prompt` / `--session`. Recall is attached once per session, then skipped. On 2,447 real prompts, 98.6% matched something, and per-prompt recall at budget 4000 piled up 844k characters in the top 10% of sessions; first-prompt-only keeps it at about 13k per session.
 - **Global setup is the default** in [AGENTS.md](AGENTS.md): home folder mapped to one bank, user-scope MCP, user-level Claude Code and Codex hooks. Project-only setup is the alternative.
 - **`integrations/hermes/alc`**: a Hermes memory provider (prefetch recall, turn logging, `alc_recall`/`alc_read`/`alc_remember`/`alc_state` tools).
 - **`integrations/pi/alc-memory.ts`**: a Pi extension (recall as a hidden message before a run, turn logging after it).

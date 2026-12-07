@@ -35,8 +35,10 @@ const HELP = `alc — agent-longterm-context CLI
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
         [--ledger session|hits] [--exclude-roles tool] [--hook-json] [--min-weight n]: 원장 방식, 후보에서 뺄 역할, Codex 용 JSON 출력,
         약한 일치 거르기(가장 잘 맞은 원문의 드문 낱말 가중치 합이 n 미만이면 붙이지 않음. 상태 항목·probe 가 걸리면 거르지 않는다).
-        [--session s] [--first-prompt-only]: 세션 이름(훅 JSON 의 session_id 대신), 세션마다 처음 붙인 한 번만 회상(이후 프롬프트는 건너뜀).
-        뱅크·예산·원장·firstPromptOnly 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
+        [--session s]: 세션 이름(훅 JSON 의 session_id 대신). 기본은 세션마다 처음 붙인 한 번만 회상한다(firstPromptOnly).
+        그 뒤 프롬프트에는 기억 도구를 쓰라는 한 줄 안내만 붙인다(reminder). 세션 이름이 없으면 매번 회상한다.
+        [--every-prompt]: 매 프롬프트 회상(firstPromptOnly 끄기). [--first-prompt-only]: 설정과 관계없이 켜기. [--no-reminder]: 한 줄 안내 끄기.
+        뱅크·예산·원장·firstPromptOnly·reminder 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
         대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
         사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
@@ -76,7 +78,7 @@ const SPECS = {
   recall: { since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' } },
   'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   migrate: { apply: { type: 'boolean' }, 'include-automated': { type: 'boolean' }, map: { type: 'string', multiple: true }, 'hindsight-url': { type: 'string' }, 'hindsight-file': { type: 'string' }, 'claude-dir': { type: 'string' }, 'codex-dir': { type: 'string' } },
@@ -183,6 +185,8 @@ function telemetry({ home, config }, name, rec) {
 }
 
 /** 자동 회상 (UserPromptSubmit 훅). 출력이 그대로 모델 맥락에 붙는다. @param {string[]} args */
+const REMINDER = (bank) => `Past context for this session was attached at its first prompt (bank=${bank}). For earlier decisions, reasons, or work that is not in this conversation, call context_recall, then context_read on the hits (Hermes: alc_recall, alc_read).`;
+
 async function autoRecall(args) {
   const t0 = performance.now();
   const c0 = process.cpuUsage();
@@ -224,8 +228,10 @@ async function autoRecall(args) {
     const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
     if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
     const store = ctx.store(bank);
-    // firstPromptOnly: 세션마다 회상 결과를 처음 붙인 뒤에는 건너뛴다. 긴 세션에서 매 프롬프트 수천 토큰이 쌓이는 것을 막는다.
-    const firstOnly = v['first-prompt-only'] ?? d.firstPromptOnly ?? false;
+    // firstPromptOnly(기본 켬): 세션마다 회상 결과를 처음 붙인 뒤에는 건너뛴다. 긴 세션에서 매 프롬프트 수천 토큰이 쌓이는 것을 막는다.
+    // 건너뛴 프롬프트에는 기억 도구를 쓰라는 한 줄 안내(reminder)만 붙인다. Hindsight 훅과 같은 방식이다.
+    const firstOnly = v['every-prompt'] ? false : v['first-prompt-only'] ?? d.firstPromptOnly ?? true;
+    const reminder = !v['no-reminder'] && (d.reminder ?? true);
     const marker = firstOnly && session ? path.join(ctx.home, 'recalled', bank, crypto.createHash('sha1').update(session).digest('hex')) : null;
     const repeat = marker !== null && fs.existsSync(marker);
     let out = '';
@@ -243,7 +249,8 @@ ${renderRecall(r, 'raw', budget, store, { ledger })}
 `;
       }
     }
-    if (out && marker) {
+    if (repeat && reminder) out = `<memory reminder>${REMINDER(bank)}</memory reminder>\n`;
+    if (out && marker && !repeat) {
       fs.mkdirSync(path.dirname(marker), { recursive: true });
       fs.writeFileSync(marker, '');
     }

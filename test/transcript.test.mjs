@@ -168,7 +168,7 @@ test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로
   assert.equal(bankForCwd(c, '/w/aidt/worktrees/x'), 'aidt');
   assert.equal(bankForCwd(c, '/w/aidt/sub'), 'sub');
   assert.equal(bankForCwd(c, '/w/aidt-other'), null);
-  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, recency: undefined });
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, recency: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
   for (const recall of [{ budget: 0 }, { recency: { halfLifeDays: 30, weight: null } }, { minWeight: 'x' }]) {
@@ -247,15 +247,32 @@ test('auto-recall firstPromptOnly: 세션마다 처음 붙인 한 번만 회상�
   // 일치 없는 첫 프롬프트는 표식을 남기지 않는다: 다음 프롬프트가 첫 회상이 된다
   assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '전혀없는낱말조합', cwd: proj, session_id: 's1' })).stdout, '');
   assert.match(ask('s1').stdout, /aidt-stg/);
-  assert.equal(ask('s1').stdout, '');
+  // 두 번째부터는 회상 대신 한 줄 안내만 붙는다
+  const again = ask('s1').stdout;
+  assert.doesNotMatch(again, /aidt-stg/);
+  assert.match(again, /^<memory reminder>.*bank=proj.*context_recall.*<\/memory reminder>\n$/);
   assert.match(ask('s2').stdout, /aidt-stg/);
   // --session 으로 같은 세션을 이어 받고, 세션이 없으면 매번 회상한다
-  assert.equal(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--prompt', '심사계 배포 브랜치?']).stdout, '');
+  assert.match(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--prompt', '심사계 배포 브랜치?']).stdout, /^<memory reminder>/);
+  // --no-reminder 는 안내도 붙이지 않고, --every-prompt 는 매번 회상한다
+  assert.equal(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--no-reminder', '--prompt', '심사계 배포 브랜치?']).stdout, '');
+  assert.match(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--every-prompt', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
   assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
   assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
   // 설정 검증
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { firstPromptOnly: 'yes' } }));
   assert.match(ask('s3').stderr, /firstPromptOnly/);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { reminder: 1 } }));
+  assert.match(ask('s3').stderr, /reminder/);
+  // 기본값: 설정에 없어도 firstPromptOnly·reminder 가 켜져 있다
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' } }));
+  assert.match(ask('s4').stdout, /aidt-stg/);
+  assert.match(ask('s4').stdout, /^<memory reminder>/);
+  // 설정으로 끄기
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { reminder: false } }));
+  assert.equal(ask('s4').stdout, '');
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { firstPromptOnly: false } }));
+  assert.match(ask('s4').stdout, /aidt-stg/);
 });
 
 test('auto-recall --min-weight: 흔한 낱말로만 걸리면 붙이지 않고 계측에 gated 를 남긴다', (t) => {

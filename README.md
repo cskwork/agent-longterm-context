@@ -149,7 +149,7 @@ Then add the auto-recall hook, which is the configuration the benchmark measures
 }
 ```
 
-Every message the user sends is searched first and the ledger is attached, and `--log` stores the message for later sessions. A budget of 4,000 keeps everyday turns cheap; the benchmark used 16,000. [docs/clients.md](docs/clients.md) covers other clients (Codex, Cursor), scopes, and a SessionStart hook that injects the state.
+Every message the user sends is searched first and the ledger is attached, and `--log` stores the message for later sessions. A budget of 4,000 keeps everyday turns cheap; the benchmark used 16,000. [docs/clients.md](docs/clients.md) covers other clients (Codex, Cursor), scopes, and a SessionStart hook that injects the state. Since 0.4.0 the hook recalls once per session (`recall.firstPromptOnly`, default on) and then attaches only a one-line reminder to use `context_recall`, the same way the Hindsight hook works. On 120 later prompts from real sessions, the context that per-prompt recall would add was needed once. Set `"firstPromptOnly": false` in `<ALC_HOME>/config.json` or pass `--every-prompt` to search on every message. Details: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
 
 You can also use it from the CLI only:
 
