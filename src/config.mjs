@@ -14,18 +14,19 @@ import path from 'node:path';
 import { AlcError } from './errors.mjs';
 import { validateName } from './paths.mjs';
 import { ROLES } from './store.mjs';
+import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 
 export const LEDGER_MODES = ['session', 'hits'];
 
 /**
  * @typedef {{budget?: number, ledger?: 'session'|'hits', excludeRoles?: string[], minWeight?: number, recency?: {halfLifeDays: number, weight: number}}} RecallDefaults
- * @typedef {{banks: [string, string][], recall: RecallDefaults, file: string|null}} Config
+ * @typedef {{banks: [string, string][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
  */
 
 /** @param {string} home @returns {Config} */
 export function loadConfig(home) {
   const file = path.join(home, 'config.json');
-  if (!fs.existsSync(file)) return { banks: [], recall: {}, file: null };
+  if (!fs.existsSync(file)) return { banks: [], recall: {}, telemetry: false, file: null };
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -35,21 +36,32 @@ export function loadConfig(home) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new AlcError('CONFIG', `${file}: 최상위는 객체여야 함`);
   const banks = Object.entries(raw.banks ?? {}).map(([dir, bank]) => {
     if (!path.isAbsolute(dir)) throw new AlcError('CONFIG', `${file}: banks 의 경로는 절대 경로여야 함: ${dir}`);
-    return /** @type {[string, string]} */ ([path.resolve(dir), validateName('bank', bank)]);
+    return /** @type {[string, string]} */ ([realDir(dir), validateName('bank', bank)]);
   });
-  return { banks, recall: checkRecall(raw.recall ?? {}, file), file };
+  if (raw.telemetry !== undefined && typeof raw.telemetry !== 'boolean') throw new AlcError('CONFIG', `${file}: telemetry 는 true/false`);
+  return { banks, recall: checkRecall(raw.recall ?? {}, file), telemetry: raw.telemetry === true, file };
+}
+
+/** 심볼릭 링크를 풀어 비교한다(없는 경로는 그대로) @param {string} dir */
+function realDir(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
 }
 
 /** @param {any} r @param {string} file @returns {RecallDefaults} */
 function checkRecall(r, file) {
   if (r === null || typeof r !== 'object' || Array.isArray(r)) throw new AlcError('CONFIG', `${file}: recall 은 객체여야 함`);
-  if (r.budget !== undefined && !Number.isInteger(r.budget)) throw new AlcError('CONFIG', `${file}: recall.budget 은 정수여야 함`);
+  if (r.budget !== undefined && !(Number.isInteger(r.budget) && r.budget >= MIN_BUDGET && r.budget <= MAX_BUDGET)) throw new AlcError('CONFIG', `${file}: recall.budget 은 ${MIN_BUDGET}~${MAX_BUDGET} 정수여야 함`);
   if (r.ledger !== undefined && !LEDGER_MODES.includes(r.ledger)) throw new AlcError('CONFIG', `${file}: recall.ledger 는 ${LEDGER_MODES.join('|')} 중 하나`);
   if (r.excludeRoles !== undefined && (!Array.isArray(r.excludeRoles) || r.excludeRoles.some((x) => !ROLES.includes(x) || x === 'user'))) {
     throw new AlcError('CONFIG', `${file}: recall.excludeRoles 는 ${ROLES.filter((x) => x !== 'user').join('|')} 의 배열`);
   }
-  if (r.minWeight !== undefined && !(typeof r.minWeight === 'number' && r.minWeight >= 0)) throw new AlcError('CONFIG', `${file}: recall.minWeight 는 0 이상 숫자`);
-  if (r.recency !== undefined && !(r.recency && r.recency.halfLifeDays > 0 && r.recency.weight >= 0)) throw new AlcError('CONFIG', `${file}: recall.recency 는 {halfLifeDays > 0, weight >= 0}`);
+  if (r.minWeight !== undefined && !(typeof r.minWeight === 'number' && Number.isFinite(r.minWeight) && r.minWeight >= 0)) throw new AlcError('CONFIG', `${file}: recall.minWeight 는 0 이상 숫자`);
+  const num = (x) => typeof x === 'number' && Number.isFinite(x);
+  if (r.recency !== undefined && !(r.recency && num(r.recency.halfLifeDays) && num(r.recency.weight) && r.recency.halfLifeDays > 0 && r.recency.weight >= 0)) throw new AlcError('CONFIG', `${file}: recall.recency 는 {halfLifeDays > 0, weight >= 0}`);
   return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, recency: r.recency };
 }
 
@@ -59,7 +71,7 @@ function checkRecall(r, file) {
  */
 export function bankForCwd(config, cwd) {
   if (!cwd) return null;
-  const dir = path.resolve(cwd);
+  const dir = realDir(cwd);
   let best = null;
   for (const [root, bank] of config.banks) {
     if ((dir === root || dir.startsWith(root + path.sep)) && (!best || root.length > best[0].length)) best = [root, bank];

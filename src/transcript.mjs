@@ -2,8 +2,9 @@
 //
 // 자동 회상 훅의 --log 는 사용자 프롬프트만 남긴다. 그러면 에이전트가 보고한 결과·원인·결정이 기억에 없다.
 // 이 모듈은 Stop 훅에서 대화 기록 파일을 읽어 사용자·에이전트 발화와 도구 실행 한 줄 요약을 넣는다.
-//   - 파일별 진행 위치(줄 수)를 <home>/cursors/ 에 남겨 다음 Stop 에서는 새 줄만 읽는다.
-//   - 진행 위치가 없는 첫 가져오기는 그 세션에서 이미 넣은 가장 늦은 시각 이후만 넣는다(다른 경로로 먼저 들어간 기록과 겹치지 않게).
+//   - 뱅크·파일별 진행 위치(줄 수)를 <home>/cursors/ 에 남겨 다음 Stop 에서는 새 줄만 읽는다(속도용).
+//   - 겹침 방지는 진행 위치가 아니라 저장소가 맡는다: 세션·시각·역할·본문이 같은 원문은 넣지 않는다(Store.importEventsOnce).
+//     그래서 진행 위치가 깨지거나 없어도, 두 훅이 동시에 돌아도, 다른 경로로 먼저 들어간 기록이 있어도 겹치지 않는다.
 //   - 세션 이름은 conversation:<세션 id> (Hindsight 문서 id 와 같은 꼴이라 옮겨 온 기록과 이어진다).
 
 import crypto from 'node:crypto';
@@ -17,6 +18,8 @@ import { LIMITS } from './store.mjs';
 export const ACTION_TARGET_CAP = 100;
 /** 도구 입력에서 대상으로 쓸 키(앞쪽이 우선) */
 const TARGET_KEYS = ['command', 'cmd', 'file_path', 'path', 'pattern', 'url', 'query', 'skill', 'description', 'prompt'];
+/** Codex 완료 이벤트(CommandExecution·FileChange)와 같은 일을 하는 response_item 도구 호출. 완료 이벤트가 있으면 이쪽은 뺀다 */
+const CODEX_EVENT_TOOLS = new Set(['exec', 'exec_command', 'shell', 'local_shell', 'apply_patch']);
 /** 사용자 발화로 넣지 않는 주입 글(시스템이 만든 것) */
 const INJECTED_PREFIXES = ['<local-command-caveat>', '<local-command-stdout>', '# AGENTS.md instructions', '<environment_context>', '<user_instructions>', '<turn_aborted>', '[Request interrupted'];
 
@@ -98,15 +101,26 @@ export function parseClaude(recs) {
 }
 
 /**
- * Codex rollout 줄들 → 발화. 사용자·도구는 완료 이벤트(item_completed)를 우선 쓰고, 없으면 response_item 으로 대신한다.
- * @param {any[]} recs @returns {{session: string|null, turns: Turn[]}}
+ * Codex rollout 줄들 → 발화. 사용자·명령 실행은 완료 이벤트(item_completed)를 우선 쓰고, 없으면 response_item 으로 대신한다.
+ * 어느 쪽을 쓸지는 파일 전체로 정해야 한다(새 줄만 보면 Stop 경계에서 겹치거나 빠진다): flags 로 넘긴다.
+ * @param {any[]} recs @param {{userEvents: boolean, toolEvents: boolean}} [flags] @returns {{session: string|null, turns: Turn[]}}
  */
-export function parseCodex(recs) {
-  /** @type {(Turn & {via: 'event'|'item'})[]} */
-  const turns = [];
-  let session = null;
+export function codexFlags(recs) {
   let userEvents = false;
   let toolEvents = false;
+  for (const r of recs) {
+    const it = r?.type === 'event_msg' && r.payload?.type === 'item_completed' ? r.payload.item : null;
+    if (it?.type === 'UserMessage') userEvents = true;
+    if (it?.type === 'CommandExecution' || it?.type === 'FileChange') toolEvents = true;
+  }
+  return { userEvents, toolEvents };
+}
+
+/** @param {any[]} recs @param {{userEvents: boolean, toolEvents: boolean}} [flags] @returns {{session: string|null, turns: Turn[]}} */
+export function parseCodex(recs, flags = codexFlags(recs)) {
+  /** @type {(Turn & {via: 'event'|'item', name?: string})[]} */
+  const turns = [];
+  let session = null;
   for (const r of recs) {
     const p = r?.payload;
     if (!p || typeof p !== 'object') continue;
@@ -118,14 +132,11 @@ export function parseCodex(recs) {
     if (r.type === 'event_msg' && p.type === 'item_completed' && p.item) {
       const it = p.item;
       if (it.type === 'UserMessage') {
-        userEvents = true;
         const t = cleanUserText(textOf(it.content, ['text', 'Text', 'input_text']));
         if (t) turns.push({ role: 'user', text: t, ts, via: 'event' });
       } else if (it.type === 'CommandExecution') {
-        toolEvents = true;
         turns.push({ role: 'tool', text: actionLine('exec', { command: it.command }), ts, via: 'event' });
       } else if (it.type === 'FileChange' && it.changes && typeof it.changes === 'object') {
-        toolEvents = true;
         turns.push({ role: 'tool', text: actionLine('edit', { path: Object.keys(it.changes).join(' ') }), ts, via: 'event' });
       }
       continue;
@@ -146,11 +157,13 @@ export function parseCodex(recs) {
           // 인자가 JSON 이 아니면 글 그대로 요약한다
         }
       }
-      turns.push({ role: 'tool', text: actionLine(p.name, input), ts, via: 'item' });
+      // 명령 실행은 완료 이벤트와 같은 이름(exec)으로 요약해, Stop 경계에서 둘 다 들어와도 같은 원문이 되게 한다
+      const label = p.name === 'exec_command' || p.name === 'shell' || p.name === 'local_shell' ? 'exec' : p.name;
+      turns.push({ role: 'tool', text: actionLine(label, input), ts, via: 'item', name: p.name });
     }
   }
-  const out = turns.filter((t) => !(t.via === 'item' && ((t.role === 'user' && userEvents) || (t.role === 'tool' && toolEvents))));
-  return { session, turns: out.map(({ via: _via, ...t }) => t) };
+  const out = turns.filter((t) => !(t.via === 'item' && ((t.role === 'user' && flags.userEvents) || (t.role === 'tool' && flags.toolEvents && CODEX_EVENT_TOOLS.has(t.name ?? '')))));
+  return { session, turns: out.map(({ via: _via, name: _name, ...t }) => t) };
 }
 
 /** 첫 줄로 형식을 고른다 @param {any[]} recs @returns {'claude'|'codex'} */
@@ -158,9 +171,27 @@ export function detectFormat(recs) {
   return recs.some((r) => r?.type === 'session_meta' || r?.type === 'response_item' || r?.type === 'event_msg') ? 'codex' : 'claude';
 }
 
-/** @param {string} home @param {string} file */
-function cursorFile(home, file) {
-  return path.join(home, 'cursors', `${crypto.createHash('sha1').update(path.resolve(file)).digest('hex')}.json`);
+/** @param {string} home @param {string} bank @param {string} file */
+function cursorFile(home, bank, file) {
+  return path.join(home, 'cursors', `${crypto.createHash('sha1').update(`${bank}\0${path.resolve(file)}`).digest('hex')}.json`);
+}
+
+/** 진행 위치 읽기. 없거나 깨졌으면 null(처음부터 다시 읽어도 겹치지 않으므로 안전) @param {string} f */
+function readCursor(f) {
+  try {
+    const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+    return Number.isInteger(c?.lines) && c.lines >= 0 ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 임시 파일에 쓴 뒤 이름을 바꿔 원자적으로 기록 @param {string} f @param {object} v */
+function writeCursor(f, v) {
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(v));
+  fs.renameSync(tmp, f);
 }
 
 /**
@@ -171,13 +202,14 @@ function cursorFile(home, file) {
  */
 export function importTranscript(store, { home, file, format, sessionId }) {
   if (!fs.existsSync(file)) throw new AlcError('INVALID_INPUT', `대화 기록 파일이 없음: ${file}`);
-  const cfile = cursorFile(home, file);
-  const cursor = fs.existsSync(cfile) ? JSON.parse(fs.readFileSync(cfile, 'utf8')) : null;
+  const cfile = cursorFile(home, store.bank, file);
   const raw = fs.readFileSync(file, 'utf8');
   const parts = raw.split('\n');
   // 마지막 조각은 줄바꿈으로 끝나면 빈 문자열이고, 아니면 아직 쓰는 중인 줄이다: 어느 쪽이든 다음에 읽는다
   const complete = parts.length - 1;
-  const start = cursor?.lines ?? 0;
+  const cursor = readCursor(cfile);
+  // 파일이 줄었거나 바뀌었으면 처음부터(겹침은 저장소가 거른다)
+  const start = cursor && cursor.lines <= complete ? cursor.lines : 0;
   const all = parts.slice(0, complete).map((l) => {
     try {
       return l.trim() ? JSON.parse(l) : null;
@@ -186,28 +218,25 @@ export function importTranscript(store, { home, file, format, sessionId }) {
     }
   });
   const fmt = format ?? detectFormat(all.slice(0, 50));
-  // 세션 id 는 앞부분(session_meta·첫 줄)에 있으므로 전체에서 찾고, 넣는 것은 새 줄만
-  const whole = fmt === 'codex' ? parseCodex(all) : parseClaude(all);
-  const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)]) : parseClaude(all.slice(start));
+  // 세션 id·Codex 이벤트 사용 여부는 파일 전체로 정하고, 넣는 것은 새 줄만
+  const whole = fmt === 'codex' ? parseCodex(all.slice(0, 50)) : parseClaude(all);
+  const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)], codexFlags(all)) : parseClaude(all.slice(start));
   const id = sessionId ?? whole.session ?? fresh.session;
   const session = id ? `conversation:${id}`.slice(0, LIMITS.session) : null;
-  const after = cursor === null && session ? store.lastEventTs(session) : null;
   const rows = [];
-  let skipped = 0;
+  let bad = 0;
   for (const t of fresh.turns) {
     if (typeof t.ts !== 'string' || Number.isNaN(Date.parse(t.ts))) {
-      skipped++;
+      bad++;
       continue;
     }
     const ts = new Date(t.ts).toISOString();
-    if (after !== null && ts <= after) {
-      skipped++;
-      continue;
+    for (let i = 0; i < t.text.length; i += LIMITS.text) {
+      const chunk = t.text.slice(i, i + LIMITS.text);
+      if (chunk.trim()) rows.push({ role: t.role, text: chunk, ts, ...(session ? { session } : {}) });
     }
-    for (let i = 0; i < t.text.length; i += LIMITS.text) rows.push({ role: t.role, text: t.text.slice(i, i + LIMITS.text), ts, ...(session ? { session } : {}) });
   }
-  if (rows.length) store.importEvents(rows);
-  fs.mkdirSync(path.dirname(cfile), { recursive: true });
-  fs.writeFileSync(cfile, JSON.stringify({ file: path.resolve(file), lines: complete, session, format: fmt }));
-  return { added: rows.length, lines: complete - start, session, skipped };
+  const r = store.importEventsOnce(rows);
+  writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, session, format: fmt });
+  return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad };
 }

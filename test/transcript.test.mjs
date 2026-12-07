@@ -80,16 +80,62 @@ test('importTranscript: 새 줄만 넣고, 쓰는 중인 마지막 줄은 다음
   assert.equal(n, 4);
 });
 
-test('importTranscript: 진행 위치가 없으면 이미 들어간 세션 시각 이후만 넣는다(옮겨 온 기록과 겹치지 않음)', (t) => {
+test('importTranscript: 이미 있는 원문만 건너뛰고 그 앞의 빠진 원문은 넣는다', (t) => {
   const home = tmpHome(t);
   const file = path.join(home, 'session.jsonl');
   fs.writeFileSync(file, jsonl(claudeLines));
   const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
   t.after(() => store.close());
-  store.importEvents([{ role: 'agent', text: '옮겨 온 기록', ts: '2026-12-01T00:00:02Z', session: 'conversation:s1' }]);
+  // 마지막 발화만 다른 경로로 먼저 들어간 경우
+  store.importEvents([{ role: 'user', text: '작업 중에 보낸 질문', ts: '2026-12-01T00:00:07Z', session: 'conversation:s1' }]);
   const r = importTranscript(store, { home, file });
-  assert.equal(r.added, 2);
-  assert.equal(r.skipped, 3);
+  assert.deepEqual([r.added, r.skipped], [4, 1]);
+});
+
+test('importTranscript: 진행 위치가 깨지거나 없어져도, 뱅크가 달라도 겹치지도 빠지지도 않는다', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'session.jsonl');
+  fs.writeFileSync(file, jsonl(claudeLines));
+  const a = new Store({ file: bankFile(home, 'a'), bank: 'a' });
+  const b = new Store({ file: bankFile(home, 'b'), bank: 'b' });
+  t.after(() => {
+    a.close();
+    b.close();
+  });
+  assert.equal(importTranscript(a, { home, file }).added, 5);
+  // 다른 뱅크는 자기 진행 위치를 쓴다
+  assert.equal(importTranscript(b, { home, file }).added, 5);
+  // 진행 위치를 지우거나 깨뜨린 뒤 다시 가져와도 겹치지 않는다
+  for (const f of fs.readdirSync(path.join(home, 'cursors'))) fs.writeFileSync(path.join(home, 'cursors', f), '{broken');
+  assert.deepEqual(importTranscript(a, { home, file }), { added: 0, lines: 10, session: 'conversation:s1', skipped: 5 });
+  const n = /** @type {any} */ (a.db.prepare('SELECT COUNT(*) AS n FROM events').get()).n;
+  assert.equal(n, 5);
+});
+
+test('importTranscript: Codex 는 Stop 경계에서 응답 항목과 완료 이벤트가 나뉘어도 한 번만 넣고, 명령 실행 외 도구 호출은 남긴다', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'rollout.jsonl');
+  const ts = '2026-12-01T00:00:01Z';
+  const first = [
+    { type: 'session_meta', timestamp: ts, payload: { id: 'c2' } },
+    { type: 'response_item', timestamp: ts, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '로그 확인해 줘' }] } },
+    { type: 'response_item', timestamp: ts, payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"tail app.log"}' } },
+    { type: 'response_item', timestamp: ts, payload: { type: 'function_call', name: 'send_message', arguments: '{"target":"review","message":"검토"}' } },
+  ];
+  const second = [
+    { type: 'event_msg', timestamp: ts, payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: '로그 확인해 줘' }] } } },
+    { type: 'event_msg', timestamp: ts, payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/zsh', '-lc', 'tail app.log'] } } },
+  ];
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
+  fs.writeFileSync(file, jsonl(first));
+  importTranscript(store, { home, file });
+  fs.appendFileSync(file, jsonl(second));
+  importTranscript(store, { home, file });
+  const rows = store.db.prepare('SELECT role, text FROM events ORDER BY id').all().map((r) => `${r.role}:${r.text}`);
+  // 첫 Stop 에서는 완료 이벤트가 아직 없어 응답 항목으로 넣고, 둘째 Stop 의 완료 이벤트는 같은 시각·본문이라 겹치지 않는다
+  assert.deepEqual(rows.filter((r) => r.startsWith('user:')), ['user:로그 확인해 줘']);
+  assert.deepEqual(rows.filter((r) => r.startsWith('tool:')), ['tool:exec tail app.log', 'tool:send_message']);
 });
 
 test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로가 이긴다', (t) => {
@@ -102,6 +148,10 @@ test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로
   assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, recency: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
+  for (const recall of [{ budget: 0 }, { recency: { halfLifeDays: 30, weight: null } }, { minWeight: 'x' }]) {
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall }));
+    assert.throws(() => loadConfig(home), /recall\./);
+  }
 });
 
 test('recall 튜닝: excludeRoles 는 도구 줄을 후보에서 빼고, hits 원장은 걸리지 않은 사용자 발화를 싣지 않는다', (t) => {
@@ -135,7 +185,7 @@ test('CLI: 연결 안 된 폴더에서는 훅이 아무것도 하지 않고, 연
   const home = tmpHome(t);
   const proj = path.join(home, 'proj');
   fs.mkdirSync(proj);
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, ledger: 'hits', excludeRoles: ['tool'] } }));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, ledger: 'hits', excludeRoles: ['tool'] }, telemetry: true }));
   const env = { ...process.env, ALC_HOME: home };
   delete env.ALC_BANK;
   delete env.ALC_AUTO_RECALL;
@@ -163,6 +213,7 @@ test('auto-recall --min-weight: 흔한 낱말로만 걸리면 붙이지 않고 �
   const env = { ...process.env, ALC_HOME: home };
   delete env.ALC_BANK;
   delete env.ALC_AUTO_RECALL;
+  env.ALC_TELEMETRY = 'on';
   const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
   const store = new Store({ file: bankFile(home, 'g'), bank: 'g' });
   const ts = '2026-12-01T00:00:00Z';
@@ -192,3 +243,17 @@ test('recall recency: 같은 정도로 맞으면 최근 세션이 앞선다', (t
   assert.equal(recent[0], 'new');
   assert.deepEqual([...plain].sort(), ['new', 'old']);
 });
+
+test('recall until: 세션을 펼칠 때도 기준 시각 뒤 발화는 싣지 않는다', (t) => {
+  const home = tmpHome(t);
+  const store = new Store({ file: bankFile(home, 'u'), bank: 'u', now: () => '2026-12-07T00:00:00.000Z' });
+  t.after(() => store.close());
+  store.importEvents([
+    { role: 'user', text: '캐시 만료 시간 정해 줘', ts: '2026-12-01T00:00:00Z', session: 's' },
+    { role: 'user', text: '나중에 정한 값은 600초', ts: '2026-12-03T00:00:00Z', session: 's' },
+  ]);
+  const r = store.recall({ query: '캐시 만료', until: '2026-12-02T00:00:00Z', limit: 10 });
+  assert.match(renderRecall(r, 'raw', 4000, store), /캐시 만료 시간/);
+  assert.doesNotMatch(renderRecall(r, 'raw', 4000, store), /600초/);
+});
+

@@ -36,6 +36,7 @@ const HELP = `alc — agent-longterm-context CLI
         뱅크·예산·원장 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
         대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
+        사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
   history <항목 id> [--budget n]
   probe --question <질문> [--note 메모] [--item id]... [--event id]...
   probe --id <probe id> [--item id]... [--event id]...
@@ -162,8 +163,10 @@ async function hookBank(v, config, cwd) {
   return config.banks.length ? null : resolveDefaultBank();
 }
 
-/** 계측 한 줄을 <home>/logs/<name>.jsonl 에 덧붙인다(실패해도 훅은 계속) @param {string} home @param {string} name @param {object} rec */
-function telemetry(home, name, rec) {
+/** 계측 한 줄을 <home>/logs/<name>.jsonl 에 덧붙인다. config.json 의 "telemetry": true 또는 ALC_TELEMETRY=on 일 때만(실패해도 훅은 계속).
+ * @param {{home: string, config: {telemetry: boolean}}} ctx @param {string} name @param {object} rec */
+function telemetry({ home, config }, name, rec) {
+  if (!config.telemetry && process.env.ALC_TELEMETRY !== 'on') return;
   try {
     const dir = `${home}/logs`;
     fs.mkdirSync(dir, { recursive: true });
@@ -232,7 +235,7 @@ ${renderRecall(r, 'raw', budget, store, { ledger })}
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx.home, 'auto-recall', { bank, budget, ledger, gated, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }
@@ -267,7 +270,7 @@ async function importTranscriptCmd(args) {
     if (bank === null) return 0;
     const r = importTranscript(ctx.store(bank), { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx.home, 'import', { bank, file, ...r, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx, 'import', { bank, file, ...r, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
     if (v.verbose) process.stdout.write(`${JSON.stringify({ bank, ...r })}\n`);
   } finally {
     ctx.close();

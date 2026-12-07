@@ -282,12 +282,24 @@ export class Store {
   }
 
   /**
-   * 한 세션의 가장 늦은 원문 시각(없으면 null). 대화 기록을 다시 가져올 때 이미 들어간 부분을 건너뛰는 데 쓴다.
-   * @param {string} session
+   * 멱등 가져오기: 세션·시각·역할·본문이 모두 같은 원문이 이미 있으면 건너뛴다. 확인과 삽입은 한 트랜잭션(BEGIN IMMEDIATE)이라
+   * 같은 대화 기록을 두 훅이 동시에 가져오거나 진행 위치 기록에 실패해 다시 가져와도 원문이 겹치지 않는다.
+   * @param {{role: string, text: string, session?: string, ts: string}[]} list
+   * @returns {{added: number, skipped: number}}
    */
-  lastEventTs(session) {
-    const r = /** @type {any} */ (this.db.prepare('SELECT MAX(ts) AS ts FROM events WHERE session = ?').get(session));
-    return r?.ts ?? null;
+  importEventsOnce(list) {
+    if (!Array.isArray(list)) throw new AlcError('INVALID_INPUT', 'events 는 배열이어야 함');
+    const has = this.db.prepare('SELECT 1 FROM events WHERE session IS ? AND ts = ? AND role = ? AND text = ? LIMIT 1');
+    return this.tx(() => {
+      let added = 0;
+      for (const [i, e] of list.entries()) {
+        if (e.ts === undefined) throw new AlcError('INVALID_INPUT', `events[${i}].ts 가 없음 (가져오기는 원래 시각이 필요함)`);
+        if (has.get(e.session ?? null, isoTime('ts', e.ts), e.role, e.text)) continue;
+        this.#insertEvent(e);
+        added++;
+      }
+      return { added, skipped: list.length - added };
+    });
   }
 
   /** @param {number} id */
@@ -875,7 +887,7 @@ export class Store {
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
     const res = this.search({ query, since, until, limit: SESSION_POOL, excludeRoles });
     const found = res.events.map((e, rank) => ({ ...e, rank }));
-    let sessions = this.#groupSessions(found);
+    let sessions = this.#groupSessions(found, s, u);
     if (recency) {
       const { halfLifeDays: h, weight: w } = recency;
       if (!(h > 0) || !(w >= 0)) throw new AlcError('INVALID_INPUT', `recency 는 halfLifeDays > 0, weight >= 0: ${JSON.stringify(recency)}`);
@@ -901,10 +913,10 @@ export class Store {
 
   /**
    * 순위순 원문을 세션별로 묶는다(세션 순서 = 첫 적중 순). 각 세션에 그 세션의 발화 전부(id 순)를 붙인다.
-   * 세션이 없는 원문은 한 건이 한 묶음이다.
-   * @param {any[]} hits
+   * 세션이 없는 원문은 한 건이 한 묶음이다. since/until 이 있으면 펼친 발화도 그 범위 안만(범위 밖 발화가 새지 않게).
+   * @param {any[]} hits @param {string|null} [since] @param {string|null} [until]
    */
-  #groupSessions(hits) {
+  #groupSessions(hits, since = null, until = null) {
     const groups = new Map();
     for (const e of hits) {
       const key = e.session === null ? `ev:${e.id}` : `s:${e.session}`;
@@ -914,7 +926,7 @@ export class Store {
     }
     const bySession = this.db.prepare('SELECT * FROM events WHERE session = ? ORDER BY id');
     return [...groups.values()].map((g) => {
-      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text));
+      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
       return { session: g.session, ts: turns[0].ts, hits: g.hits, turns };
     });
   }
@@ -969,6 +981,8 @@ export class Store {
     if (terms.length === 0) return { terms, events: [], queryWeight: 0 };
     const POOL = Math.max(limit * 5, 200);
     // 후보: 영어·숫자 낱말은 낱말 색인(bm25 순), 한글 낱말은 trigram/LIKE
+    // 역할·기간 조건은 후보를 모은 뒤 건다. 상한 전에 거는 부분 질의(rowid IN ...)는 13.5만 건 뱅크에서 회상 CPU 를 0.2초 → 5~7초로 늘리고
+    // 실무 기록 평가의 정답 근거 포함률도 올리지 못했다(확인 분할 20 → 18, 2026-12-07).
     const words = terms.filter((t) => !hasHangul(t));
     const bm = words.length
       ? this.db.prepare(`SELECT rowid AS id FROM events_words WHERE events_words MATCH ? ORDER BY bm25(events_words) LIMIT ${POOL}`).all(words.map(ftsPhrase).join(' OR ')).map((r) => r.id)
