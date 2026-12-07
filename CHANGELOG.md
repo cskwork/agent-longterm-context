@@ -4,6 +4,13 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 ## [Unreleased]
 
+Draft for 0.3.0. The release waits for the fixes tracked in [issue #1](https://github.com/kimseungdae/agent-longterm-context/issues/1); this section will be updated when they land.
+
+### Known limitations
+
+- **Every comparison number in this project was measured with a 16k-token ledger.** The hook example and the advantages list suggest a 4,000-token budget, and accuracy at 4k has not been measured here. An independent same-condition evaluation on real coding-session history ([issue #1](https://github.com/kimseungdae/agent-longterm-context/issues/1)) found the 4k ledger below Hindsight recall at 4k (36.2% vs 44.9%), and the 16k ledger on par with Hindsight recall at 16k (51.5% vs 50.0%). At 4k, older statements of a rule could be answered as if they were still current.
+- Planned before 0.3.0 (issue #1): state the budget next to every comparison in the README, prefer the latest statement on the same topic in the ledger and mark superseded ones, and re-measure 4k and 16k on a question set not used for tuning.
+
 ### Fixed
 
 - Skip task notifications when logging and recalling auto-recall prompts, and exclude previously stored notifications from recall output without deleting raw history.
