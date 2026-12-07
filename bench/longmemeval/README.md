@@ -61,6 +61,7 @@ All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples s
 | [s500-ledger-guide-haiku-5-5.jsonl](results/s500-ledger-guide-haiku-5-5.jsonl) | **auto, 16k ledger, answer rules** | Haiku 5.5 | S, 500 | **92.6%** |
 | [s500-ledger-guide-rerun-haiku-5-5.jsonl](results/s500-ledger-guide-rerun-haiku-5-5.jsonl) | same, current code (2026-12-07) | Haiku 5.5 | S, 500 | 92.0% |
 | [s500-later-w10-b2000-haiku-5-5.jsonl](results/s500-later-w10-b2000-haiku-5-5.jsonl) | `later`: the question as a later prompt of a session (0.5.0 defaults: ledger at 2k only when weight ≥ 10, else the one-line reminder), answer rules, 2026-12-08 | Haiku 5.5 | S, 500 | 74.0% |
+| [s500-ledger2k-guide-haiku-5-5.jsonl](results/s500-ledger2k-guide-haiku-5-5.jsonl) | auto, **2k** ledger on every question, answer rules, 2026-12-08 (control for `later`) | Haiku 5.5 | S, 500 | 74.4% |
 | [s50-ledger-guide-sonnet-5-5.jsonl](results/s50-ledger-guide-sonnet-5-5.jsonl) | **auto, 16k ledger, answer rules** | Sonnet 5.5 | S, 50 | **94.0%** |
 | [s50-full-haiku-5-5.jsonl](results/s50-full-haiku-5-5.jsonl) | full history, no rules | Haiku 5.5 | S, 50 | 92.0% |
 | [s50-full-sonnet-5-5.jsonl](results/s50-full-sonnet-5-5.jsonl) | full history, no rules | Sonnet 5.5 | S, 50 | 94.0% |
@@ -87,24 +88,25 @@ These came from earlier builds of the code. They are kept to show where the scor
 
 Each LongMemEval question is the first prompt of its session, so 0.5.0 auto-recall treats it exactly as before (full ledger). `--mode later` measures the other case: the question arrives as a later prompt of a session, where 0.5.0 attaches a 2,000-token ledger only when the best weight is at least 10, and otherwise only the one-line reminder (the model keeps `context_recall` / `context_read`). Same sample, answer model, rules and judge as the 92.6% run.
 
-| | Questions | As is: every prompt, 16k ledger | To be: later prompt, 0.5.0 defaults |
-|---|---|---|---|
-| All | 500 | **92.6%** | **74.0%** |
-| Weight ≥ 10, 2k ledger attached | 389 (77.8%) | 93.8% | 74.8% |
-| Weight < 10, reminder only | 111 (22.2%) | 88.3% | 71.2% |
-| single-session-user | 70 | 97.1% | 90.0% |
-| multi-session | 133 | 85.7% | 60.2% |
-| single-session-preference | 30 | 86.7% | 46.7% |
-| temporal-reasoning | 133 | 91.7% | 72.2% |
-| knowledge-update | 78 | 98.7% | 84.6% |
-| single-session-assistant | 56 | 100.0% | 91.1% |
+| | Questions | As is: every prompt, 16k ledger | Control: every prompt, 2k ledger | To be: later prompt, 0.5.0 defaults |
+|---|---|---|---|---|
+| All | 500 | **92.6%** | 74.4% | **74.0%** |
+| Weight ≥ 10 (to be: 2k ledger attached) | 389 (77.8%) | 93.8% | 75.6% | 74.8% |
+| Weight < 10 (to be: reminder only) | 111 (22.2%) | 88.3% | 70.3% | 71.2% |
+| single-session-user | 70 | 97.1% | 90.0% | 90.0% |
+| multi-session | 133 | 85.7% | 63.2% | 60.2% |
+| single-session-preference | 30 | 86.7% | 46.7% | 46.7% |
+| temporal-reasoning | 133 | 91.7% | 72.2% | 72.2% |
+| knowledge-update | 78 | 98.7% | 83.3% | 84.6% |
+| single-session-assistant | 56 | 100.0% | 89.3% | 91.1% |
 
 - Median attached context: 1,904 tokens (to be) vs 15,437 (as is).
 - Paired on the same questions: 6 right only in to-be, 99 right only in as-is (McNemar p < 0.001).
+- The control isolates the cause. 2k on every question vs 16k: 9 vs 100 right only in one (p < 0.001). To be vs the 2k control: 33 vs 35 (p = 0.90); on the weak matches, the reminder alone did as well as a 2k ledger (11 vs 10). So the whole drop comes from the 2k budget; the weight gate and the reminder cost nothing measurable.
 - The model searched by itself in 217 of the 389 attached cases (64.1% right when it did) and in all 111 reminder cases (71.2% right). The reminder gets it to search, but its own searches do not recover what a 16k ledger gives.
-- Answer cost $0.97, judge cost $9.40.
+- Answer cost $0.97, judge cost $9.40 (control: $0.62, $9.42).
 
-What this says: when a later prompt needs past context that is not in the conversation, the 2k ledger loses about 19 points against a 16k ledger. It does not say how often that happens in real sessions: [docs/migration-from-hindsight.md](../../docs/migration-from-hindsight.md) measures that (about 1.6% of later prompts were judged to need it). Raise `recall.laterBudget` to trade context for accuracy on those prompts.
+What this says: when a later prompt needs past context that is not in the conversation, the 2k budget loses about 18 points against 16k, and the gate and reminder add no loss of their own. It does not say how often that happens in real sessions: [docs/migration-from-hindsight.md](../../docs/migration-from-hindsight.md) measures that (about 1.6% of later prompts were judged to need it). Raise `recall.laterBudget` to trade context for accuracy on those prompts.
 
 ## Same reader, different memory
 

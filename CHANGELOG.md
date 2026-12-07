@@ -6,7 +6,7 @@ All notable changes to this project. Every benchmark number below comes from a r
 
 ### Added
 
-- **LongMemEval `--mode later`** and its S-500 run: the question as a later prompt of a session with 0.5.0 defaults (2k ledger when weight ≥ 10, else the reminder). Haiku 5.5: **74.0%**, against 92.6% for a 16k ledger on every prompt (same sample, rules and judge). This is the accuracy cost when a later prompt really needs past context; raise `recall.laterBudget` to trade context for it. [bench/longmemeval/README.md](bench/longmemeval/README.md#later-prompts-in-a-session---mode-later-050)
+- **LongMemEval `--mode later`** and its S-500 run: the question as a later prompt of a session with 0.5.0 defaults (2k ledger when weight ≥ 10, else the reminder). Haiku 5.5: **74.0%**, against 92.6% for a 16k ledger on every prompt (same sample, rules and judge). A control run with a 2k ledger on every question scores 74.4% (p = 0.90 against `later`), so the drop comes from the 2k budget, not from the weight gate or the reminder. Raise `recall.laterBudget` to trade context for accuracy on those prompts. [bench/longmemeval/README.md](bench/longmemeval/README.md#later-prompts-in-a-session---mode-later-050)
 
 ## [0.5.0] — 2026-12-08
 
