@@ -10,7 +10,7 @@ import { memStore, tmpHome } from './helpers.mjs';
 
 test('rankTerms: 질문 문장 그대로, 불용어·한 글자 제외, 조사 떼기, 개수 제한 없음', () => {
   assert.deepEqual(rankTerms('How many days ago did I buy a smoker?'), ['days', 'buy', 'smoker']);
-  assert.deepEqual(rankTerms('토큰은 어떻게 세나요?'), ['토큰', '어떻게', '세나']);
+  assert.deepEqual(rankTerms('토큰은 어떻게 세나요?'), ['토큰', '세나'], '어떻게: 한국어 불용어(이슈 #18)');
   const long = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron';
   assert.equal(rankTerms(long).length, 15, 'v0.1 의 12개 제한이 없다');
   assert.deepEqual(rankTerms('what is the'), []);

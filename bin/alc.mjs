@@ -246,7 +246,10 @@ async function autoRecall(args) {
     if (!(laterMinWeight >= 0)) throw new AlcError('INVALID_INPUT', `--later-min-weight 는 0 이상 숫자: ${v['later-min-weight']}`);
     const laterBudget = int('later-budget', v['later-budget']) ?? d.laterBudget ?? 8000;
     if (laterBudget !== 0) checkBudget(laterBudget);
-    const searchable = prompt.trim() !== '' && rankTerms(prompt).length > 0;
+    // 검색에는 틀 줄(중계 머리말·인계문처럼 이전 발화에 같은 모양으로 반복된 줄)을 뺀 질의를 쓴다(이슈 #18). 저장(--log)은 원문 그대로.
+    const cleaned = prompt.trim() === '' ? { text: '', removedLines: 0, removedTokens: 0 } : store.stripTemplateLines(prompt);
+    const query = cleaned.text;
+    const searchable = query.trim() !== '' && rankTerms(query).length > 0;
     let out = '';
     let body = '';
     let gated = false;
@@ -255,7 +258,7 @@ async function autoRecall(args) {
     /** @type {any} */
     let signal = null;
     if (!repeat && searchable) {
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
+      const r = store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
       signal = r.signal;
       gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
       if (!gated && r.items.length + r.probes.length + r.events.length > 0) {
@@ -269,7 +272,7 @@ ${(body = renderRecall(r, 'raw', budget, store, { ledger }))}
       const own = new Set([session, `conversation:${session}`]);
       /** @param {any} e */
       const fresh = (e) => !own.has(e.session) && !attached.has(e.id);
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
+      const r = store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
       signal = r.signal;
       const qw = r.signal?.queryWeight ?? 0;
       const freshEvents = r.events.filter(fresh);
@@ -293,7 +296,7 @@ ${body}
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }

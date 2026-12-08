@@ -2,6 +2,16 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [Unreleased]
+
+### Changed
+
+- **Auto-recall query cleanup** ([#18](https://github.com/kimseungdae/agent-longterm-context/issues/18)). Three changes to what the hook searches with (the stored prompt is unchanged):
+  - **Template lines are dropped.** When the leading words of a prompt line (numbers treated as equal, value slots of up to 2 words skipped) match lines in 3 or more earlier user prompts of the bank for at least 3 words, that prefix is removed from the query. Relay headers such as `[… ] ts=… thread=… ticket=…` and repeated hand-off paragraphs no longer pull in unrelated sessions. No format is hard-coded. Limitation: a sentence of 3+ words that the user typed 3+ times is also treated as a template.
+  - **Korean stopwords**: demonstratives, connectives and request endings (해당, 그러면, 어떻게, 확인해봐, 진행해 …) are no longer search terms. In small Korean banks these counted as rare words, so a follow-up like "그러면 어떻게 해야 할까?" passed the later-prompt threshold.
+  - **URLs keep only repository and path names** (scheme, host, code-host owner, route words such as `pull`/`issues` and pure numbers are dropped). Applies to `context_recall` as well.
+- Measured on the author's real bank (133 user prompts in 10 sessions, replayed in time order, each attached unit judged needed/helpful/irrelevant by Sonnet 5.5): unit precision 20.6% → 26.0%, needed units 3 → 4, attached text 177 KB → 142 KB. The rules were designed while looking at this set and only 10–11 recall blocks were judged, so treat the gain as optimistic. LongMemEval S and M (470 answerable questions × 4k/8k/16k): evidence completeness and token counts are identical on all 2,820 rows. Worst case on a 30,000-prompt bank: 1.3 s for a 60-line all-template prompt.
+
 ## [0.7.0] — 2026-12-08
 
 Merges the fork's 0.3.0–0.6.2 work into this repository ([#17](https://github.com/kimseungdae/agent-longterm-context/pull/17), by @cskwork). The entries for 0.3.0–0.6.2 below come from that fork.

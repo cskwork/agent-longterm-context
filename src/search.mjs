@@ -91,11 +91,49 @@ export const STOPWORDS = new Set(`a about above after again against all am an an
 also ago did didn doesn don get got going go know let like make made many much need one really remember said say tell thing things think time told us use used want way well yes yeah ok okay
 previous previously earlier last recently mentioned conversation chat talked discussed ask asked`.split(/\s+/));
 
+// 한국어 지시·접속·대명 표현. 작은 한국어 뱅크에서는 이런 말이 희귀어로 계산돼 "그러면 어떻게 해야 할까?" 같은 이어지는
+// 질문이 엉뚱한 기록과 강하게 맞았다(이슈 #18). 조사를 뗀 형태(rankTerms 가 만드는 형태)로도 넣는다.
+const KO_STOPWORDS = `해당 내용 이거 저거 그거 이것 저것 그것 이건 그건 여기 거기 저기 이번 그러면 그럼 그리고 그래서 근데 그런데 그냥 일단 지금 이제 다시 먼저 바로 계속 전부 모두 같이 한번
+어떻게 어떤 어떠 이렇게 그렇게 저렇게 이런 그런 저런 뭐야 뭐지 왜 혹시 아마 정말 진짜 솔직히 너라면 좋아 좋다 같아 같다
+해 해줘 해봐 해라 해요 해야 하자 하고 해도 해서 하니깐 하는데 했는데 했어 했지 됐어 됐지 할까 할게 합니다 주세요 부탁 알려줘 말해 봐 봐줘 봐봐 보자
+확인 확인해 확인해봐 확인해줘 진행 진행해 진행해줘 처리해 처리해줘 있어 없어 있는 없는`.split(/\s+/);
+for (const w of KO_STOPWORDS) {
+  STOPWORDS.add(w);
+  STOPWORDS.add(stripJosa(w));
+}
+
+// URL 에서 검색어로 쓸 것만 남긴다: 스킴·호스트·쿼리·소유자(코드 호스팅)·경로 동사·숫자는 버리고 저장소·경로 이름만(이슈 #18).
+const CODE_HOSTS = /(^|\.)(github\.com|gitlab\.com|bitbucket\.org)$/i;
+const ROUTE_WORDS = new Set(['pull', 'pulls', 'issues', 'issue', 'blob', 'tree', 'commit', 'commits', 'compare', 'releases', 'tag', 'tags', 'browse', 'wiki', 'main', 'master', 'edit', 'view', 'files', 'actions', 'runs', 'www']);
+
+/** 글 안의 URL 을 저장소·경로 이름만 남긴 글로 바꾼다 @param {string} text */
+export function cleanUrls(text) {
+  return text.replace(/\bhttps?:\/\/[^\s<>"')\]]+/gi, (url) => {
+    // 사용자가 붙여 넣은 글이라 깨진 URL 도 온다. 해석하지 못하면 그 URL(또는 그 경로 조각)은 검색어로 쓰지 않는다.
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      return ' ';
+    }
+    const decode = (/** @type {string} */ x) => {
+      try {
+        return decodeURIComponent(x);
+      } catch {
+        return '';
+      }
+    };
+    let segs = u.pathname.split('/').filter(Boolean).map(decode);
+    if (CODE_HOSTS.test(u.hostname)) segs = segs.slice(1);
+    return ` ${segs.filter((x) => !ROUTE_WORDS.has(x.toLowerCase()) && !/^\d+$/.test(x)).join(' ')} `;
+  });
+}
+
 /** 순위 검색용 낱말 목록: 소문자, 불용어·한 글자 제외, 중복 제거 @param {string} query */
 export function rankTerms(query) {
   if (typeof query !== 'string' || query.trim() === '') throw new AlcError('INVALID_INPUT', 'query 가 비어 있음');
   const out = [];
-  for (const m of query.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
+  for (const m of cleanUrls(query).toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
     const w = HANGUL_END_RE.test(m[0]) ? stripJosa(m[0]) : m[0];
     if ([...w].length < 2 || STOPWORDS.has(w) || out.includes(w)) continue;
     out.push(w);
@@ -147,13 +185,13 @@ function stripJosaQuery(word) {
 }
 
 /**
- * 패시지 검색어: 하이픈 식별자("wait-for", "lms-sse-api")는 통째로 먼저, 나머지는 낱말별로 조사를 떼서. 한국어 불용어 사전은 쓰지 않는다.
+ * 패시지 검색어: 하이픈 식별자("wait-for", "lms-sse-api")는 통째로 먼저, 나머지는 낱말별로 조사를 떼서. 불용어(한국어 포함)와 URL 정리는 rankTerms 와 같다.
  * @param {string} query @returns {string[]}
  */
 export function passageTerms(query) {
   if (typeof query !== 'string' || query.trim() === '') throw new AlcError('INVALID_INPUT', 'query 가 비어 있음');
   const out = [];
-  const lower = query.toLowerCase();
+  const lower = cleanUrls(query).toLowerCase();
   for (const m of lower.matchAll(/[a-z0-9]+(?:-[a-z0-9]+)+/g)) if (!out.includes(m[0])) out.push(m[0]);
   for (const m of lower.matchAll(/[\p{L}\p{N}]+/gu)) {
     const w = stripJosaQuery(m[0]);

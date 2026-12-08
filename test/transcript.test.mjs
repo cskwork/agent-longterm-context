@@ -332,7 +332,7 @@ test('auto-recall --min-weight: 흔한 낱말로만 걸리면 붙이지 않고 �
   for (let i = 0; i < 40; i++) rows.push({ role: 'user', text: `오늘 작업 진행 ${i}`, ts, session: `s${i + 1}` });
   store.importEvents(rows);
   store.close();
-  const weak = run(['auto-recall', '--bank', 'g', '--min-weight', '3', '--prompt', '오늘 작업 진행']);
+  const weak = run(['auto-recall', '--bank', 'g', '--min-weight', '3', '--prompt', '오늘 작업']);
   assert.equal(weak.stdout, '');
   const strong = run(['auto-recall', '--bank', 'g', '--min-weight', '3', '--prompt', 'hostkeyalias 어떻게 해결했지']);
   assert.match(strong.stdout, /HostKeyAlias/);

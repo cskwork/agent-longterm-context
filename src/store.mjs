@@ -41,7 +41,56 @@ export const CANDIDATES_PER_TERM = 1000;
 export const MAX_SEARCH_TERMS = 32;
 /** 회상에서 세션으로 묶기 전에 모으는 원문 수 */
 export const SESSION_POOL = 200;
+// 틀 줄 빼기(이슈 #18): 한 줄의 낱말 머리가 이전 사용자 발화 TEMPLATE_MIN_REPEATS 개 이상에 같은 모양으로 있고,
+// 그 머리가 TEMPLATE_MIN_TOKENS 낱말 이상이면 기계가 붙인 틀로 보고 검색어에서 뺀다. 한 프롬프트에서 앞 TEMPLATE_MAX_LINES 줄만 본다.
+export const TEMPLATE_MIN_REPEATS = 3;
+export const TEMPLATE_MIN_TOKENS = 3;
+const TEMPLATE_MAX_LINES = 60;
+const TEMPLATE_CANDIDATES = 200;
 const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+/** 틀 비교용 낱말: 소문자, 숫자가 든 낱말은 모두 '#'(시각·id 가 달라도 같은 틀). end 는 줄 안에서 그 낱말이 끝나는 위치 @param {string} line */
+function lineTokens(line) {
+  return [...line.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ norm: /\d/.test(m[0]) ? '#' : m[0].toLowerCase(), end: m.index + m[0].length }));
+}
+
+// 틀 안의 값 칸("thread=없음" 과 "thread=1796620201.51")은 낱말 수가 달라질 수 있다. 어긋나면 양쪽을 TEMPLATE_SLOT 낱말까지 건너뛰어 다시 맞춘다.
+const TEMPLATE_SLOT = 2;
+
+/**
+ * a 의 앞부분이 b 의 앞부분과 같은 틀인 길이: 마지막으로 맞은 a 의 낱말 수(len)와 맞은 낱말 수(matched).
+ * @param {{norm: string}[]} a @param {{norm: string}[]} b
+ */
+function templatePrefix(a, b) {
+  let i = 0;
+  let j = 0;
+  let len = 0;
+  let matched = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i].norm === b[j].norm) {
+      i++;
+      j++;
+      matched++;
+      len = i;
+      continue;
+    }
+    let step = null;
+    for (let s = 1; s <= 2 * TEMPLATE_SLOT && step === null; s++) {
+      for (let di = 0; di <= Math.min(s, TEMPLATE_SLOT); di++) {
+        const dj = s - di;
+        if (dj > TEMPLATE_SLOT || i + di >= a.length || j + dj >= b.length) continue;
+        if (a[i + di].norm === b[j + dj].norm) {
+          step = [di, dj];
+          break;
+        }
+      }
+    }
+    if (step === null) break;
+    i += step[0];
+    j += step[1];
+  }
+  return { len, matched };
+}
 
 const q = (list) => list.map((x) => `'${x}'`).join(',');
 
@@ -928,6 +977,37 @@ export class Store {
   }
 
   // ───────────────────────── 검색 (FIND) ─────────────────────────
+
+  /**
+   * 자동 회상 질의에서 틀 줄을 뺀다(이슈 #18). 줄마다, 이 뱅크의 이전 사용자 발화 중 그 줄과 같은 낱말 머리로 시작하는 줄을
+   * 가진 발화를 찾고, TEMPLATE_MIN_REPEATS 번째로 긴 공통 머리만큼 그 줄 앞부분을 지운다(머리가 TEMPLATE_MIN_TOKENS 낱말 이상일 때).
+   * 줄 전체가 틀이면 줄이 빠지고, "[중계 머리말] 본문" 처럼 틀 뒤에 본문이 있으면 본문만 남는다. 형식을 하드코딩하지 않는다.
+   * @param {string} prompt @returns {{text: string, removedLines: number, removedTokens: number}}
+   */
+  stripTemplateLines(prompt) {
+    const lines = prompt.split(/\r?\n/);
+    const kept = [];
+    let removedLines = 0;
+    let removedTokens = 0;
+    const find = this.db.prepare(`SELECT e.text FROM events_words w JOIN events e ON e.id = w.rowid WHERE events_words MATCH ? AND e.role = 'user' ORDER BY e.id DESC LIMIT ${TEMPLATE_CANDIDATES}`);
+    lines.forEach((line, n) => {
+      const toks = lineTokens(line);
+      const probe = toks.slice(0, TEMPLATE_MIN_TOKENS).filter((t) => t.norm !== '#');
+      if (n >= TEMPLATE_MAX_LINES || toks.length < TEMPLATE_MIN_TOKENS || probe.length === 0) return kept.push(line);
+      const prefixes = find.all(probe.map((t) => ftsPhrase(t.norm)).join(' AND ')).map(({ text }) => Math.max(0, ...text.split(/\r?\n/).map((l) => {
+        const p = templatePrefix(toks, lineTokens(l));
+        return p.matched >= TEMPLATE_MIN_TOKENS ? p.len : 0;
+      })));
+      prefixes.sort((a, b) => b - a);
+      const k = prefixes[TEMPLATE_MIN_REPEATS - 1] ?? 0;
+      if (k < TEMPLATE_MIN_TOKENS) return kept.push(line);
+      removedTokens += k;
+      const rest = k >= toks.length ? '' : line.slice(toks[k - 1].end);
+      if (rest.trim() === '') removedLines++;
+      else kept.push(rest);
+    });
+    return { text: kept.join('\n'), removedLines, removedTokens };
+  }
 
   /**
    * 상태 항목·probe·원문을 어휘로 검색한다.
