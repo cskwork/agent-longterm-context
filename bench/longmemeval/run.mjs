@@ -48,12 +48,14 @@ const { values: opt } = parseArgs({
     'max-turns': { type: 'string', default: '12' },
     'max-usd': { type: 'string', default: '0.5' },
     'auto-budget': { type: 'string', default: '8000' },
+    'later-min-weight': { type: 'string', default: '10' },
+    'later-budget': { type: 'string', default: '2000' },
     guide: { type: 'boolean', default: false },
     effort: { type: 'string' },
   },
 });
 if (!opt.data || !opt.out) throw new Error('--data and --out are required');
-if (!['auto', 'alc', 'full'].includes(opt.mode)) throw new Error(`--mode must be auto, alc or full: ${opt.mode}`);
+if (!['auto', 'alc', 'full', 'later'].includes(opt.mode)) throw new Error(`--mode must be auto, alc, full or later: ${opt.mode}`);
 const sessionIdScheme = opt.mode === 'full' ? 'transcript-ordinal' : SESSION_ID_SCHEME;
 
 function ingest(q, home) {
@@ -80,6 +82,23 @@ function autoContext(q, home) {
     store.close();
   }
 }
+
+/** mode=later: the question arrives as a later prompt of a session (auto-recall 0.5.0). Nothing from this bank was
+ * attached before and nothing of it is in the conversation, so every hit is new. The hits are attached at
+ * --later-budget only when the best weight is at least --later-min-weight; otherwise only the one-line reminder. */
+function laterContext(q, home) {
+  const now = lmeDate(q.question_date);
+  const store = new Store({ file: bankFile(home, BANK), bank: BANK, now: () => now });
+  try {
+    const r = store.recall({ query: q.question, limit: 50 });
+    const weight = r.signal?.bestWeight ?? 0;
+    const attach = weight > 0 && weight >= Number(opt['later-min-weight']);
+    return { weight, hits: attach ? renderRecall(r, 'raw', Number(opt['later-budget']), store) : null };
+  } finally {
+    store.close();
+  }
+}
+const REMINDER = `Past context for this session was attached at its first prompt (bank=${BANK}). For earlier decisions, reasons, or work that is not in this conversation, call context_recall, then context_read on the hits.`;
 
 function claude(args, input) {
   return new Promise((resolve, reject) => {
@@ -131,15 +150,26 @@ Today is ${date}.
 Answer from the ledger. You answer in one turn and the user cannot reply, so never ask a question back and never offer to look something up: when the part you need is cut off, a matching session was left out, or the ledger does not mention what is asked, call context_read with the ev ids (full message plus neighbouring turns) or context_recall with other keywords now, and then answer.
 If the memory does not contain the information, say you don't know. Finish with a concise final answer.${guide()}`;
 
+const REMINDER_SYSTEM = (date) => `You are a personal assistant with long-term memory of your past chat sessions with the user, available through the context_recall tool (lexical search over raw past messages) and context_read (expand hits by id).
+Today is ${date}.
+You answer in one turn and the user cannot reply, so never ask a question back.
+If the memory does not contain the information, say you don't know. Finish with a concise final answer.${guide()}`;
+
 const FULL_SYSTEM = (date) => `You are a personal assistant. Below the question are the full transcripts of your past chat sessions with the user, each with its date.
 Today is ${date}. Answer the question from those sessions. If they do not contain the information, say you don't know. Finish with a concise final answer.${guide()}`;
 
 async function answer(q, home) {
   const date = q.question_date;
-  if (opt.mode === 'alc' || opt.mode === 'auto') {
+  if (opt.mode === 'alc' || opt.mode === 'auto' || opt.mode === 'later') {
     const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date), ALC_TZ: 'UTC' } } } };
     const args = [...ANSWER_ARGS, '--model', opt.model, '--max-turns', opt['max-turns'], '--max-budget-usd', opt['max-usd'], '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', 'mcp__alc__context_recall', 'mcp__alc__context_read'];
     if (opt.mode === 'alc') return { ...(await claude([...args, '--system-prompt', ALC_SYSTEM(date)], `Question: ${q.question}`)), auto_tokens: 0 };
+    if (opt.mode === 'later') {
+      const { weight, hits: lh } = laterContext(q, home);
+      const extra = { later_weight: Math.round(weight * 10) / 10, later_attached: lh !== null, auto_tokens: lh ? estimateTokens(lh) : 0 };
+      if (lh) return { ...(await claude([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${lh}\n</memory ledger>`)), ...extra };
+      return { ...(await claude([...args, '--system-prompt', REMINDER_SYSTEM(date)], `Question: ${q.question}\n\n<memory reminder>${REMINDER}</memory reminder>`)), ...extra };
+    }
     const hits = autoContext(q, home);
     return { ...(await claude([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${hits}\n</memory ledger>`)), auto_tokens: estimateTokens(hits) };
   }
@@ -174,7 +204,8 @@ async function runOne(q) {
     session_id_scheme: sessionIdScheme,
     guide: opt.guide,
     effort: opt.effort ?? null,
-    auto_budget: opt.mode === 'auto' ? Number(opt['auto-budget']) : null,
+    auto_budget: opt.mode === 'auto' ? Number(opt['auto-budget']) : opt.mode === 'later' ? Number(opt['later-budget']) : null,
+    later_min_weight: opt.mode === 'later' ? Number(opt['later-min-weight']) : undefined,
     model: opt.model,
     judge_model: opt['judge-model'],
     question: q.question,
@@ -188,6 +219,8 @@ async function runOne(q) {
     answer_ms: ms,
     answer_turns: a.num_turns,
     auto_context_tokens: a.auto_tokens ?? 0,
+    later_weight: a.later_weight,
+    later_attached: a.later_attached,
     input_tokens: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
     output_tokens: u.output_tokens,
     answer_cost_usd: a.total_cost_usd,

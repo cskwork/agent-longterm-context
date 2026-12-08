@@ -176,6 +176,14 @@ CREATE UNIQUE INDEX probe_targets_event ON probe_targets(probe_id, event_id) WHE
 /** sqlite 행(null prototype)을 보통 객체로 */
 const plain = (row) => ({ ...row });
 
+/** ADD/UPDATE 의 가져오기 출처(origin: {key, sha}) → 연산 detail. MCP 스키마에는 없어 migrate 만 쓴다. @param {Record<string, any>} op */
+function originDetail(op) {
+  if (op.origin === undefined) return {};
+  const o = op.origin;
+  if (o === null || typeof o !== 'object' || typeof o.sha !== 'string' || !o.sha) throw new AlcError('INVALID_INPUT', 'origin 은 {key, sha} 문자열 객체여야 함');
+  return { origin: { key: text('origin.key', o.key, LIMITS.reason), sha: o.sha } };
+}
+
 /** @param {string} field @param {unknown} v @param {string[]} allowed */
 function oneOfValues(field, v, allowed) {
   if (typeof v !== 'string' || !allowed.includes(v)) {
@@ -371,6 +379,19 @@ export class Store {
     return plain(row);
   }
 
+  /**
+   * 가져오기(migrate)로 만든 항목의 출처, 가장 최근 ADD/UPDATE 부터. detail.origin({key, sha})이 있는 연산과,
+   * reason 이 legacyPrefix 로 시작하는 연산(origin 이 생기기 전 수동 가져오기)을 함께 돌려준다.
+   * touched: 그 뒤에 그 항목을 확정·기각했거나 그 항목을 대체한(다른 분기 포함) 연산이 있다. LINK 는 세지 않는다.
+   * @param {string} legacyPrefix @returns {{item: number, status: string, origin: {key: string, sha: string}|null, reason: string|null, touched: boolean}[]}
+   */
+  origins(legacyPrefix) {
+    return this.db
+      .prepare("SELECT o.item_id AS item, i.status AS status, json_extract(o.detail, '$.origin') AS origin, o.reason AS reason, EXISTS (SELECT 1 FROM ops t WHERE (t.item_id = o.item_id OR t.from_item_id = o.item_id) AND t.id > o.id AND t.op IN ('CONFIRM', 'UPDATE', 'REJECT')) AS touched FROM ops o JOIN items i ON i.id = o.item_id WHERE o.op IN ('ADD', 'UPDATE') AND (json_extract(o.detail, '$.origin') IS NOT NULL OR substr(o.reason, 1, ?) = ?) ORDER BY o.id DESC")
+      .all(legacyPrefix.length, legacyPrefix)
+      .map((r) => ({ item: Number(r.item), status: String(r.status), origin: r.origin ? JSON.parse(String(r.origin)) : null, reason: r.reason === null ? null : String(r.reason), touched: Boolean(r.touched) }));
+  }
+
   // ───────────────────────── 상태 연산 ─────────────────────────
 
   /**
@@ -424,7 +445,7 @@ export class Store {
     const branch = this.#openBranch(op.branch ?? MAIN);
     const sources = this.#sources(op, ctx);
     const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: null, ts: ctx.ts });
-    const opId = this.#recordOp(ctx, { op: 'ADD', itemId, branch, reason: op.reason, detail: {}, sources });
+    const opId = this.#recordOp(ctx, { op: 'ADD', itemId, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     this.#setRef(ctx, op.ref, itemId);
     return { op: 'ADD', item: itemId };
@@ -452,7 +473,7 @@ export class Store {
     }
     const sources = this.#sources(op, ctx);
     const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: target.id, ts: ctx.ts });
-    const opId = this.#recordOp(ctx, { op: 'UPDATE', itemId, fromItemId: target.id, branch, reason: op.reason, detail: {}, sources });
+    const opId = this.#recordOp(ctx, { op: 'UPDATE', itemId, fromItemId: target.id, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     if (branch === target.branch) this.#change(target, 'status', 'superseded', opId, ctx.ts);
     this.#setRef(ctx, op.ref, itemId);
@@ -910,13 +931,12 @@ export class Store {
 
   /**
    * 상태 항목·probe·원문을 어휘로 검색한다.
-   * excludeRoles: 원문 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
-   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[]}} o
+   * recency: 세션 선택에서 최근 세션을 앞세운다. 점수 = 1/(60+첫 적중 순위) × (1 + weight × 0.5^(경과 일/halfLifeDays)).
+   *   예산에 다 못 싣는 경우 오래된 세션 대신 최근 세션이 실린다(바뀐 규칙의 새 버전이 빠지는 것을 줄인다).
+   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}}} o
    */
-  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [], passages = false }) {
+  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
-    // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
-    // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
     const terms = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (terms.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
     const s = since === undefined ? null : isoTime('since', since);
@@ -951,11 +971,29 @@ export class Store {
     // passages: 패시지 색인으로 찾는다(도구 줄은 색인에 없음). 원장 'focus' 가 쓴다.
     const res = passages ? this.searchPassages({ query, since, until, limit: SESSION_POOL }) : this.search({ query, since, until, limit: SESSION_POOL, excludeRoles });
     const found = res.events.map((e, rank) => ({ ...e, rank }));
-    const sessions = passages ? this.#groupPassageSessions(found, s, u) : this.#groupSessions(found, s, u);
+    let sessions = passages ? this.#groupPassageSessions(found, s, u) : this.#groupSessions(found, s, u);
+    if (recency) {
+      const { halfLifeDays: h, weight: w } = recency;
+      if (!(h > 0) || !(w >= 0)) throw new AlcError('INVALID_INPUT', `recency 는 halfLifeDays > 0, weight >= 0: ${JSON.stringify(recency)}`);
+      const now = Date.parse(this.now());
+      const score = (g) => {
+        const last = g.hits.reduce((m, e) => (e.ts > m ? e.ts : m), g.hits[0].ts);
+        const age = Math.max(0, (now - Date.parse(last)) / 86400000);
+        return (1 / (60 + g.hits[0].rank)) * (1 + w * 0.5 ** (age / h));
+      };
+      sessions = sessions.map((g) => ({ g, sc: score(g) })).sort((a, b) => b.sc - a.sc).map((x) => x.g);
+    }
+    // 관련도 신호: 상위 원문이 질문의 드문 낱말 가중치를 얼마나 덮는지(0~1). 자동 회상에서 약한 일치를 거르는 데 쓴다.
+    // bestWeight = 상위 20건 중 가장 많이 덮은 원문의 드문 낱말 가중치 합(흔한 낱말만 걸리면 낮다)
+    const top = found.slice(0, 20);
+    const signal = {
+      coverage: top.length ? Math.max(...top.map((e) => e.coverage)) : 0,
+      bestWeight: top.length ? Math.max(...top.map((e) => e.coverage * res.queryWeight)) : 0,
+      queryWeight: res.queryWeight,
+    };
 
-    // 패시지 검색은 같은 원문의 여러 조각이 따로 걸릴 수 있어 events 는 원문 단위로 한 번씩
     const events = passages ? [...new Map(found.map((e) => [e.id, e])).values()] : found;
-    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: events.slice(0, limit), sessions, searchTerms: res.terms, termWeights: /** @type {any} */ (res).termWeights };
+    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: events.slice(0, limit), sessions, signal, searchTerms: res.terms, termWeights: /** @type {any} */ (res).termWeights };
   }
 
   /**
@@ -1101,15 +1139,17 @@ export class Store {
   search({ query, since, until, limit = 20, excludeRoles = [] }) {
     for (const r of excludeRoles) if (!ROLES.includes(r) || r === 'user') throw new AlcError('INVALID_INPUT', `excludeRoles 에는 ${ROLES.filter((x) => x !== 'user').join('|')} 만 쓸 수 있음: ${r}`);
     const skip = new Set(excludeRoles);
-    // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
-    // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
+    // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 15초 초과).
+    // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다. 평가 질문은 최대 17개라 영향이 없다.
     const terms = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
-    if (terms.length === 0) return { terms, events: [] };
+    if (terms.length === 0) return { terms, events: [], queryWeight: 0 };
     const POOL = Math.max(limit * 5, 200);
     // 후보: 영어·숫자 낱말은 낱말 색인(bm25 순), 한글 낱말은 trigram/LIKE
+    // 역할·기간 조건은 후보를 모은 뒤 건다. 상한 전에 거는 부분 질의(rowid IN ...)는 13.5만 건 뱅크에서 회상 CPU 를 0.2초 → 5~7초로 늘리고
+    // 실무 기록 평가의 정답 근거 포함률도 올리지 못했다(확인 분할 20 → 18, 2026-12-07).
     const words = terms.filter((t) => !hasHangul(t));
     const bm = words.length
       ? this.db.prepare(`SELECT rowid AS id FROM events_words WHERE events_words MATCH ? ORDER BY bm25(events_words) LIMIT ${POOL}`).all(words.map(ftsPhrase).join(' OR ')).map((r) => r.id)
@@ -1124,7 +1164,7 @@ export class Store {
       hangulIds.set(t, list);
       for (const id of list) ids.add(id);
     }
-    if (ids.size === 0) return { terms, events: [] };
+    if (ids.size === 0) return { terms, events: [], queryWeight: 0 };
 
     const bmRank = new Map(bm.map((id, r) => [id, r]));
     const fetched = new Map(
@@ -1140,6 +1180,8 @@ export class Store {
     const cand = JSON.stringify(rows.map((e) => e.id));
     const weightOf = new Map(rows.map((e) => [e.id, 0]));
     const matched = new Map(rows.map((e) => [e.id, 0]));
+    /** @type {Map<string, number>} */
+    const dfOf = new Map();
     for (const t of terms) {
       let df;
       let hit;
@@ -1150,6 +1192,7 @@ export class Store {
         df = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM events_words WHERE events_words MATCH ?').get(ftsPhrase(t))).n;
         hit = new Set(this.db.prepare('SELECT rowid AS id FROM events_words WHERE events_words MATCH ? AND rowid IN (SELECT value FROM json_each(?))').all(ftsPhrase(t), cand).map((r) => r.id));
       }
+      dfOf.set(t, df);
       if (df === 0) continue;
       const w = Math.log(1 + total / df);
       for (const id of hit) {
@@ -1157,7 +1200,16 @@ export class Store {
         matched.set(id, matched.get(id) + 1);
       }
     }
-    for (const e of rows) e.score = matched.get(e.id);
+    // 질문 전체 가중치(코퍼스에 있는 낱말만). coverage = 원문이 덮은 몫
+    let queryWeight = 0;
+    for (const t of terms) {
+      const df = dfOf.get(t);
+      if (df) queryWeight += Math.log(1 + total / df);
+    }
+    for (const e of rows) {
+      e.score = matched.get(e.id);
+      e.coverage = queryWeight > 0 ? weightOf.get(e.id) / queryWeight : 0;
+    }
     // 두 순위: bm25(낱말 빈도·문서 길이 반영) + 희소성 가중 커버리지. RRF 로 합친다.
     const byCoverage = [...rows].sort((a, b) => weightOf.get(b.id) - weightOf.get(a.id) || (bmRank.get(a.id) ?? POOL) - (bmRank.get(b.id) ?? POOL) || b.id - a.id).map((e) => e.id);
     const byId = new Map(rows.map((e) => [e.id, e]));
@@ -1170,7 +1222,7 @@ export class Store {
       .sort((a, b) => b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
       .slice(0, limit)
       .map(([id]) => byId.get(id));
-    return { terms, events: out };
+    return { terms, events: out, queryWeight };
   }
 
   /** 뱅크 요약 수치 */

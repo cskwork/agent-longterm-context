@@ -96,6 +96,7 @@ test('스키마 1 뱅크를 열면 낱말 색인을 만들고 기존 원문을 �
     reopened.close(); // Windows 는 열린 파일을 못 지우므로 임시 폴더 정리 전에 닫는다
   }
 });
+
 test('search·recall: 긴 붙여넣기는 앞쪽 MAX_SEARCH_TERMS 개 검색어만 쓴다', (t) => {
   const s = memStore(t);
   s.importEvents([{ ts: '2023-05-20T00:00:00Z', role: 'user', text: '낱말1 캐시 만료 정책' }]);
@@ -120,16 +121,13 @@ test('스키마 2 뱅크를 열면 패시지 색인을 만들고, 도구 줄·�
   raw.exec('DROP TABLE passages; DROP TABLE pass_words; DROP TABLE pass_ko; PRAGMA user_version = 2;');
   raw.close();
   const s = new Store({ file, bank: 'v2' });
-  try {
-    const rows = /** @type {any[]} */ (s.db.prepare('SELECT event_id, role, dup_count FROM passages ORDER BY id').all());
-    assert.ok(rows.every((r) => r.role !== 'tool'), '도구 줄은 색인하지 않는다');
-    const dup = rows.find((r) => r.dup_count === 2);
-    assert.equal(s.event(dup.event_id).session, 'b', '반복 단락은 늦은 원문(세션 b)이 남는다');
-    const hit = s.searchPassages({ query: '만료 600초' }).events;
-    assert.ok(hit.some((e) => e.role === 'agent'));
-  } finally {
-    s.close(); // Windows 는 열린 파일을 못 지우므로 임시 폴더 정리 전에 닫는다
-  }
+  t.after(() => s.close());
+  const rows = /** @type {any[]} */ (s.db.prepare('SELECT event_id, role, dup_count FROM passages ORDER BY id').all());
+  assert.ok(rows.every((r) => r.role !== 'tool'), '도구 줄은 색인하지 않는다');
+  const dup = rows.find((r) => r.dup_count === 2);
+  assert.equal(s.event(dup.event_id).session, 'b', '반복 단락은 늦은 원문(세션 b)이 남는다');
+  const hit = s.searchPassages({ query: '만료 600초' }).events;
+  assert.ok(hit.some((e) => e.role === 'agent'));
 });
 
 test('recall passages + 원장 focus: 사용자 적중 뒤 에이전트 답을 함께 싣는다', (t) => {

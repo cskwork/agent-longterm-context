@@ -1,0 +1,101 @@
+// 사용자 설정 파일 <ALC_HOME>/config.json (선택).
+//
+// {
+//   "banks":  { "/abs/project/path": "my-project" },   // 작업 폴더 → 뱅크. 하위 폴더(워크트리 포함)도 같은 뱅크. 가장 긴 경로가 이긴다.
+//   "recall": { "budget": 8000, "ledger": "hits", "excludeRoles": ["tool"], "minWeight": 10 }  // 자동 회상·context_recall 기본값
+//   ledger: session(세션의 사용자 발화 전부) | hits(걸린 발화와 앞뒤) | focus(스키마 3 패시지 검색 + 걸린 대목·에이전트 답. 도구 줄은 색인에 없어 excludeRoles 와 무관)
+//   firstPromptOnly: 자동 회상 전용. 기본 true. 세션(훅 JSON 의 session_id)마다 회상 결과를 처음 붙인 한 번만 붙인다. false 면 매 프롬프트 회상.
+//   laterMinWeight, laterBudget: 자동 회상 전용. 기본 10, 8000. firstPromptOnly 일 때 이후 프롬프트도 다시 검색해, 이 대화에 없고
+//     아직 붙이지 않은 기억의 가중치가 laterMinWeight 이상이면 laterBudget 으로 붙인다. laterBudget 0 이면 다시 검색하지 않는다.
+//   reminder: 자동 회상 전용. 기본 true. 이후 프롬프트에 붙일 기억이 없으면 기억 도구를 쓰라는 한 줄 안내를 붙인다.
+//   minWeight: 자동 회상 전용. 가장 잘 맞은 원문의 드문 낱말 가중치 합(signal.bestWeight)이 이보다 낮으면 아무것도 붙이지 않는다.
+// }
+//
+// banks 가 하나라도 있으면 "옵트인" 모드다: 훅(auto-recall, import-transcript)은 연결된 폴더에서만 동작하고
+// 그 밖에서는 아무것도 하지 않는다. 파일이 없으면 예전처럼 --bank / ALC_BANK / "default" 를 쓴다.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { AlcError } from './errors.mjs';
+import { resolveDefaultBank, validateName } from './paths.mjs';
+import { ROLES } from './store.mjs';
+import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+
+export const LEDGER_MODES = ['session', 'hits', 'focus'];
+
+/**
+ * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}}} RecallDefaults
+ * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
+ */
+
+/** @param {string} home @returns {Config} */
+export function loadConfig(home) {
+  const file = path.join(home, 'config.json');
+  if (!fs.existsSync(file)) return { banks: [], recall: {}, telemetry: false, file: null };
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new AlcError('CONFIG', `${file} 해석 실패: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new AlcError('CONFIG', `${file}: 최상위는 객체여야 함`);
+  const banks = Object.entries(raw.banks ?? {}).map(([dir, bank]) => {
+    if (!path.isAbsolute(dir)) throw new AlcError('CONFIG', `${file}: banks 의 경로는 절대 경로여야 함: ${dir}`);
+    // [실제 경로, 뱅크, 적은 경로]. 적은 경로는 심볼릭 링크를 풀기 전 이름(Claude 프로젝트 폴더 이름 비교용)
+    return /** @type {[string, string, string]} */ ([realDir(dir), validateName('bank', bank), path.resolve(dir)]);
+  });
+  if (raw.telemetry !== undefined && typeof raw.telemetry !== 'boolean') throw new AlcError('CONFIG', `${file}: telemetry 는 true/false`);
+  return { banks, recall: checkRecall(raw.recall ?? {}, file), telemetry: raw.telemetry === true, file };
+}
+
+/** 심볼릭 링크를 풀어 비교한다(없는 경로는 그대로) @param {string} dir */
+function realDir(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+/** @param {any} r @param {string} file @returns {RecallDefaults} */
+function checkRecall(r, file) {
+  if (r === null || typeof r !== 'object' || Array.isArray(r)) throw new AlcError('CONFIG', `${file}: recall 은 객체여야 함`);
+  if (r.budget !== undefined && !(Number.isInteger(r.budget) && r.budget >= MIN_BUDGET && r.budget <= MAX_BUDGET)) throw new AlcError('CONFIG', `${file}: recall.budget 은 ${MIN_BUDGET}~${MAX_BUDGET} 정수여야 함`);
+  if (r.ledger !== undefined && !LEDGER_MODES.includes(r.ledger)) throw new AlcError('CONFIG', `${file}: recall.ledger 는 ${LEDGER_MODES.join('|')} 중 하나`);
+  if (r.excludeRoles !== undefined && (!Array.isArray(r.excludeRoles) || r.excludeRoles.some((x) => !ROLES.includes(x) || x === 'user'))) {
+    throw new AlcError('CONFIG', `${file}: recall.excludeRoles 는 ${ROLES.filter((x) => x !== 'user').join('|')} 의 배열`);
+  }
+  if (r.minWeight !== undefined && !(typeof r.minWeight === 'number' && Number.isFinite(r.minWeight) && r.minWeight >= 0)) throw new AlcError('CONFIG', `${file}: recall.minWeight 는 0 이상 숫자`);
+  if (r.firstPromptOnly !== undefined && typeof r.firstPromptOnly !== 'boolean') throw new AlcError('CONFIG', `${file}: recall.firstPromptOnly 는 true/false`);
+  if (r.reminder !== undefined && typeof r.reminder !== 'boolean') throw new AlcError('CONFIG', `${file}: recall.reminder 는 true/false`);
+  if (r.laterMinWeight !== undefined && !(typeof r.laterMinWeight === 'number' && r.laterMinWeight >= 0)) throw new AlcError('CONFIG', `${file}: recall.laterMinWeight 는 0 이상 숫자`);
+  if (r.laterBudget !== undefined && !(Number.isInteger(r.laterBudget) && r.laterBudget >= 0)) throw new AlcError('CONFIG', `${file}: recall.laterBudget 는 0 이상 정수`);
+  const num = (x) => typeof x === 'number' && Number.isFinite(x);
+  if (r.recency !== undefined && !(r.recency && num(r.recency.halfLifeDays) && num(r.recency.weight) && r.recency.halfLifeDays > 0 && r.recency.weight >= 0)) throw new AlcError('CONFIG', `${file}: recall.recency 는 {halfLifeDays > 0, weight >= 0}`);
+  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, firstPromptOnly: r.firstPromptOnly, reminder: r.reminder, laterMinWeight: r.laterMinWeight, laterBudget: r.laterBudget, recency: r.recency };
+}
+
+/**
+ * 작업 폴더에 연결된 뱅크. 연결된 경로 자신이나 그 하위면 해당 뱅크, 여럿이면 가장 긴 경로.
+ * @param {Config} config @param {string|undefined} cwd @returns {string|null}
+ */
+export function bankForCwd(config, cwd) {
+  if (!cwd) return null;
+  const dir = realDir(cwd);
+  let best = null;
+  for (const [root, bank] of config.banks) {
+    if ((dir === root || dir.startsWith(root + path.sep)) && (!best || root.length > best[0].length)) best = [root, bank];
+  }
+  return best ? best[1] : null;
+}
+
+/**
+ * 훅·가져오기가 쓸 뱅크. bank(--bank) > ALC_BANK > config.json 의 작업 폴더 연결 > "default".
+ * 연결이 하나라도 있는데 이 폴더가 연결되지 않았으면 null(아무것도 하지 않음).
+ * @param {{bank?: string, config: Config, cwd?: string|null, env?: NodeJS.ProcessEnv}} o @returns {string|null}
+ */
+export function bankFor({ bank, config, cwd, env = process.env }) {
+  if (bank !== undefined) return validateName('bank', bank);
+  if (env.ALC_BANK !== undefined) return resolveDefaultBank(env);
+  return bankForCwd(config, cwd ?? undefined) ?? (config.banks.length ? null : resolveDefaultBank(env));
+}

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // agent-longterm-context CLI. MCP 도구와 같은 정의·검증을 쓴다.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 const [major, minor] = process.versions.node.split('.').map(Number);
@@ -27,17 +29,29 @@ const HELP = `alc — agent-longterm-context CLI
   log --role <user|agent|tool|system|note> --text <글|-> [--session s]
   recall <질의> [--since t] [--until t] [--status active|all] [--depth items|history|raw] [--limit n] [--budget n]
   read <원문 id>... [--around n] [--budget n]        원문 전문과 같은 세션의 앞뒤 발화
-  auto-recall [--prompt 글] [--log] [--budget n]     자동 회상: 질문 문장으로 검색한 결과를 출력한다.
+  auto-recall [--prompt 글] [--log] [--budget n]     자동 회상: 질문 문장으로 검색한 결과를 출력한다(첫 프롬프트 예산 기본 8000).
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
         --log 는 검색 뒤 그 질문을 user 원문으로 남긴다(훅 JSON 의 session_id 가 세션이 된다). 검색할 낱말이 없거나 일치가 없으면 아무것도 출력하지 않는다.
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
-        [--ledger session|hits|focus]: hits 는 걸린 세션의 사용자 발화를 전부 싣지 않고 일치 발화와 그 앞뒤만 싣는다(긴 코딩 세션용).
-          focus 는 패시지 색인(스키마 3, 도구 줄 제외)으로 찾아 걸린 대목과 그 뒤 에이전트 답을 싣는다.
-        [--exclude-roles tool,...]: 원문 후보에서 뺄 역할(사용자 발화는 뺄 수 없음). [--hook-json]: Codex 훅용 JSON 출력.
-  import-transcript [--file 경로] [--format claude|codex] [--verbose]
-        Claude Code·Codex 대화 기록(JSONL)의 새 줄을 원문으로 넣는다(사용자·에이전트 발화, 도구 호출 한 줄 요약). --file 이 없으면
-        표준입력의 훅 JSON(transcript_path, session_id)을 읽는다(Stop 훅). 같은 원문은 두 번 넣지 않는다. 세션 이름은 conversation:<id>.
+        [--ledger session|hits] [--exclude-roles tool] [--hook-json] [--min-weight n]: 원장 방식, 후보에서 뺄 역할, Codex 용 JSON 출력,
+        약한 일치 거르기(가장 잘 맞은 원문의 드문 낱말 가중치 합이 n 미만이면 붙이지 않음. 상태 항목·probe 가 걸리면 거르지 않는다).
+        [--session s]: 세션 이름(훅 JSON 의 session_id 대신). 기본은 세션마다 처음 붙인 한 번만 회상한다(firstPromptOnly).
+        그 뒤 프롬프트는 다시 검색해, 이 대화에 없고 아직 붙이지 않은 기억이 강하게 맞을 때만(가중치 laterMinWeight 기본 10 이상)
+        예산 laterBudget(기본 8000)으로 붙인다. 아니면 기억 도구를 쓰라는 한 줄 안내만 붙인다(reminder). 세션 이름이 없으면 매번 회상한다.
+        가중치 = 원문 한 조각이 담은 프롬프트 낱말의 드묾 점수 ln(1 + 조각 수 / 그 낱말이 든 조각 수) 의 합.
+        [--every-prompt]: 매 프롬프트 회상(firstPromptOnly 끄기). [--first-prompt-only]: 설정과 관계없이 켜기. [--no-reminder]: 한 줄 안내 끄기.
+        [--later-min-weight n] [--later-budget n]: 이후 프롬프트의 기준·예산(--later-budget 0 이면 이후 프롬프트는 다시 검색하지 않음).
+        뱅크·예산·원장·firstPromptOnly·reminder·laterMinWeight·laterBudget 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
+  import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
+        대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
         사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
+  migrate <claude-memory|hindsight|transcripts|all> [--apply] [--include-automated]
+        [--map <hindsight 뱅크 또는 태그>=<뱅크>]... [--hindsight-url u(기본 ALC_HINDSIGHT_URL 또는 http://127.0.0.1:8888)] [--hindsight-file f] [--claude-dir d] [--codex-dir d]
+        다른 기억을 옮겨 온다. --apply 가 없으면 무엇을 옮길지만 보여 준다. 다시 실행해도 겹치지 않는다.
+        claude-memory: Claude Code 파일 기억 → 상태 항목(feedback·user 는 확정, project·reference 는 추론)
+        hindsight: Hindsight 핵심 페이지 → 상태 항목(추론). 기능 작업 페이지는 옮기지 않는다
+        transcripts: Claude Code·Codex 대화 기록 → 원문. 사람이 직접 연 대화만(SDK·codex exec·하위 에이전트는 --include-automated)
+        뱅크: --bank > ALC_BANK > config.json 의 작업 폴더 연결(연결이 있으면 연결된 폴더만) > "default". 훅과 같은 규칙이다. Hindsight 는 --map(태그 > Hindsight 뱅크) > --bank > 기본 뱅크
   history <항목 id> [--budget n]
   probe --question <질문> [--note 메모] [--item id]... [--event id]...
   probe --id <probe id> [--item id]... [--event id]...
@@ -67,9 +81,10 @@ const SPECS = {
   recall: { since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' } },
-  'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, verbose: { type: 'boolean' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' } },
+  'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
+  migrate: { apply: { type: 'boolean' }, 'include-automated': { type: 'boolean' }, map: { type: 'string', multiple: true }, 'hindsight-url': { type: 'string' }, 'hindsight-file': { type: 'string' }, 'claude-dir': { type: 'string' }, 'codex-dir': { type: 'string' } },
   diff: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, budget: { type: 'string' } },
 };
 
@@ -137,8 +152,49 @@ function toolArgs(cmd, v, pos) {
   throw new AlcError('INVALID_INPUT', `알 수 없는 명령: ${cmd}`);
 }
 
+/** 훅 JSON(표준입력). 프롬프트·세션·작업 폴더·대화 기록 경로를 꺼낸다. @param {string} cmd */
+function readHook(cmd) {
+  const raw = readStdin();
+  try {
+    const hook = JSON.parse(raw);
+    if (hook === null || typeof hook !== 'object') throw new Error('객체가 아님');
+    return hook;
+  } catch (err) {
+    throw new AlcError('INVALID_INPUT', `${cmd}: 표준입력이 훅 JSON 이 아님: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/**
+ * 훅이 쓸 뱅크. --bank > ALC_BANK > config.json 의 작업 폴더 연결 > "default".
+ * config.json 에 연결이 하나라도 있는데 이 폴더가 연결되지 않았으면 null(아무것도 하지 않음).
+ * @param {any} v @param {ReturnType<import('../src/config.mjs').loadConfig>} config @param {string|undefined} cwd
+ */
+async function hookBank(v, config, cwd) {
+  const { bankFor } = await import('../src/config.mjs');
+  return bankFor({ bank: v.bank, config, cwd: cwd ?? process.cwd() });
+}
+
+/** 계측 한 줄을 <home>/logs/<name>.jsonl 에 덧붙인다. config.json 의 "telemetry": true 또는 ALC_TELEMETRY=on 일 때만(실패해도 훅은 계속).
+ * @param {{home: string, config: {telemetry: boolean}}} ctx @param {string} name @param {object} rec */
+function telemetry({ home, config }, name, rec) {
+  if (!config.telemetry && process.env.ALC_TELEMETRY !== 'on') return;
+  try {
+    const dir = `${home}/logs`;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(`${dir}/${name}.jsonl`, `${JSON.stringify({ ts: new Date().toISOString(), ...rec })}\n`);
+  } catch {
+    // 계측 실패는 회상 결과에 영향을 주지 않는다
+  }
+}
+
 /** 자동 회상 (UserPromptSubmit 훅). 출력이 그대로 모델 맥락에 붙는다. @param {string[]} args */
+// The reminder must make the model search when the answer is not in the conversation: with the old wording, models
+// answered from the first-prompt ledger and searched in 23 of 197 LoCoMo later turns (Hindsight's bare tool: 97 of 270).
+const REMINDER = (bank) => `Memory (bank=${bank}) was searched only for this session's first prompt. If this message needs facts, decisions, or past work that are not in this conversation, search memory before answering: call context_recall with 2-5 distinctive keywords, then context_read on the hits. For lists or facts spread over several sessions, search again with related words and in the other language (Korean/English). (Hermes: alc_recall, alc_read)`;
+
 async function autoRecall(args) {
+  const t0 = performance.now();
+  const c0 = process.cpuUsage();
   const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS['auto-recall'] }, allowPositionals: true, strict: true });
   if (positionals.length) throw new AlcError('INVALID_INPUT', 'auto-recall: 위치 인자는 받지 않음 (--prompt 또는 표준입력)');
   // 자동화 도구(리뷰어·보고서 생성기 등)가 같은 설정으로 Claude 를 부를 때 끈다: 기계 프롬프트가 기억에 쌓이지 않고, 지난 대화가 그 프롬프트에 붙지 않는다.
@@ -148,42 +204,96 @@ async function autoRecall(args) {
   let prompt = v.prompt;
   /** @type {string|undefined} 훅이 알려 준 세션. --log 로 남기는 원문에 붙는다(회상 결과가 세션 단위로 묶인다). */
   let session;
+  /** @type {string|undefined} */
+  let cwd;
   if (prompt === undefined) {
-    const raw = readStdin();
-    let hook;
-    try {
-      hook = JSON.parse(raw);
-    } catch (err) {
-      throw new AlcError('INVALID_INPUT', `auto-recall: 표준입력이 훅 JSON 이 아님: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    const hook = readHook('auto-recall');
     if (typeof hook.prompt !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 에 prompt(문자열)가 없음');
     if (hook.session_id !== undefined && typeof hook.session_id !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 의 session_id 가 문자열이 아님');
     prompt = hook.prompt;
     session = hook.session_id;
+    cwd = typeof hook.cwd === 'string' ? hook.cwd : undefined;
   }
+  if (v.session !== undefined) session = v.session;
   const { isMachinePrompt } = await import('../src/machine-prompts.mjs');
   if (isMachinePrompt(prompt)) return 0;
   const { rankTerms } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget } = await import('../src/tokens.mjs');
-  const ledger = v.ledger ?? 'session';
-  if (!['session', 'hits', 'focus'].includes(ledger)) throw new AlcError('INVALID_INPUT', `--ledger 는 session|hits|focus: ${ledger}`);
-  const excludeRoles = v['exclude-roles'] === undefined ? [] : v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean);
-  const ctx = createContext();
+  const { LEDGER_MODES } = await import('../src/config.mjs');
+  const ctx = createContext({ cwd });
   try {
-    const store = ctx.store(v.bank);
-    if (prompt.trim() !== '' && rankTerms(prompt).length > 0) {
-      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, passages: ledger === 'focus' });
-      if (r.items.length + r.probes.length + r.events.length > 0) {
-        const out = `<memory hits: past context found for this message; expand with context_read>
-${renderRecall(r, 'raw', checkBudget(int('budget', v.budget) ?? 4000), store, { ledger })}
+    const bank = await hookBank(v, ctx.config, cwd);
+    if (bank === null) return 0;
+    const d = ctx.config.recall;
+    const ledger = v.ledger ?? d.ledger ?? 'session';
+    if (!LEDGER_MODES.includes(ledger)) throw new AlcError('INVALID_INPUT', `--ledger 는 ${LEDGER_MODES.join('|')} 중 하나: ${ledger}`);
+    const excludeRoles = v['exclude-roles'] !== undefined ? v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean) : d.excludeRoles ?? [];
+    const budget = checkBudget(int('budget', v.budget) ?? d.budget ?? 8000);
+    const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
+    if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
+    const store = ctx.store(bank);
+    // firstPromptOnly(기본 켬): 세션마다 회상 결과를 처음 붙인 뒤에는 건너뛴다. 긴 세션에서 매 프롬프트 수천 토큰이 쌓이는 것을 막는다.
+    // 건너뛴 프롬프트에는 기억 도구를 쓰라는 한 줄 안내(reminder)만 붙인다. Hindsight 훅과 같은 방식이다.
+    const firstOnly = v['every-prompt'] ? false : v['first-prompt-only'] ?? d.firstPromptOnly ?? true;
+    const reminder = !v['no-reminder'] && (d.reminder ?? true);
+    const marker = firstOnly && session ? path.join(ctx.home, 'recalled', bank, crypto.createHash('sha1').update(session).digest('hex')) : null;
+    const repeat = marker !== null && fs.existsSync(marker);
+    // Later prompts in a session (after the first recall): search again, keep only past context that is not in this
+    // conversation and was not attached before, and attach it only when it matches strongly (laterMinWeight) at laterBudget.
+    // Weight = sum of the rarity weights (ln(1 + passages / df)) of the prompt words that one past passage contains.
+    const laterMinWeight = v['later-min-weight'] !== undefined ? Number(v['later-min-weight']) : d.laterMinWeight ?? 10;
+    if (!(laterMinWeight >= 0)) throw new AlcError('INVALID_INPUT', `--later-min-weight 는 0 이상 숫자: ${v['later-min-weight']}`);
+    const laterBudget = int('later-budget', v['later-budget']) ?? d.laterBudget ?? 8000;
+    if (laterBudget !== 0) checkBudget(laterBudget);
+    const searchable = prompt.trim() !== '' && rankTerms(prompt).length > 0;
+    let out = '';
+    let body = '';
+    let gated = false;
+    /** @type {number|null} */
+    let laterWeight = null;
+    /** @type {any} */
+    let signal = null;
+    if (!repeat && searchable) {
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
+      signal = r.signal;
+      gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
+      if (!gated && r.items.length + r.probes.length + r.events.length > 0) {
+        out = `<memory hits: past context found for this message; expand with context_read>
+${(body = renderRecall(r, 'raw', budget, store, { ledger }))}
 </memory hits>
 `;
-        // Codex 의 UserPromptSubmit 훅은 JSON 출력의 additionalContext 로 맥락을 붙인다
-        process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
+      }
+    } else if (repeat && searchable && laterBudget > 0) {
+      const attached = new Set(fs.readFileSync(/** @type {string} */ (marker), 'utf8').split('\n').filter(Boolean).map(Number));
+      const own = new Set([session, `conversation:${session}`]);
+      /** @param {any} e */
+      const fresh = (e) => !own.has(e.session) && !attached.has(e.id);
+      const r = store.recall({ query: prompt, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
+      signal = r.signal;
+      const qw = r.signal?.queryWeight ?? 0;
+      const freshEvents = r.events.filter(fresh);
+      laterWeight = Math.max(0, ...freshEvents.map((e) => e.coverage * qw));
+      if (laterWeight > 0 && laterWeight >= laterMinWeight) {
+        const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0);
+        body = renderRecall({ ...r, items: [], probes: [], events: freshEvents, sessions }, 'raw', laterBudget, store, { ledger });
+        out = `<memory hits: new past context for this message, not in this conversation; expand with context_read>
+${body}
+</memory hits>
+`;
       }
     }
+    if (repeat && !out && reminder) out = `<memory reminder>${REMINDER(bank)}</memory reminder>\n`;
+    // The marker lists the event ids already attached in this session, one per line.
+    const shownIds = [...body.matchAll(/ev#(\d+)/g)].map((m) => `${m[1]}\n`).join('');
+    if (marker && !repeat && out) {
+      fs.mkdirSync(path.dirname(marker), { recursive: true });
+      fs.writeFileSync(marker, shownIds);
+    } else if (marker && repeat && shownIds) fs.appendFileSync(marker, shownIds);
+    if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
+    const cpu = process.cpuUsage(c0);
+    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }
@@ -192,35 +302,111 @@ ${renderRecall(r, 'raw', checkBudget(int('budget', v.budget) ?? 4000), store, { 
 
 /** 대화 기록 가져오기 (Stop 훅). 새 줄만 넣고 아무것도 출력하지 않는다(--verbose 면 요약). @param {string[]} args */
 async function importTranscriptCmd(args) {
+  const t0 = performance.now();
+  const c0 = process.cpuUsage();
   const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS['import-transcript'] }, allowPositionals: true, strict: true });
   if (positionals.length) throw new AlcError('INVALID_INPUT', 'import-transcript: 위치 인자는 받지 않음 (--file 또는 표준입력의 훅 JSON)');
   if (process.env.ALC_AUTO_RECALL === 'off') return 0;
-  if (v.format !== undefined && v.format !== 'claude' && v.format !== 'codex') throw new AlcError('INVALID_INPUT', `--format 은 claude 또는 codex: ${v.format}`);
   let file = v.file;
+  /** @type {string|undefined} */
+  let cwd = v.cwd;
   /** @type {string|undefined} */
   let sessionId;
   if (file === undefined) {
-    let hook;
-    try {
-      hook = JSON.parse(readStdin());
-    } catch (err) {
-      throw new AlcError('INVALID_INPUT', `import-transcript: 표준입력이 훅 JSON 이 아님: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    if (typeof hook?.transcript_path !== 'string' || !hook.transcript_path) return 0;
+    const hook = readHook('import-transcript');
+    if (typeof hook.transcript_path !== 'string' || !hook.transcript_path) return 0;
     file = hook.transcript_path;
+    cwd = typeof hook.cwd === 'string' ? hook.cwd : cwd;
     sessionId = typeof hook.session_id === 'string' ? hook.session_id : undefined;
   }
+  if (v.format !== undefined && v.format !== 'claude' && v.format !== 'codex') throw new AlcError('INVALID_INPUT', `--format 은 claude 또는 codex: ${v.format}`);
   const { createContext } = await import('../src/tools.mjs');
   const { importTranscript } = await import('../src/transcript.mjs');
-  const ctx = createContext();
+  const ctx = createContext({ cwd });
   try {
-    const store = ctx.store(v.bank);
-    const r = importTranscript(store, { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId });
-    if (v.verbose) process.stdout.write(`${JSON.stringify({ bank: store.bank, ...r })}\n`);
+    const bank = await hookBank(v, ctx.config, cwd);
+    if (bank === null) return 0;
+    const r = importTranscript(ctx.store(bank), { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId });
+    const cpu = process.cpuUsage(c0);
+    telemetry(ctx, 'import', { bank, file, ...r, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    if (v.verbose) process.stdout.write(`${JSON.stringify({ bank, ...r })}\n`);
   } finally {
     ctx.close();
   }
   return 0;
+}
+
+/** 다른 기억 옮겨 오기. @param {string[]} args */
+async function migrateCmd(args) {
+  const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS.migrate }, allowPositionals: true, strict: true });
+  const m = await import('../src/migrate.mjs');
+  const source = positionals[0];
+  if (positionals.length !== 1 || !(source === 'all' || m.MIGRATE_SOURCES.includes(source))) {
+    throw new AlcError('INVALID_INPUT', `migrate: 출처 하나를 줄 것: ${[...m.MIGRATE_SOURCES, 'all'].join('|')}`);
+  }
+  const want = (s) => source === 'all' || source === s;
+  const { validateName } = await import('../src/paths.mjs');
+  /** @type {Record<string, string>} Hindsight 뱅크 또는 태그 → 뱅크 */
+  const map = Object.create(null);
+  for (const pair of v.map ?? []) {
+    const i = pair.lastIndexOf('=');
+    if (i <= 0) throw new AlcError('INVALID_INPUT', `--map 은 <hindsight 뱅크 또는 태그>=<뱅크>: ${pair}`);
+    map[pair.slice(0, i)] = validateName('bank', pair.slice(i + 1));
+  }
+  const apply = Boolean(v.apply);
+  const dirs = m.defaultDirs();
+  const claudeDir = v['claude-dir'] ?? dirs.claude;
+  const hsFile = v['hindsight-file'];
+  /** @type {Record<string, any>} */
+  const report = { apply };
+  const lines = [];
+  const bankLines = (byBank, fmt) => Object.entries(byBank).map(([b, c]) => `  ${b}: ${fmt(c)}`);
+  const itemFmt = (c) => `추가 ${c.add}, 갱신 ${c.update}, 그대로 ${c.same}, 사용자가 바꿔 둠 ${c.kept}${c.elsewhere ? `, 다른 뱅크에 있음 ${c.elsewhere}` : ''}`;
+  const skipFmt = (s) => Object.entries(s).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ') || '없음';
+  const { createContext } = await import('../src/tools.mjs');
+  const ctx = createContext();
+  try {
+    // Hindsight 는 무엇이든 쓰기 전에 먼저 읽는다(주소를 직접 준 all 이 실패해도 반쯤 쓴 채로 끝나지 않게)
+    // all 에서는 기본 주소의 서버가 없어도 나머지를 한다
+    const pages = want('hindsight')
+      ? await m.loadHindsight({ url: v['hindsight-url'] ?? process.env.ALC_HINDSIGHT_URL, file: hsFile }).catch((err) => {
+          if (source !== 'all' || hsFile !== undefined || v['hindsight-url'] !== undefined || !(/** @type {any} */ (err).unreachable)) throw err;
+          return { error: err instanceof Error ? err.message : String(err) };
+        })
+      : null;
+    if (want('claude-memory')) {
+      const plan = m.planClaudeMemory({ dir: claudeDir, bank: v.bank, config: ctx.config });
+      const r = m.applyItems(ctx, plan.items, apply);
+      report['claude-memory'] = { ...r, skipped: plan.skipped };
+      lines.push(`claude-memory: 기억 ${plan.items.length}개 (건너뜀: ${skipFmt(plan.skipped)})`, ...bankLines(r.byBank, itemFmt), ...r.failed.map((f) => `  실패: ${f}`));
+    }
+    if (pages && !Array.isArray(pages)) {
+      report.hindsight = { skipped: true, error: pages.error };
+      lines.push(`hindsight: 건너뜀 (${pages.error})`);
+    } else if (pages) {
+      const snapshot = hsFile !== undefined ? path.resolve(hsFile) : m.hindsightSnapshotPath(ctx.home);
+      const plan = m.planHindsight(pages, { snapshot, bank: v.bank, map });
+      // 전문 파일은 실제로 넣거나 바꿀 항목이 있을 때만 남긴다
+      const dry = m.applyItems(ctx, plan.items, false);
+      const writes = !dry.failed.length && Object.values(dry.byBank).some((c) => c.add + c.update > 0);
+      if (apply && hsFile === undefined && writes) m.writeJsonAtomic(snapshot, pages);
+      const r = m.applyItems(ctx, plan.items, apply);
+      report.hindsight = { ...r, skipped: plan.skipped, snapshot };
+      lines.push(`hindsight: 페이지 ${pages.length}개 중 핵심 ${plan.items.length}개 (건너뜀: ${skipFmt(plan.skipped)})`, ...bankLines(r.byBank, itemFmt), ...r.failed.map((f) => `  실패: ${f}`));
+    }
+    if (want('transcripts')) {
+      const plan = m.planTranscripts({ claudeDir, codexDir: v['codex-dir'] ?? dirs.codex, bank: v.bank, config: ctx.config, includeAutomated: v['include-automated'] });
+      const r = m.importFiles(ctx, plan.files, apply);
+      report.transcripts = { ...r, skipped: plan.skipped };
+      lines.push(`transcripts: 대화 ${plan.files.length}개 (건너뜀: ${skipFmt(plan.skipped)})`, ...bankLines(r.byBank, (c) => (apply ? `대화 ${c.files}개, 원문 ${c.added}개 추가` : `후보 대화 ${c.files}개(새 줄만 가져옴)`)));
+      for (const f of r.failed) lines.push(`  실패: ${f}`);
+    }
+  } finally {
+    ctx.close();
+  }
+  if (!apply) lines.push('(계획만 보여 줌. 쓰려면 --apply)');
+  process.stdout.write(v.json ? `${JSON.stringify(report, null, 2)}\n` : `${lines.join('\n')}\n`);
+  return Object.values(report).some((x) => x?.failed?.length) ? 1 : 0;
 }
 
 async function main(argv) {
@@ -249,6 +435,7 @@ async function main(argv) {
   }
   if (cmd === 'auto-recall') return autoRecall(argv.slice(1));
   if (cmd === 'import-transcript') return importTranscriptCmd(argv.slice(1));
+  if (cmd === 'migrate') return migrateCmd(argv.slice(1));
   if (!(cmd in SPECS)) throw new AlcError('INVALID_INPUT', `알 수 없는 명령: ${cmd} (alc help 참고)`);
   const { values, positionals } = parseArgs({ args: argv.slice(1), options: { ...COMMON, ...SPECS[/** @type {keyof typeof SPECS} */ (cmd)] }, allowPositionals: true, strict: true });
   const [tool, args] = toolArgs(cmd, values, positionals);

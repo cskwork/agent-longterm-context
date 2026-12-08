@@ -143,13 +143,13 @@ Then add the auto-recall hook, which is the configuration the benchmark measures
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 4000" } ] }
+      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 8000" } ] }
     ]
   }
 }
 ```
 
-Every message the user sends is searched first and the ledger is attached, and `--log` stores the message for later sessions. A budget of 4,000 keeps everyday turns cheap; the benchmark used 16,000. [docs/clients.md](docs/clients.md) covers other clients (Codex, Cursor), scopes, and a SessionStart hook that injects the state.
+Every message the user sends is searched first and the ledger is attached, and `--log` stores the message for later sessions. The default first-prompt budget is 8,000 (4,000 before 0.7.0). Across 4k–32k, 8k is where the gain per extra token drops: the share of answerable LongMemEval questions whose evidence is fully shown goes 85.7% → 94.0% (S) and 70.2% → 83.4% (M) from 4k to 8k, then rises about 4 times more slowly per token (S 98.1%, M 88.3% at 16k). At 4k, answer accuracy was 88.0–89.2% against 92.0–92.6% at 16k. The benchmark used 16,000. [docs/clients.md](docs/clients.md) covers other clients (Codex, Cursor), scopes, and a SessionStart hook that injects the state. Since 0.6.0 the hook recalls in full once per session (`recall.firstPromptOnly`, default on). Later prompts search again and attach only new past context that matches strongly (weight ≥ `laterMinWeight` 10, at `laterBudget` 8000); otherwise a one-line reminder to use `context_recall`. On real sessions this attaches about 72% less than recalling on every message; when it attaches, accuracy matches every-prompt recall on LongMemEval (92.0% vs 93.8%) and multi-turn LoCoMo (92.0% vs 92.0%). Set `"firstPromptOnly": false` in `<ALC_HOME>/config.json` or pass `--every-prompt` to recall in full on every message. All evaluations: [bench/session-recall/README.md](bench/session-recall/README.md).
 
 You can also use it from the CLI only:
 
@@ -160,6 +160,23 @@ node bin/alc.mjs apply  --bank my-project --event-role user --event-text "Let's 
   --ops '[{"op":"ADD","kind":"decision","subject":"storage","body":"Use SQLite","certainty":"confirmed"}]'
 node bin/alc.mjs state  --bank my-project --budget 1500
 ```
+
+### Bring in existing memory
+
+`alc migrate` copies memory you already have. It only shows the plan until you add `--apply`, and running it again adds nothing new.
+
+```sh
+node bin/alc.mjs migrate all                       # plan: Claude Code memory files, Hindsight, past transcripts
+node bin/alc.mjs migrate claude-memory --apply     # ~/.claude/projects/*/memory/*.md → state items
+node bin/alc.mjs migrate hindsight --apply --map project:WEB=web   # Hindsight core pages → inferred state items
+node bin/alc.mjs migrate transcripts --apply       # Claude Code and Codex transcripts you ran yourself → raw history
+```
+
+- **claude-memory**: `feedback` and `user` memories become confirmed items, `project` and `reference` memories become inferred items. The bank comes from the project's work folder.
+- **hindsight**: only core pages (component, concept, convention, decision) move, as inferred `fact` items. Feature-work pages stay behind: on 69 real coding questions they raised accuracy only from 11.6% (no memory) to 15.9%. The full pages are saved to `<ALC_HOME>/migrate/`. `--map` routes a Hindsight bank or tag to a bank.
+- **transcripts**: only sessions a person opened (Claude Code CLI, desktop, or IDE; Codex TUI/CLI). Runs started through the SDK (`claude -p`, entrypoint `sdk-*`) or `codex exec`, and Codex subagents, carry no user words and repeat what the parent session already holds, so `--include-automated` is opt-in.
+- Banks follow the hook rule: `--bank` > `ALC_BANK` > folder mappings in `config.json` (with mappings, only mapped folders are imported) > `default`. An edited source updates its item instead of adding a new one, and items a user rejected, replaced, or confirmed are left alone. A state item already migrated into another bank stays there and is updated there (`다른 뱅크에 있음`); if another bank cannot be read, nothing is written.
+- **Before `--apply`**: map each project folder to its bank in `config.json` first. Hooks with a per-project `--bank` alone do not tell migrate where a folder belongs, so everything lands in `default`. Transcript import is tracked per bank, so changing a mapping after importing transcripts imports them again into the new bank. If a hook already logs prompts (`auto-recall --log`), migrated transcripts repeat those prompts.
 
 Tool output is currently written in Korean (section titles and labels such as `10일 전`, "10 days ago"). The benchmark ran with these labels.
 
@@ -274,6 +291,7 @@ All results are published as measured, including failures and unfavourable numbe
 
 The design docs are in Korean.
 
+- [docs/overview/alc-overview.pdf](docs/overview/alc-overview.pdf) — architecture and principles with diagrams, every experiment so far, comparison tables (Korean; updated on every major release)
 - [CHANGELOG.md](CHANGELOG.md) — release notes
 - [AGENTS.md](AGENTS.md) — install steps and tool rules for agents
 - [bench/longmemeval/](bench/longmemeval/) — benchmark runner, judge prompts, raw results

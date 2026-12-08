@@ -10,9 +10,11 @@
 
 ## 1. 설치 (번호 순서대로 실행)
 
-아래에서 `<REPO>` 는 이 저장소를 clone 한 **절대 경로**, `<BANK>` 는 프로젝트 이름(예: `my-project`)이다.
+기본은 **전역 설치**다. 이 사용자의 홈 아래 모든 폴더에서 기억이 켜지고, 홈 밖(`/tmp`, OS 임시 폴더 같은 자동화 실행 위치)에서는 훅이 아무것도 하지 않는다. 한 프로젝트에서만 쓰려면 아래 "프로젝트 하나에만 설치"를 따른다.
 
-1. 저장소 받기
+아래에서 `<REPO>` 는 이 저장소를 clone 한 **절대 경로**, `<HOME>` 은 사용자 홈의 절대 경로, `<BANK>` 는 뱅크 이름(예: `agents`)이다. `<ALC_HOME>` 은 저장 위치(기본 `~/.agent-longterm-context`)다.
+
+1. 저장소 받기 (사용자 프로그램 폴더 예: `~/.agents/tools`)
    ```sh
    git clone https://github.com/kimseungdae/agent-longterm-context.git agent-longterm-context
    cd agent-longterm-context
@@ -29,25 +31,47 @@
    ```sh
    npm test
    ```
-5. MCP 서버 등록 — 사용하는 클라이언트에 맞게 하나를 고른다. **사용자 설정을 바꾸는 단계이므로 사용자에게 먼저 확인한다.**
-   - Claude Code (이 프로젝트에서만, 기본 범위 `local`):
-     ```sh
-     claude mcp add agent-longterm-context -- node <REPO>/src/mcp.mjs --bank <BANK>
-     ```
-     범위(`--scope`): `local`(기본, 이 프로젝트·이 사용자만), `project`(저장소의 `.mcp.json` 에 기록되어 팀과 공유), `user`(이 사용자의 모든 프로젝트). `user` 로 등록하면 `--bank` 하나를 모든 프로젝트가 같이 쓰게 되므로, 프로젝트마다 뱅크를 나누려면 `local`/`project` 를 쓰거나 도구 호출마다 `bank` 인자를 준다.
-     저장 위치를 바꾸려면 서버 이름 뒤, `--` 앞에 `-e ALC_HOME=<절대 경로>` 를 넣는다.
-   - Codex·Cursor·기타 MCP 클라이언트: [docs/clients.md](docs/clients.md) 의 설정 조각을 쓴다.
-6. (Claude Code, 권장) 자동 회상 — 프로젝트의 `.claude/settings.json` 에 UserPromptSubmit 훅 추가. 사용자가 글을 보낼 때마다 그 문장으로 기억을 먼저 검색해 결과(원장)를 맥락에 붙이고, `--log` 는 그 글을 원문으로 저장한다. 벤치마크가 측정한 구성이 이것이다. 예: [examples/claude-settings.json](examples/claude-settings.json)
+5. **이후 단계는 사용자 설정을 바꾼다. 사용자에게 먼저 확인한다.** 바꾸는 파일은 단계마다 먼저 백업한다.
+6. 폴더 연결 — `<ALC_HOME>/config.json` 을 만든다. 홈 아래 모든 폴더가 `<BANK>` 를 쓴다. 특정 프로젝트만 따로 두려면 그 경로를 더 넣는다(가장 긴 경로가 이긴다).
    ```json
-   { "hooks": { "UserPromptSubmit": [ { "hooks": [ { "type": "command",
-     "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank <BANK> --log --budget 4000" } ] } ] } }
+   {
+     "banks": { "<HOME>": "<BANK>" },
+     "recall": { "budget": 8000, "ledger": "focus" }
+   }
    ```
-7. (Claude Code, 선택) 세션 시작 때 상태 자동 주입 — 같은 파일에 SessionStart 훅 추가.
+   자동 회상은 세션마다 첫 프롬프트에서 한 번 크게 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 이 대화에 없는 새 기억이 강하게 맞을 때만(`laterMinWeight` 10) `laterBudget`(기본 8000)으로 붙인다. 붙일 것이 없으면 `context_recall` 을 쓰라는 한 줄 안내만 붙인다(`reminder`). 동작과 측정: [bench/session-recall/README.md](bench/session-recall/README.md).
+7. Claude Code — MCP 를 사용자 범위로 등록한다. `--bank` 를 주지 않으면 작업 폴더의 연결로 뱅크가 정해진다.
+   ```sh
+   claude mcp add --scope user agent-longterm-context -- node <REPO>/src/mcp.mjs
+   ```
+   `~/.claude/settings.json` 의 `hooks` 에 두 훅을 더한다. `auto-recall` 은 프롬프트로 기억을 찾아 붙이고, `import-transcript` 는 턴이 끝날 때 대화 기록의 새 줄(사용자·에이전트 발화, 도구 한 줄 요약)을 저장한다. 두 훅 모두 연결 안 된 폴더에서는 아무것도 하지 않는다.
    ```json
-   { "hooks": { "SessionStart": [ { "hooks": [ { "type": "command",
-     "command": "node \"<REPO>/bin/alc.mjs\" state --bank <BANK> --budget 1500" } ] } ] } }
+   { "hooks": {
+     "UserPromptSubmit": [ { "hooks": [ { "type": "command", "timeout": 15,
+       "command": "node \"<REPO>/bin/alc.mjs\" auto-recall" } ] } ],
+     "Stop": [ { "hooks": [ { "type": "command", "timeout": 60,
+       "command": "node \"<REPO>/bin/alc.mjs\" import-transcript" } ] } ] } }
    ```
-8. (Claude Code, 권장) 사용 규칙 skill 복사 — `skills/agent-longterm-context/SKILL.md` 를 프로젝트의 `.claude/skills/agent-longterm-context/SKILL.md` 로 복사한다.
+   `import-transcript` 가 사용자 발화도 넣으므로 `auto-recall --log` 와 같이 쓰지 않는다.
+8. Codex (설치되어 있으면) — `~/.codex/config.toml`:
+   ```toml
+   [mcp_servers.agent-longterm-context]
+   command = "node"
+   args = ["<REPO>/src/mcp.mjs"]
+   ```
+   `~/.codex/hooks.json` 의 `UserPromptSubmit` 에 `node "<REPO>/bin/alc.mjs" auto-recall --hook-json`, `Stop` 에 `node "<REPO>/bin/alc.mjs" import-transcript` 를 더한다.
+9. 사용 규칙 skill — `skills/agent-longterm-context` 를 `~/.claude/skills/agent-longterm-context` 로 링크하거나 복사한다(Codex 등이 `~/.agents/skills` 를 쓰면 그곳에도).
+10. Hermes (설치되어 있으면) — `integrations/hermes/alc` 를 `~/.hermes/plugins/alc` 로 복사하고 `~/.hermes/config.yaml` 에 `memory.provider: alc`, `memory.alc.bank: <BANK>` 를 넣는다. `hermes memory status` 에 `alc ← active` 가 보이면 `hermes gateway restart`(진행 중인 작업이 있으면 거절된다. `--yes` 로 끊지 않는다).
+11. Pi (설치되어 있으면) — `integrations/pi/alc-memory.ts` 를 `~/.pi/agent/extensions/` 로 복사한다.
+12. 예전 기억 옮기기 — Hindsight 가 있으면 [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md) 를 따른다. 없으면 지난 Claude Code·Codex 대화를 넣는다(파일마다 한 번, 멱등):
+    ```sh
+    find ~/.claude/projects ~/.codex/sessions -name '*.jsonl' -not -path '*/subagents/*' -exec node <REPO>/bin/alc.mjs import-transcript --bank <BANK> --file {} \;
+    ```
+13. 같은 설정으로 Claude 를 부르는 자동화 도구(리뷰어, 보고서 생성기 등)는 그 프로세스에 `ALC_AUTO_RECALL=off` 를 준다.
+
+### 프로젝트 하나에만 설치
+
+`config.json` 의 `banks` 에 그 프로젝트 경로만 넣고(`{"banks": {"/abs/project": "<BANK>"}}`), 7번의 MCP 를 `--scope local`(기본) 로 그 프로젝트 폴더에서 등록한다. 훅은 전역 설정에 두어도 연결 안 된 폴더에서는 아무것도 하지 않는다.
 
 ## 2. 설치 확인
 
@@ -101,6 +125,10 @@
 9. **기억으로 답할 때**는 [skills/agent-longterm-context/SKILL.md](skills/agent-longterm-context/SKILL.md) 의 "기억으로 답할 때" 규칙을 따른다. 요점: 하나의 답을 단정한다, 기록에 없는 것은 0 이 아니라 "기록에 없음"이다, 세는 질문은 사례를 날짜와 함께 나열한 뒤 계산한다, 상대 날짜는 그 세션 날짜가 기준이다, 바뀐 값은 가장 최근 세션이 현재 값이다.
 10. **도구 오류(`isError`)** 는 메시지를 읽고 입력을 고친다. 같은 호출을 그대로 반복하지 않는다. 한 연산이 실패하면 그 호출의 연산은 하나도 반영되지 않았다.
 
+### 이 저장소를 고칠 때
+
+- **주요 변경이 들어가는 릴리스는 [개요 PDF](docs/overview/alc-overview.pdf)를 같은 커밋에서 갱신한다.** 주요 변경: 버전 올림(`CHANGELOG.md` 의 새 절), 저장·검색·원장·자동 회상의 구조나 기본값 변경, 새 벤치마크 결과나 재측정, 스키마·도구 변경. `docs/overview/alc-overview.html` 을 고치고 `bash docs/overview/render.sh` 로 다시 만든다. 절차와 확인 방법: [docs/overview/README.md](docs/overview/README.md).
+
 ## 5. CLI 요약
 
 ```sh
@@ -111,10 +139,11 @@ node bin/alc.mjs apply   --bank <BANK> --file ops.json        # 또는 --ops - (
 node bin/alc.mjs log     --bank <BANK> --role user --text "..." [--session s1]
 node bin/alc.mjs recall  --bank <BANK> "질의" [--since 2026-12-01] [--depth items|history|raw] [--budget 4000]
 node bin/alc.mjs read    --bank <BANK> <원문 id>... [--around 2]
-node bin/alc.mjs auto-recall --bank <BANK> [--prompt "질문"] [--log] [--budget 4000]   # 훅용. --prompt 가 없으면 표준입력의 훅 JSON
+node bin/alc.mjs auto-recall --bank <BANK> [--prompt "질문"] [--log] [--budget 8000]   # 훅용. --prompt 가 없으면 표준입력의 훅 JSON
 node bin/alc.mjs history --bank <BANK> <id>
 node bin/alc.mjs probe   --bank <BANK> --question "..." [--item 3] [--event 7]
 node bin/alc.mjs diff    --bank <BANK> --from 2026-12-01 [--to 2026-12-04]
+node bin/alc.mjs migrate claude-memory|hindsight|transcripts|all [--apply] [--map <hindsight 뱅크 또는 태그>=<BANK>] [--include-automated]
 node bin/alc.mjs banks | doctor | mcp
 ```
 

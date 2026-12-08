@@ -1,10 +1,13 @@
 // 대화 기록 가져오기(import-transcript), 작업 폴더 → 뱅크 연결, 코딩용 회상 튜닝
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { bankForCwd, loadConfig } from '../src/config.mjs';
 import { bankFile } from '../src/paths.mjs';
 import { Store } from '../src/store.mjs';
+import { renderRecall } from '../src/tools.mjs';
 import { actionLine, cleanUserText, importTranscript, parseClaude, parseCodex } from '../src/transcript.mjs';
 import { ROOT, tmpHome } from './helpers.mjs';
 
@@ -13,7 +16,7 @@ const jsonl = (recs) => `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`;
 const claudeLines = [
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '배포 브랜치가 뭐야?' } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:01Z', isMeta: true, message: { role: 'user', content: 'meta' } },
-  { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:02Z', message: { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '심사계는 aidt-stg 로 배포합니다.' }, { type: 'tool_use', name: 'Bash', input: { command: 'git log --oneline\nsecond line' } }] } },
+  { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:02Z', message: { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '심사계는 shop-stg 로 배포합니다.' }, { type: 'tool_use', name: 'Bash', input: { command: 'git log --oneline\nsecond line' } }] } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:03Z', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } },
   { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:04Z', isSidechain: true, message: { content: [{ type: 'text', text: '하위 에이전트 글' }] } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:05Z', message: { role: 'user', content: '<command-name>/model</command-name>\n<command-args>opus</command-args>' } },
@@ -28,7 +31,7 @@ test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메�
   assert.equal(session, 's1');
   assert.deepEqual(turns.map((t) => [t.role, t.text]), [
     ['user', '배포 브랜치가 뭐야?'],
-    ['agent', '심사계는 aidt-stg 로 배포합니다.'],
+    ['agent', '심사계는 shop-stg 로 배포합니다.'],
     ['tool', 'Bash git log --oneline'],
     ['user', '/model opus'],
     ['user', '작업 중에 보낸 질문'],
@@ -62,27 +65,12 @@ test('cleanUserText·actionLine: 주입 블록 제거, 대상 100자 상한', ()
   assert.equal(actionLine('TodoWrite', { todos: [] }), 'TodoWrite');
 });
 
-/** 임시 home 과 그 안의 뱅크 저장소. 끝나면 저장소를 모두 닫은 뒤 폴더를 지운다(Windows 는 열린 파일을 못 지움) */
-function bankHome(t) {
-  const home = tmpHome();
-  const stores = [];
-  t.after(() => {
-    for (const s of stores) s.close();
-    fs.rmSync(home, { recursive: true, force: true });
-  });
-  const open = (bank) => {
-    const s = new Store({ file: bankFile(home, bank), bank });
-    stores.push(s);
-    return s;
-  };
-  return { home, open };
-}
-
 test('importTranscript: 새 줄만 넣고, 쓰는 중인 마지막 줄은 다음에 읽는다', (t) => {
-  const { home, open } = bankHome(t);
+  const home = tmpHome(t);
   const file = path.join(home, 'session.jsonl');
   fs.writeFileSync(file, jsonl(claudeLines.slice(0, 3)));
-  const store = open('p');
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
   assert.deepEqual(importTranscript(store, { home, file }), { added: 3, lines: 3, session: 'conversation:s1', skipped: 0 });
   // 다음 줄 하나와, 줄바꿈 없는 반쪽 줄
   fs.appendFileSync(file, `${JSON.stringify(claudeLines[5])}\n{"type":"user","sess`);
@@ -93,10 +81,11 @@ test('importTranscript: 새 줄만 넣고, 쓰는 중인 마지막 줄은 다음
 });
 
 test('importTranscript: 이미 있는 원문만 건너뛰고 그 앞의 빠진 원문은 넣는다', (t) => {
-  const { home, open } = bankHome(t);
+  const home = tmpHome(t);
   const file = path.join(home, 'session.jsonl');
   fs.writeFileSync(file, jsonl(claudeLines));
-  const store = open('p');
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
   // 마지막 발화만 다른 경로로 먼저 들어간 경우
   store.importEvents([{ role: 'user', text: '작업 중에 보낸 질문', ts: '2026-12-01T00:00:07Z', session: 'conversation:s1' }]);
   const r = importTranscript(store, { home, file });
@@ -104,11 +93,15 @@ test('importTranscript: 이미 있는 원문만 건너뛰고 그 앞의 빠진 �
 });
 
 test('importTranscript: 진행 위치가 깨지거나 없어져도, 뱅크가 달라도 겹치지도 빠지지도 않는다', (t) => {
-  const { home, open } = bankHome(t);
+  const home = tmpHome(t);
   const file = path.join(home, 'session.jsonl');
   fs.writeFileSync(file, jsonl(claudeLines));
-  const a = open('a');
-  const b = open('b');
+  const a = new Store({ file: bankFile(home, 'a'), bank: 'a' });
+  const b = new Store({ file: bankFile(home, 'b'), bank: 'b' });
+  t.after(() => {
+    a.close();
+    b.close();
+  });
   assert.equal(importTranscript(a, { home, file }).added, 5);
   // 다른 뱅크는 자기 진행 위치를 쓴다
   assert.equal(importTranscript(b, { home, file }).added, 5);
@@ -120,7 +113,7 @@ test('importTranscript: 진행 위치가 깨지거나 없어져도, 뱅크가 �
 });
 
 test('importTranscript: Codex 는 완료 이벤트가 다른 시각·모양으로 와도 한 번만 넣고, 이벤트 없는 발화·도구 호출도 남긴다', (t) => {
-  const { home, open } = bankHome(t);
+  const home = tmpHome(t);
   const file = path.join(home, 'rollout.jsonl');
   const first = [
     { type: 'session_meta', timestamp: '2026-12-01T00:00:00Z', payload: { id: 'c2' } },
@@ -133,7 +126,8 @@ test('importTranscript: Codex 는 완료 이벤트가 다른 시각·모양으�
     { type: 'event_msg', timestamp: '2026-12-01T00:00:05Z', payload: { type: 'item_completed', item: { type: 'CommandExecution', command: ['/bin/zsh', '-lc', 'tail app.log'] } } },
     { type: 'response_item', timestamp: '2026-12-01T00:00:06Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '이벤트 없이 남은 질문' }] } },
   ];
-  const store = open('p');
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
   fs.writeFileSync(file, jsonl(first));
   importTranscript(store, { home, file });
   fs.appendFileSync(file, jsonl(second));
@@ -152,9 +146,10 @@ test('parseCodex: response_item 에 없는 사용자 이벤트와 질문 도구�
 });
 
 test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면 처음부터 다시 읽는다', (t) => {
-  const { home, open } = bankHome(t);
+  const home = tmpHome(t);
   const file = path.join(home, 'session.jsonl');
-  const store = open('p');
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
+  t.after(() => store.close());
   fs.writeFileSync(file, jsonl(claudeLines.slice(0, 3)));
   assert.equal(importTranscript(store, { home, file }).added, 3);
   const other = claudeLines.slice(0, 3).map((r, i) => ({ ...r, sessionId: 's9', timestamp: `2026-12-02T00:00:0${i}Z` }));
@@ -166,18 +161,210 @@ test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면
   assert.equal(importTranscript(store, { home, file }).added, 1);
 });
 
-test('CLI import-transcript: Stop 훅 JSON 으로 새 줄만 넣고, transcript_path 가 없으면 아무것도 하지 않는다', async (t) => {
-  const { spawnSync } = await import('node:child_process');
+test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로가 이긴다', (t) => {
   const home = tmpHome(t);
-  const file = path.join(home, 't.jsonl');
-  fs.writeFileSync(file, jsonl(claudeLines));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { '/w/shop': 'shop', '/w/shop/sub': 'sub' }, recall: { budget: 8000, ledger: 'hits', excludeRoles: ['tool'] } }));
+  const c = loadConfig(home);
+  assert.equal(bankForCwd(c, '/w/shop/worktrees/x'), 'shop');
+  assert.equal(bankForCwd(c, '/w/shop/sub'), 'sub');
+  assert.equal(bankForCwd(c, '/w/shop-other'), null);
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, laterMinWeight: undefined, laterBudget: undefined, recency: undefined });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
+  assert.throws(() => loadConfig(home), /excludeRoles/);
+  for (const recall of [{ budget: 0 }, { recency: { halfLifeDays: 30, weight: null } }, { minWeight: 'x' }]) {
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall }));
+    assert.throws(() => loadConfig(home), /recall\./);
+  }
+});
+
+test('recall 튜닝: excludeRoles 는 도구 줄을 후보에서 빼고, hits 원장은 걸리지 않은 사용자 발화를 싣지 않는다', (t) => {
+  const home = tmpHome(t);
+  const store = new Store({ file: bankFile(home, 'p'), bank: 'p', now: () => '2026-12-02T00:00:00.000Z' });
+  t.after(() => store.close());
+  const ts = '2026-12-01T00:00:00Z';
+  store.importEvents([
+    { role: 'user', text: '무관한 첫 질문', ts, session: 'a' },
+    { role: 'user', text: '진행해 줘', ts, session: 'a' },
+    { role: 'tool', text: 'Bash grep hostkeyalias', ts, session: 'a' },
+    { role: 'agent', text: 'HostKeyAlias 를 env 파일에 넣었습니다', ts, session: 'a' },
+    { role: 'user', text: '응 고마워', ts, session: 'a' },
+    { role: 'user', text: '다음 작업은 내일', ts, session: 'a' },
+  ]);
+  assert.ok(store.recall({ query: 'hostkeyalias', limit: 30 }).events.some((e) => e.role === 'tool'));
+  const r = store.recall({ query: 'hostkeyalias', limit: 30, excludeRoles: ['tool'] });
+  assert.ok(r.events.every((e) => e.role !== 'tool'));
+  const full = renderRecall(r, 'raw', 4000, store);
+  const hits = renderRecall(r, 'raw', 4000, store, { ledger: 'hits' });
+  assert.match(full, /무관한 첫 질문/);
+  assert.match(full, /다음 작업은 내일/);
+  assert.match(hits, /HostKeyAlias 를 env 파일에/);
+  // 일치 발화 바로 앞뒤 사용자 발화만 남는다
+  assert.match(hits, /진행해 줘/);
+  assert.match(hits, /응 고마워/);
+  assert.doesNotMatch(hits, /무관한 첫 질문|다음 작업은 내일/);
+});
+
+test('CLI: 연결 안 된 폴더에서는 훅이 아무것도 하지 않고, 연결된 폴더에서는 config 기본값과 Codex JSON 출력을 쓴다', (t) => {
+  const home = tmpHome(t);
+  const proj = path.join(home, 'proj');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, ledger: 'hits', excludeRoles: ['tool'] }, telemetry: true }));
   const env = { ...process.env, ALC_HOME: home };
   delete env.ALC_BANK;
   delete env.ALC_AUTO_RECALL;
-  const run = (input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), 'import-transcript', '--bank', 'p', '--verbose'], { env, input, encoding: 'utf8' });
-  const first = run(JSON.stringify({ transcript_path: file, session_id: 's1' }));
-  assert.equal(first.status, 0, first.stderr);
-  assert.equal(JSON.parse(first.stdout).added, 5);
-  assert.equal(JSON.parse(run(JSON.stringify({ transcript_path: file, session_id: 's1' })).stdout).added, 0);
-  assert.deepEqual([run('{}').status, run('{}').stdout], [0, '']);
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const file = path.join(home, 't.jsonl');
+  fs.writeFileSync(file, jsonl(claudeLines));
+  // 연결 안 된 폴더: 조용히 끝, 뱅크도 안 생김
+  assert.deepEqual([run(['import-transcript'], JSON.stringify({ transcript_path: file, cwd: '/elsewhere' })).status, fs.existsSync(bankFile(home, 'default'))], [0, false]);
+  const imp = run(['import-transcript', '--verbose'], JSON.stringify({ transcript_path: file, cwd: path.join(proj, 'sub'), session_id: 's1' }));
+  assert.equal(imp.status, 0, imp.stderr);
+  assert.equal(JSON.parse(imp.stdout).added, 5);
+  const rec = run(['auto-recall', '--hook-json'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: proj }));
+  assert.equal(rec.status, 0, rec.stderr);
+  const out = JSON.parse(rec.stdout).hookSpecificOutput;
+  assert.equal(out.hookEventName, 'UserPromptSubmit');
+  assert.match(out.additionalContext, /shop-stg/);
+  const logs = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual([logs[0].bank, logs[0].budget, logs[0].ledger], ['proj', 2000, 'hits']);
+  assert.ok(Number.isInteger(logs[0].cpu_ms));
+  assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: '/elsewhere' })).stdout, '');
 });
+
+test('auto-recall firstPromptOnly: 세션마다 처음 붙인 한 번만 회상하고, 다른 세션·세션 없는 호출은 그대로 회상한다', (t) => {
+  const home = tmpHome(t);
+  const proj = path.join(home, 'proj');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, firstPromptOnly: true } }));
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const file = path.join(home, 't.jsonl');
+  fs.writeFileSync(file, jsonl(claudeLines));
+  assert.equal(run(['import-transcript'], JSON.stringify({ transcript_path: file, cwd: proj, session_id: 's0' })).status, 0);
+  const ask = (session) => run(['auto-recall'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: proj, session_id: session }));
+  // 일치 없는 첫 프롬프트는 표식을 남기지 않는다: 다음 프롬프트가 첫 회상이 된다
+  assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '전혀없는낱말조합', cwd: proj, session_id: 's1' })).stdout, '');
+  assert.match(ask('s1').stdout, /shop-stg/);
+  // 두 번째부터는 회상 대신 한 줄 안내만 붙는다
+  const again = ask('s1').stdout;
+  assert.doesNotMatch(again, /shop-stg/);
+  assert.match(again, /^<memory reminder>.*bank=proj.*context_recall.*<\/memory reminder>\n$/);
+  assert.match(ask('s2').stdout, /shop-stg/);
+  // --session 으로 같은 세션을 이어 받고, 세션이 없으면 매번 회상한다
+  assert.match(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--prompt', '심사계 배포 브랜치?']).stdout, /^<memory reminder>/);
+  // --no-reminder 는 안내도 붙이지 않고, --every-prompt 는 매번 회상한다
+  assert.equal(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--no-reminder', '--prompt', '심사계 배포 브랜치?']).stdout, '');
+  assert.match(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--every-prompt', '--prompt', '심사계 배포 브랜치?']).stdout, /shop-stg/);
+  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /shop-stg/);
+  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /shop-stg/);
+  // 설정 검증
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { firstPromptOnly: 'yes' } }));
+  assert.match(ask('s3').stderr, /firstPromptOnly/);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { reminder: 1 } }));
+  assert.match(ask('s3').stderr, /reminder/);
+  // 기본값: 설정에 없어도 firstPromptOnly·reminder 가 켜져 있다
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' } }));
+  assert.match(ask('s4').stdout, /shop-stg/);
+  assert.match(ask('s4').stdout, /^<memory reminder>/);
+  // 설정으로 끄기
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { reminder: false } }));
+  assert.equal(ask('s4').stdout, '');
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { firstPromptOnly: false } }));
+  assert.match(ask('s4').stdout, /shop-stg/);
+});
+
+test('auto-recall 이후 프롬프트: 이 대화에 없고 아직 붙이지 않은 기억이 강하게 맞을 때만 laterBudget 으로 붙인다', (t) => {
+  const home = tmpHome(t);
+  const proj = path.join(home, 'proj');
+  fs.mkdirSync(proj);
+  // 작은 뱅크는 낱말 드묾 점수가 작아(조각 34개면 낱말 하나 최대 ln(35)≈3.6) 기준을 5로 낮춘다
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { laterMinWeight: 5 } }));
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const log = (session, text) => assert.equal(run(['log', '--bank', 'proj', '--role', 'user', '--session', session, '--text', text]).status, 0);
+  log('old-a', '제주 감귤 농장 배송 일정은 화요일 오전으로 정했다');
+  log('old-b', '크로아티아 두브로브니크 숙소는 구시가지 성벽 근처로 예약했다');
+  for (let i = 0; i < 30; i++) log(`filler-${i}`, `평범한 작업 메모 ${i} 오늘 회의 정리`);
+  // 지금 세션(conversation:live)에 이미 있는 대화: 다시 붙이면 안 된다
+  log('conversation:live', '크로아티아 두브로브니크 렌터카는 공항에서 받기로 했다');
+  const ask = (prompt, extra = []) => run(['auto-recall', ...extra], JSON.stringify({ prompt, cwd: proj, session_id: 'live' }));
+  // 첫 프롬프트: 평소처럼 회상
+  assert.match(ask('제주 감귤 농장 배송 일정?').stdout, /화요일/);
+  const marker = fs.readdirSync(path.join(home, 'recalled', 'proj')).map((f) => path.join(home, 'recalled', 'proj', f))[0];
+  const firstIds = fs.readFileSync(marker, 'utf8').trim().split('\n');
+  assert.ok(firstIds.length > 0);
+  // 같은 주제를 다시 물으면: 이미 붙인 원문뿐이라 안내만
+  assert.match(ask('제주 감귤 농장 배송 일정 다시?').stdout, /^<memory reminder>/);
+  // 새 주제가 강하게 맞으면: 다른 세션의 원문만 붙이고, 지금 세션의 원문은 빼고, 표식에 id 를 더한다
+  const later = ask('크로아티아 두브로브니크 숙소 어디로 했지?').stdout;
+  assert.match(later, /^<memory hits: new past context/);
+  assert.match(later, /구시가지/);
+  assert.doesNotMatch(later, /렌터카/);
+  assert.ok(fs.readFileSync(marker, 'utf8').trim().split('\n').length > firstIds.length);
+  // 붙인 뒤 같은 질문: 이미 붙였으므로 안내만
+  assert.match(ask('크로아티아 두브로브니크 숙소 어디로 했지?').stdout, /^<memory reminder>/);
+  // 약한 일치(기준 위로 올림) 또는 laterBudget 0 이면 안내만
+  log('old-c', '노르웨이 트롬쇠 오로라 투어는 금요일 밤 출발');
+  assert.match(ask('노르웨이 트롬쇠 오로라 투어?', ['--later-min-weight', '1000']).stdout, /^<memory reminder>/);
+  assert.match(ask('노르웨이 트롬쇠 오로라 투어?', ['--later-budget', '0']).stdout, /^<memory reminder>/);
+  assert.match(ask('노르웨이 트롬쇠 오로라 투어?').stdout, /금요일/);
+  // 설정 검사
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { laterMinWeight: -1 } }));
+  assert.match(ask('x 질문').stderr, /laterMinWeight/);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { laterBudget: 1.5 } }));
+  assert.match(ask('x 질문').stderr, /laterBudget/);
+});
+
+test('auto-recall --min-weight: 흔한 낱말로만 걸리면 붙이지 않고 계측에 gated 를 남긴다', (t) => {
+  const home = tmpHome(t);
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  env.ALC_TELEMETRY = 'on';
+  const run = (args, input) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  const store = new Store({ file: bankFile(home, 'g'), bank: 'g' });
+  const ts = '2026-12-01T00:00:00Z';
+  const rows = [{ role: 'agent', text: 'HostKeyAlias 를 env 파일에 넣어 해결함', ts, session: 's0' }];
+  for (let i = 0; i < 40; i++) rows.push({ role: 'user', text: `오늘 작업 진행 ${i}`, ts, session: `s${i + 1}` });
+  store.importEvents(rows);
+  store.close();
+  const weak = run(['auto-recall', '--bank', 'g', '--min-weight', '3', '--prompt', '오늘 작업 진행']);
+  assert.equal(weak.stdout, '');
+  const strong = run(['auto-recall', '--bank', 'g', '--min-weight', '3', '--prompt', 'hostkeyalias 어떻게 해결했지']);
+  assert.match(strong.stdout, /HostKeyAlias/);
+  const logs = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(logs.map((l) => l.gated), [true, false]);
+  assert.ok(logs[0].best_weight < 3 && logs[1].best_weight >= 3);
+});
+
+test('recall recency: 같은 정도로 맞으면 최근 세션이 앞선다', (t) => {
+  const home = tmpHome(t);
+  const store = new Store({ file: bankFile(home, 'r'), bank: 'r', now: () => '2026-12-07T00:00:00.000Z' });
+  t.after(() => store.close());
+  store.importEvents([
+    { role: 'agent', text: '배포 규칙: 프론트는 직접 수정', ts: '2026-09-01T00:00:00Z', session: 'old' },
+    { role: 'agent', text: '배포 규칙: 프론트는 담당자에게 넘김', ts: '2026-12-02T00:00:00Z', session: 'new' },
+  ]);
+  const plain = store.recall({ query: '배포 규칙', limit: 10 }).sessions.map((g) => g.session);
+  const recent = store.recall({ query: '배포 규칙', limit: 10, recency: { halfLifeDays: 30, weight: 2 } }).sessions.map((g) => g.session);
+  assert.equal(recent[0], 'new');
+  assert.deepEqual([...plain].sort(), ['new', 'old']);
+});
+
+test('recall until: 세션을 펼칠 때도 기준 시각 뒤 발화는 싣지 않는다', (t) => {
+  const home = tmpHome(t);
+  const store = new Store({ file: bankFile(home, 'u'), bank: 'u', now: () => '2026-12-07T00:00:00.000Z' });
+  t.after(() => store.close());
+  store.importEvents([
+    { role: 'user', text: '캐시 만료 시간 정해 줘', ts: '2026-12-01T00:00:00Z', session: 's' },
+    { role: 'user', text: '나중에 정한 값은 600초', ts: '2026-12-03T00:00:00Z', session: 's' },
+  ]);
+  const r = store.recall({ query: '캐시 만료', until: '2026-12-02T00:00:00Z', limit: 10 });
+  assert.match(renderRecall(r, 'raw', 4000, store), /캐시 만료 시간/);
+  assert.doesNotMatch(renderRecall(r, 'raw', 4000, store), /600초/);
+});
+

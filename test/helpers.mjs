@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,12 +7,19 @@ import { createContext } from '../src/tools.mjs';
 
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-/** 저장소 안 .tmp 아래에 임시 ALC_HOME 을 만든다 (저장소 밖에 쓰지 않는다) */
-export function tmpHome(t) {
+const tmpHomes = [];
+// Windows 는 열린 DB 파일을 지우지 못한다. t.after 는 등록한 순서대로 돌기 때문에, tmpHome 다음에 등록한
+// store.close() 보다 폴더 삭제가 먼저 돈다. 그래서 임시 폴더는 테스트 파일이 끝날 때(모든 after 뒤) 지운다.
+process.once('exit', () => {
+  for (const dir of tmpHomes) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** 저장소 안 .tmp 아래에 임시 ALC_HOME 을 만든다 (저장소 밖에 쓰지 않는다). 테스트 파일이 끝나면 지운다. */
+export function tmpHome() {
   const base = path.join(ROOT, '.tmp');
   fs.mkdirSync(base, { recursive: true });
   const dir = fs.mkdtempSync(path.join(base, 'home-'));
-  t?.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  tmpHomes.push(dir);
   return dir;
 }
 
@@ -50,3 +58,17 @@ export function memStore(t, now = manualClock()) {
 
 /** 간단한 ADD 연산 */
 export const add = (subject, body, extra = {}) => ({ op: 'ADD', kind: 'decision', subject, body, certainty: 'confirmed', ...extra });
+
+/** JSONL 본문 */
+export const jsonl = (recs) => `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`;
+
+/** bin/alc.mjs 를 임시 home 으로 실행한다. 뱅크·자동 회상 환경 변수는 지운다. */
+export function alcCli(home, args, input, extra = {}) {
+  const env = { ...process.env, ALC_HOME: home };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  delete env.ALC_HINDSIGHT_URL;
+  Object.assign(env, extra);
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, input, encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}

@@ -2,30 +2,152 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
-## [Unreleased]
+## [0.7.0] — 2026-12-08
 
-Draft for 0.3.0. The release waits for the fixes tracked in [issue #1](https://github.com/kimseungdae/agent-longterm-context/issues/1); this section will be updated when they land.
-
-### Known limitations
-
-- **Every comparison number in this project was measured with a 16k-token ledger.** The hook example and the advantages list suggest a 4,000-token budget, and accuracy at 4k has not been measured here. An independent same-condition evaluation on real coding-session history ([issue #1](https://github.com/kimseungdae/agent-longterm-context/issues/1)) found the 4k ledger below Hindsight recall at 4k (36.2% vs 44.9%), and the 16k ledger on par with Hindsight recall at 16k (51.5% vs 50.0%). At 4k, older statements of a rule could be answered as if they were still current.
-- Planned before 0.3.0 (issue #1): state the budget next to every comparison in the README, prefer the latest statement on the same topic in the ledger and mark superseded ones, and re-measure 4k and 16k on a question set not used for tuning.
-
-### Upgrade notes
-
-- **Schema 3.** Opening a schema 1 or 2 bank adds a passage index (`passages`, `pass_words`, `pass_ko`) and fills it from existing raw events; raw events are not changed. Measured on a 135k-event bank: 8.0 s once, and the bank grows about 25% (367 MB → 462 MB). New events are indexed as they are stored.
-
-### Fixed
-
-- Skip task notifications when logging and recalling auto-recall prompts, and exclude previously stored notifications from recall output without deleting raw history.
-- **`since`/`until` now also apply to the session turns the ledger expands** ([#2](https://github.com/kimseungdae/agent-longterm-context/pull/2)). Before, a matched session brought in all its turns, so messages outside the range leaked into the ledger; this affected 7 of 100 questions in a real coding-history sample. Calls without `since`/`until` are unchanged.
-- **Long prompts no longer time out the auto-recall hook** ([#5](https://github.com/kimseungdae/agent-longterm-context/pull/5)). Search uses at most the first 32 query terms (`MAX_SEARCH_TERMS`), collects Korean candidates once as ids and reuses them for document frequency, and fetches candidate rows in one query. A 12,601-character prompt on a 135k-event bank: recall 106.7 s → 2.6 s, whole hook 141 s → 2.7 s. Results for 69 real questions (at most 17 terms each) are identical.
+Merges the fork's 0.3.0–0.6.2 work into this repository ([#17](https://github.com/kimseungdae/agent-longterm-context/pull/17), by @cskwork). The entries for 0.3.0–0.6.2 below come from that fork.
 
 ### Changed
 
-- **Assistant replies in the ledger.** The highest-ranked non-user hit is shown in full (up to 12,000 characters) when it ranks in the top 3, and an assistant reply at most 1.5 times its excerpt window is shown whole instead of cut. Budget rules are unchanged. In the same-reader comparison, single-session assistant went from 92.9% to 98.2%; overall 88.2% → 89.2%, within noise (p = 0.42). A rerun of the auto-recall configuration with answer rules scored 92.0% (0.2.0: 92.6%; an intermediate build: 90.8%).
+- **Default first-prompt budget 4000 → 8000** (`auto-recall --budget`, `recall.budget`). Swept 4k–32k without an LLM on the 470 answerable LongMemEval questions: evidence fully shown rises 85.7% → 94.0% (S) and 70.2% → 83.4% (M) from 4k to 8k, then about 4 times more slowly per token (12k: 96.8% / 86.6%, 16k: 98.1% / 88.3%, M 32k: 93.4%). At 4k, answer accuracy was 88.0% and 89.2% (two runs, Haiku 5.5) against 92.0–92.6% at 16k. Because recall is attached in full only on the first prompt of a session (`firstPromptOnly`), the larger default costs once per session. Hooks that pass `--budget 4000` keep 4000. Answer accuracy at 8k has not been measured.
+- Hook and config examples (README, docs/clients.md, examples/, AGENTS.md) use 8000.
+
+### Fixed
+
+- Tests pass on Windows. Temporary homes were deleted before the stores opened in them were closed (`t.after` runs in registration order and Windows cannot delete an open file); they are now removed when the test file exits. The unreadable-folder migrate test is skipped on Windows, where `chmod 000` does not block reads.
+
+### Removed
+
+- A compiled Python cache file under `bench/migrated-history/`; `__pycache__/` is ignored.
 
 ### Added
+
+- **Recall diagnostics** ([#11](https://github.com/kimseungdae/agent-longterm-context/pull/11)): `context_recall` returns `data.diagnostics` (seed hits, sessions shown and omitted, truncated turns, tokens used, budget). The text the model sees is unchanged.
+- **Paired retrieval comparison**: `retrieval.mjs --out` writes one line per question (evidence complete, latest-answer-session complete, tokens, recall time), and [retrieval-compare.mjs](bench/longmemeval/retrieval-compare.mjs) compares two such files with an exact McNemar test per budget and question type.
+- **Session ID anonymization runs** in `bench/longmemeval/` (Codex paired evaluation, 500 questions) with a common-error analysis: [docs/accuracy-review.ko.md](docs/accuracy-review.ko.md), [docs/codex-common-errors.ko.md](docs/codex-common-errors.ko.md).
+
+## [0.6.2] — 2026-12-08
+
+### Changed
+
+- **The later-prompt reminder makes the model search.** The old wording ("for earlier decisions, reasons, or work… call context_recall") let models answer from the first-prompt ledger; they searched in 23 of 197 LoCoMo reminder turns. The new one says memory was searched only for the first prompt, to search before answering when the answer is not in the conversation, and to search again with related words and in the other language (Korean/English) for lists. On the same 300 LoCoMo questions: 78.7% (0.6.1: 75.7%; every-prompt 79.7%, p = 0.74; Hindsight 66.7%, p = 0.0008), multi-hop 49.0% (was 39.2%), self-search 49 of 197, median later-turn input tokens 45,026 (was 43,861). [bench/session-recall/README.md](bench/session-recall/README.md#4-final-comparison-no-memory-vs-hindsight-vs-alc-multi-turn)
+
+### Added
+
+- `bench/locomo/evidence_recall.mjs`: no-LLM check of how many evidence turns a recall would attach, per LoCoMo category. It showed that multi-hop misses come from retrieval (30.7% of evidence turns never reach the candidates), not from the budget (1.8%).
+
+## [0.6.1] — 2026-12-08
+
+Final controlled comparison and recommendation: [bench/session-recall/README.md](bench/session-recall/README.md#recommendation). No change to defaults.
+
+### Added
+
+- **LoCoMo final run: no memory vs Hindsight vs ALC**, 30 multi-turn sessions × 10 questions, the same 300 questions per condition, one neutral system prompt, Haiku 5.5 + Sonnet 5.5 judge, paired McNemar with Holm correction. No memory 0.0%, Hindsight (its default reflect hook + recall tool) 66.7%, ALC every-prompt 79.7%, ALC 0.5.0 71.7%, ALC 0.6.0 75.7%. ALC 0.6.0 beats Hindsight (p = 0.014) and is not significantly below every-prompt recall (p = 0.24) with about 45% fewer input tokens on later turns. Hindsight leads on multi-hop questions (60.8% vs 39.2–49.0%).
+- **`bench/locomo/`**: `none` and `hindsight` conditions, `hindsight_ingest.mjs` (store LoCoMo through Hindsight's retain), `hindsight_mcp.mjs` (Hindsight recall as a tool), `report.py` (session-bootstrap CIs, paired McNemar, Holm). The runner's system prompt no longer names any memory system.
+
+## [0.6.0] — 2026-12-08
+
+Later-prompt recall at 8000, and every evaluation in one place: [bench/session-recall/README.md](bench/session-recall/README.md).
+
+### Changed
+
+- **`recall.laterBudget` default 2000 → 8000.** When the gate attaches context on a later prompt, 8k matches every-prompt recall: LongMemEval-S 92.0% vs 93.8% on the 389 gated questions (2k: 74.8%), and multi-turn LoCoMo 92.0% vs 92.0% (2k: 80.9% vs 86.8%). On real sessions it still attaches about 72% less than every-prompt recall (14.8M vs 51.9M characters in 14 days). Set `recall.laterBudget: 2000` for the 0.5.0 behaviour.
+
+### Added
+
+- **`bench/session-recall/README.md`**: all evaluations of session-aware auto-recall (real sessions, LongMemEval single turn, LoCoMo multi-turn), with known limits. The weak spot is the reminder-only path: inside a conversation the model seldom searches by itself.
+- **`bench/locomo/`**: a LoCoMo runner for multi-turn sessions (`--session-id` / `--resume`, the real `alc auto-recall --session` before each question) and its 600-row run.
+- **LongMemEval `--mode later --later-budget 8000`** run: 85.8%.
+- **LongMemEval `--mode later`** and its S-500 run: the question as a later prompt of a session with 0.5.0 defaults (2k ledger when weight ≥ 10, else the reminder). Haiku 5.5: **74.0%**, against 92.6% for a 16k ledger on every prompt (same sample, rules and judge). A control run with a 2k ledger on every question scores 74.4% (p = 0.90 against `later`), so the drop comes from the 2k budget, not from the weight gate or the reminder. Raise `recall.laterBudget` to trade context for accuracy on those prompts. [bench/longmemeval/README.md](bench/longmemeval/README.md#later-prompts-in-a-session---mode-later-050)
+
+## [0.5.0] — 2026-12-08
+
+Global setup, moving off Hindsight, and session-aware auto-recall. Details and numbers: [docs/migration-from-hindsight.md](docs/migration-from-hindsight.md).
+
+### Changed
+
+- **Auto-recall is session-aware.** The first prompt of a session gets the full recall (budget as before). Later prompts search again, drop past context that is already in this conversation or was already attached, and attach the rest only when it matches strongly (`recall.laterMinWeight`, default 10) at a small budget (`recall.laterBudget`, default 2000). Otherwise they get a one-line `<memory reminder>` to use `context_recall` / `context_read`. The marker file `<ALC_HOME>/recalled/<bank>/<sha1(session)>` lists the attached event ids. Calls without a session name (the benchmarks) still recall in full every time. To recall in full on every prompt, set `recall.firstPromptOnly: false` or pass `--every-prompt`.
+- Why: replaying 28 real sessions (2,376 later prompts), full recall on every prompt would add a median 25,283 characters to 97.6% of them; a Sonnet judge rated that extra context needed for 1 of 120 random later prompts and irrelevant for 93. Strong matches only (weight ≥ 10) were needed for 6 of 120 and helpful for 57, and every judged needed case was above the threshold. At budget 2000 the 14-day total drops from 51.9M to 3.2M characters, and the key facts mostly stay.
+
+### Added
+
+- **`recall.laterMinWeight`, `recall.laterBudget`** (config, defaults 10 and 2000) and `auto-recall --later-min-weight` / `--later-budget` (0 = no search on later prompts).
+- **`recall.reminder`** (config, default `true`) and `auto-recall --no-reminder`: the one-line reminder on later prompts with nothing to attach.
+- **Bench `bench/migrated-history/session_recall_extract.mjs` + `judge_session_recall.py`**: replay real sessions, measure what later prompts would add (fresh-only weight, separate later budget), judged per prompt.
+- **`recall.firstPromptOnly`** (config, default `true`) and `auto-recall --first-prompt-only` / `--every-prompt` / `--session`. Recall is attached once per session, then skipped. On 2,447 real prompts, 98.6% matched something, and per-prompt recall at budget 4000 piled up 844k characters in the top 10% of sessions; first-prompt-only keeps it at about 13k per session.
+- **Global setup is the default** in [AGENTS.md](AGENTS.md): home folder mapped to one bank, user-scope MCP, user-level Claude Code and Codex hooks. Project-only setup is the alternative.
+- **`integrations/hermes/alc`**: a Hermes memory provider (prefetch recall, turn logging, `alc_recall`/`alc_read`/`alc_remember`/`alc_state` tools).
+- **`integrations/pi/alc-memory.ts`**: a Pi extension (recall as a hidden message before a run, turn logging after it).
+- **`tools/migrate-hindsight/`**: export every Hindsight bank and import it into one ALC bank, preferring raw Claude Code / Codex transcripts when they still exist. Idempotent.
+- **Bench `bench/migrated-history/`**: 40 new questions from the migrated history. Hindsight recall 67.5% (4k and 8k tokens) vs ALC focus 77.5% (4000) and 85.0% (8000), not significant (p=0.45, 0.09).
+
+## [0.4.0] — 2026-12-07
+
+Bring existing memory into ALC with one command.
+
+### Added
+
+- **`alc migrate <claude-memory|hindsight|transcripts|all>`**. It shows a plan by default and writes only with `--apply`. Reruns add nothing: each ADD/UPDATE records its source key and hash in the op's `detail.origin` (not in `reason`), so an edited source becomes an `UPDATE`, and an item the user rejected, replaced, or confirmed afterwards is left alone. A source already migrated into another bank stays there and is updated there; if another bank cannot be read, nothing is written. A failing bank is reported and the rest still run. Items added by hand earlier with `reason: "migrated from <key>"` are recognized too.
+  - `claude-memory`: Claude Code memory files become state items. `feedback`/`user` are confirmed, `project`/`reference` are inferred. The bank comes from the project's work folder (`cwd` in its transcripts). When the transcripts are gone, the project folder name is matched against mapped folders (exact name or name + `-`, longest wins).
+  - `hindsight`: Hindsight core pages (not `knowledge:feature-work`) become inferred `fact` items, read from a running server or `--hindsight-file`. Feature-work pages are skipped: as auto-injected context they scored 15.9% against 11.6% with no memory on 69 real coding questions. The full export is saved under `<ALC_HOME>/migrate/`. `--map` routes a Hindsight bank or a tag (for example `project:WEB=web`) to a bank.
+  - `transcripts`: Claude Code and Codex transcripts through the existing idempotent import. Only sessions a person opened are imported (Claude Code other than SDK runs with entrypoint `sdk-*`; Codex other than `codex exec`, subagents, or Codex launched by Claude Code); `--include-automated` adds the rest. On one machine 3,364 of 3,675 transcripts were automated runs.
+- `Store.origins()` lists migrated items. `config.bankFor()` is now the one bank rule for hooks and migrate (`--bank` > `ALC_BANK` > folder mapping > `default`).
+
+## [0.3.0] — 2026-12-07
+
+Coding-agent memory. This release (from the cskwork fork) adds what a coding agent needs to remember its own work: the agent's replies, not just the user's prompts. It also adds a ledger tuned for coding transcripts.
+
+### Results on real coding sessions
+
+The test set has 69 questions about real coding-agent sessions (135k events, 75% of them tool lines). Haiku 5.5 answered each question twice, and a Sonnet 5.5 judge graded the answers without knowing which condition produced them. Details are in [docs/coding-agent-tuning.md](docs/coding-agent-tuning.md).
+
+| Condition | Accuracy, run 1 / run 2 | Recall CPU per turn |
+|---|---|---|
+| Hindsight recall, 4k | 44.9 / 44.9% | 6.4 s |
+| 0.2.0 defaults, 4k | 37.7 / 34.8% | ~1 s |
+| 0.2.0 defaults, 8k | 47.8 / 50.7% | ~1 s |
+| **8k + passage index + `focus` ledger** | **62.3 / 63.8%** | ~0.3 s |
+
+`focus` beats Hindsight 4k in both runs (exact McNemar p = 0.008, 0.011). These numbers are optimistic, because the settings were chosen on the same 69 questions.
+
+The pre-registered check on LongMemEval-S found no difference: 500 questions, 16k, two runs, with `session` vs `focus` at 90.6 vs 89.2% (p = 0.28) and 90.4 vs 90.0% (p = 0.87). So `focus` is opt-in for coding histories, and `session` stays the default. See [bench/longmemeval/README.md](bench/longmemeval/README.md#ledger-focus-on-longmemeval-pre-registered-2026-12-07).
+
+### Added
+
+- **`alc import-transcript`** (a Stop hook). It reads new lines from Claude Code and Codex JSONL transcripts and stores user messages, agent replies, and one-line tool summaries. It is idempotent and keeps a cursor per bank. A file rewritten at the same path is read again from the start.
+- **Folder-to-bank mapping** in `<ALC_HOME>/config.json` (`banks`). Worktrees and subfolders use the same bank, and hooks do nothing in folders that are not mapped.
+- **Passage index (schema 3)** and **`recall.ledger = "focus"`**:
+  - Non-tool events are split into passages of about 1,100 characters. Repeated passages are indexed once, keeping the newest.
+  - Search combines Hangul bigrams and English words with BM25 and true document frequency.
+  - The ledger shows the matched excerpts, the agent's reply after a matched user turn, and each excerpt only once.
+  - Older banks migrate on open. Code before 0.3.0 cannot open a schema 3 bank.
+- **`recall.ledger = "hits"`** and **`recall.excludeRoles`**.
+- **`auto-recall --hook-json`** for the Codex UserPromptSubmit hook.
+- **Telemetry** in `<ALC_HOME>/logs/*.jsonl`: time, CPU time and output size for each recall and each import.
+- **Bench:** `--ledger` for `swap.mjs` and `retrieval.mjs`.
+
+### Fixed
+
+- **Hook timeout on long prompts.** A long pasted prompt took 141 s to recall, past the 15 s hook limit. It now takes 2.7 s, because search terms are capped at 32 and candidates are collected by id only.
+- **Codex transcripts.**
+  - Only `response_item` records are read, so boundaries are no longer duplicated.
+  - User messages that appear only in the completion event are kept, and so are question titles from the question tool.
+- **Claude Code transcripts.** User messages sent while the agent was working (`queued_command`) are imported. Compaction summaries are skipped.
+- **Leak through `until`.** Recall no longer shows events after `until`.
+- Task notifications are skipped when logging and recalling auto-recall prompts. Notifications already stored are excluded from recall output, and raw history is not deleted.
+
+### Changed
+
+- **Assistant replies in the ledger.**
+  - The highest-ranked non-user hit is shown in full (up to 12,000 characters) when it ranks in the top 3.
+  - An assistant reply no longer than 1.5 times its excerpt window is shown whole instead of cut.
+  - On LongMemEval-S, single-session-assistant rose from 92.9% to 98.2%. Overall accuracy went from 88.2% to 89.2%, within noise (p = 0.42).
+
+### Not enabled
+
+`minWeight` (a relevance gate) and `recency` are available as options but off by default. Neither showed a significant gain.
+
+
+### Same-reader comparison (bench)
 
 - **Same-reader comparison with other memory systems.** [bench/longmemeval/swap.mjs](bench/longmemeval/swap.mjs) answers with a fixed model, AMB's prompt, and the official judge, changing only the memory: this repository's ledger, or the context another system retrieved in its published [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark) run. [swap-report.mjs](bench/longmemeval/swap-report.mjs) adds a paired McNemar test.
 
@@ -37,25 +159,6 @@ Draft for 0.3.0. The release waits for the fixes tracked in [issue #1](https://g
 | hybrid-search (AMB context) | 74.6% | 26.0k tokens |
 
 The gap to Hindsight is not significant (McNemar p = 0.35; 0.12 with 0.2.0); the gap to hybrid-search is (p = 3.2 × 10⁻¹¹).
-
-- **Recall diagnostics** ([#11](https://github.com/kimseungdae/agent-longterm-context/pull/11)): `context_recall` returns `data.diagnostics` (seed hits, sessions shown and omitted, truncated turns, tokens used, budget). The text the model sees is unchanged: identical to the previous build on all 1,410 S renders (470 questions × 4k/8k/16k).
-- **Paired retrieval comparison**: `retrieval.mjs --out` writes one line per question (evidence complete, latest-answer-session complete, tokens, recall time), and [retrieval-compare.mjs](bench/longmemeval/retrieval-compare.mjs) compares two such files with an exact McNemar test per budget and question type.
-- **`alc import-transcript`** for a Stop hook ([#4](https://github.com/kimseungdae/agent-longterm-context/pull/4)): reads new lines of a Claude Code or Codex transcript (JSONL) and stores user and assistant messages plus a one-line summary of each tool call (role `tool`, e.g. `Bash git status`), under session `conversation:<id>`. `Store.importEventsOnce` skips events with the same session, time, role, and text inside one transaction, so re-reading after a lost or broken cursor, a replaced file, or two concurrent hooks never duplicates history. Do not combine it with `auto-recall --log`, or user messages are stored twice. The Codex parser follows the 2026-12 rollout format (codex-cli 0.170.0).
-- **Recall options for coding-agent history** ([#3](https://github.com/kimseungdae/agent-longterm-context/pull/3)), all opt-in on `alc auto-recall`; defaults are unchanged:
-  - `--exclude-roles tool` (`excludeRoles` in `Store.recall`/`search`): drops roles from raw candidates. User messages cannot be excluded. In one real bank, 75% of 135k events were tool lines.
-  - `--ledger hits`: a matched session shows only the matching turns and the user turns right before and after them, instead of every user message.
-  - `--hook-json`: wraps the output as `hookSpecificOutput.additionalContext` for a Codex `UserPromptSubmit` hook.
-- **Passage index and `--ledger focus`** ([#6](https://github.com/kimseungdae/agent-longterm-context/pull/6)). Non-tool events are split at natural boundaries into ~1,100-character passages; passages that differ only in whitespace, ISO times, or long hex strings are indexed once (latest wins). `Store.searchPassages` fuses English BM25, Korean bigram BM25, and IDF-weighted coverage with RRF, using exact document frequencies. The `focus` ledger shows matched turns with a rank-based width, centres long messages on the best-matching passage, adds the assistant's reply after a user hit, shows each excerpt once, and leaves out tool lines.
-
-| Real coding history, 69 questions (issue #1), Haiku reads twice, blind Sonnet judge | Accuracy (run 1 / run 2) | Recall time (median) |
-|---|---|---|
-| Default ledger, 4k | 37.7% / 34.8% | ~1 s |
-| Default ledger, 8k | 47.8% / 50.7% | ~1 s |
-| 8k, `hits` + `--exclude-roles tool` | 55.1% / 50.7% | 1.1 s |
-| 8k, `focus` | **62.3% / 63.8%** | 0.33 s |
-| Hindsight recall, 4k (reference) | 44.9% / 44.9% | 6.4 s CPU |
-
-`focus` beats the default 8k ledger in both runs (McNemar p = 0.041 / 0.049) and Hindsight at 4k (p = 0.008 / 0.011); `hits` vs default is not significant (p = 0.125 / equal). These options were designed from the errors on the same 69 questions, so the numbers may be optimistic; they will be re-measured on new questions. On LongMemEval-S (500 questions, 16k, pre-registered) `focus` showed no difference from the default ledger (default vs `focus`: 90.6% vs 89.2%, p = 0.28; 90.4% vs 90.0%, p = 0.87) and placed fewer answer turns in context on multi-session questions (96.7% → 88.4%), so `session` stays the default. See [bench/longmemeval/README.md](bench/longmemeval/README.md#ledger-focus-on-longmemeval-pre-registered-2026-12-07); `swap.mjs` and `retrieval.mjs` take `--ledger`.
 
 ## [0.2.0] — 2026-12-07
 

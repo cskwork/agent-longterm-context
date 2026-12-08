@@ -1,6 +1,7 @@
 // 도구 정의. MCP 서버와 CLI 가 같은 정의·검증·출력을 쓴다.
 
 import { localDay, localMinute } from './clock.mjs';
+import { bankForCwd, loadConfig } from './config.mjs';
 import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
@@ -20,7 +21,7 @@ export const DEFAULT_READ_BUDGET = 4000;
 // ───────────────────────── 실행 맥락 ─────────────────────────
 
 /**
- * @param {{home?: string, defaultBank?: string, now?: () => string}} [o]
+ * @param {{home?: string, defaultBank?: string, now?: () => string, cwd?: string}} [o]
  */
 export function createContext(o = {}) {
   const home = o.home ?? resolveHome();
@@ -28,12 +29,15 @@ export function createContext(o = {}) {
   const fixed = process.env.ALC_NOW;
   if (fixed !== undefined && Number.isNaN(Date.parse(fixed))) throw new AlcError('CONFIG', `ALC_NOW 가 ISO 시각이 아님: ${fixed}`);
   if (o.now === undefined && fixed !== undefined) o = { ...o, now: () => new Date(fixed).toISOString() };
-  const defaultBank = o.defaultBank ?? resolveDefaultBank();
+  const config = loadConfig(home);
+  // 기본 뱅크: --bank > ALC_BANK > config.json 의 작업 폴더 연결 > "default"
+  const defaultBank = o.defaultBank ?? (process.env.ALC_BANK !== undefined ? resolveDefaultBank() : bankForCwd(config, o.cwd ?? process.cwd()) ?? resolveDefaultBank());
   /** @type {Map<string, Store>} */
   const stores = new Map();
   return {
     home,
     defaultBank,
+    config,
     /** @param {string|undefined} bank */
     store(bank) {
       const name = bank ?? defaultBank;
@@ -402,8 +406,9 @@ export const TOOLS = [
     },
     run(a, ctx) {
       const store = ctx.store(a.bank);
-      const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8 });
-      const v = recallView(r, a.depth ?? 'raw', checkBudget(a.budget ?? DEFAULT_RECALL_BUDGET), store);
+      const d = ctx.config.recall;
+      const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8, excludeRoles: d.excludeRoles, recency: d.recency, passages: d.ledger === 'focus' });
+      const v = recallView(r, a.depth ?? 'raw', checkBudget(a.budget ?? d.budget ?? DEFAULT_RECALL_BUDGET), store, { ledger: d.ledger });
       return { data: { ...r, diagnostics: v.diagnostics }, text: v.text };
     },
   },

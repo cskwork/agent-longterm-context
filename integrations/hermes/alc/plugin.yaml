@@ -1,0 +1,6 @@
+name: alc
+version: 0.1.0
+description: "agent-longterm-context (ALC): long-term memory in one local SQLite file. Lexical recall, no LLM call to store."
+requires_env: []
+config_keys:
+  - memory.alc  # bank / budget / repo / node

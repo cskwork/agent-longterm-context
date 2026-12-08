@@ -143,13 +143,13 @@ claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-pro
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 4000" } ] }
+      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 8000" } ] }
     ]
   }
 }
 ```
 
-사용자가 보내는 글마다 먼저 검색해 원장을 붙이고, `--log` 는 그 글을 저장해 다음 세션에서 찾을 수 있게 한다. 예산 4,000 은 평소 대화의 비용을 낮게 유지하는 값이고, 벤치마크는 16,000 을 썼다. 다른 클라이언트(Codex, Cursor), 범위(scope), 세션 시작 때 상태를 넣는 SessionStart 훅은 [docs/clients.md](docs/clients.md).
+사용자가 보내는 글마다 먼저 검색해 원장을 붙이고, `--log` 는 그 글을 저장해 다음 세션에서 찾을 수 있게 한다. 첫 프롬프트 예산 기본값은 8,000 이다(0.7.0 전에는 4,000). 4k~32k 를 재 보면 8k 에서 토큰당 이득이 꺾인다. 답 있는 LongMemEval 문항 중 근거가 원장에 전부 실린 비율은 4k→8k 에서 85.7%→94.0%(S), 70.2%→83.4%(M)로 오르고, 그 뒤로는 토큰당 약 4분의 1 속도로 오른다(16k 에서 S 98.1%, M 88.3%). 4k 의 답변 정확도는 88.0~89.2%, 16k 는 92.0~92.6% 였다. 벤치마크는 16,000 을 썼다. 다른 클라이언트(Codex, Cursor), 범위(scope), 세션 시작 때 상태를 넣는 SessionStart 훅은 [docs/clients.md](docs/clients.md). 0.6.0 부터 훅은 세션마다 첫 프롬프트에서 한 번 크게 회상한다(`recall.firstPromptOnly`, 기본 켬). 그 뒤 프롬프트는 다시 검색하지만, 이 대화에 없는 새 기억이 강하게 맞을 때만(가중치 `laterMinWeight` 10 이상) `laterBudget`(기본 8000)으로 붙이고, 아니면 `context_recall` 을 쓰라는 한 줄 안내만 붙인다. 실제 세션에서 매 메시지 회상보다 약 72% 적게 붙인다. 붙일 때의 정확도는 LongMemEval(92.0% 대 93.8%)과 다중 턴 LoCoMo(92.0% 대 92.0%)에서 매 메시지 회상과 같다. 매 메시지 크게 회상하려면 `<ALC_HOME>/config.json` 에 `"firstPromptOnly": false` 를 넣거나 `--every-prompt` 를 준다. 모든 평가: [bench/session-recall/README.md](bench/session-recall/README.md).
 
 CLI 만으로도 쓸 수 있다.
 
@@ -160,6 +160,23 @@ node bin/alc.mjs apply  --bank my-project --event-role user --event-text "DB 는
   --ops '[{"op":"ADD","kind":"decision","subject":"저장소","body":"SQLite 를 쓴다","certainty":"confirmed"}]'
 node bin/alc.mjs state  --bank my-project --budget 1500
 ```
+
+### 쓰던 기억 옮겨 오기
+
+`alc migrate` 는 이미 쌓인 기억을 옮긴다. `--apply` 가 없으면 계획만 보여 주고, 다시 실행해도 새로 넣는 것이 없다.
+
+```sh
+node bin/alc.mjs migrate all                       # 계획: Claude Code 기억 파일, Hindsight, 지난 대화 기록
+node bin/alc.mjs migrate claude-memory --apply     # ~/.claude/projects/*/memory/*.md → 상태 항목
+node bin/alc.mjs migrate hindsight --apply --map project:WEB=web   # Hindsight 핵심 페이지 → 추론 상태 항목
+node bin/alc.mjs migrate transcripts --apply       # 사람이 직접 연 Claude Code·Codex 대화 → 원문
+```
+
+- **claude-memory**: `feedback`·`user` 기억은 확정 항목, `project`·`reference` 기억은 추론 항목이 된다. 뱅크는 그 프로젝트의 작업 폴더로 정한다.
+- **hindsight**: 핵심 페이지(구성·개념·관례·결정)만 추론 `fact` 항목으로 옮긴다. 기능 작업 페이지는 실제 코딩 질문 69개에서 정답률을 11.6%(기억 없음)에서 15.9%로만 올려 옮기지 않는다. 페이지 전문은 `<ALC_HOME>/migrate/` 에 저장한다. `--map` 으로 Hindsight 뱅크나 태그를 뱅크에 연결한다.
+- **transcripts**: 사람이 직접 연 대화만 옮긴다(Claude Code CLI·데스크톱·IDE, Codex TUI·CLI). SDK 실행(`claude -p`, entrypoint `sdk-*`), `codex exec` 실행, Codex 하위 에이전트는 사용자 발화가 없고 부모 대화에 이미 있는 내용을 되풀이하므로 `--include-automated` 일 때만 넣는다.
+- 뱅크는 훅과 같은 규칙을 따른다: `--bank` > `ALC_BANK` > `config.json` 의 작업 폴더 연결(연결이 있으면 연결된 폴더만) > `default`. 원본이 바뀌면 새로 넣지 않고 그 항목을 갱신하고, 사용자가 기각·대체·확정한 항목은 그대로 둔다. 다른 뱅크에 이미 옮긴 상태 항목은 그 뱅크에 두고 거기서 갱신한다(`다른 뱅크에 있음`). 다른 뱅크를 읽지 못하면 아무것도 쓰지 않는다.
+- **`--apply` 전에**: `config.json` 에 프로젝트 폴더와 뱅크를 먼저 연결한다. 훅에 프로젝트마다 `--bank` 만 적어 두면 migrate 는 폴더의 뱅크를 모르므로 모두 `default` 로 간다. 대화 기록 가져오기는 뱅크마다 따로 기록하므로, 가져온 뒤 연결을 바꾸면 새 뱅크로 다시 가져온다. 훅이 질문을 이미 기록하고 있으면(`auto-recall --log`) 옮긴 대화 기록과 질문이 겹친다.
 
 ---
 
@@ -276,6 +293,7 @@ CLI 에는 훅용 `alc auto-recall` 이 더 있다. 입력 형식은 [AGENTS.md]
 
 ## 문서
 
+- [docs/overview/alc-overview.pdf](docs/overview/alc-overview.pdf) — 구조·원리 다이어그램, 전체 실험 기록, 비교표(주요 릴리스마다 갱신)
 - [CHANGELOG.md](CHANGELOG.md) — 변경 기록(영문)
 - [AGENTS.md](AGENTS.md) — 에이전트용 설치 절차·도구 규칙
 - [bench/longmemeval/](bench/longmemeval/) — 벤치마크 실행기, 채점 프롬프트, 원시 결과
