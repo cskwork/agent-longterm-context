@@ -17,6 +17,10 @@ All notable changes to this project. Every benchmark number below comes from a r
 - **Wrong-answer metrics in the benchmark** ([#12](https://github.com/kimseungdae/agent-longterm-context/issues/12)): `run.mjs` records for every question whether the attached ledger showed every evidence turn (`auto_complete`) and, for a wrong answer to an answerable question, whether the model declined or committed to a wrong claim (`declined`, one more call to the judge model). `report.mjs` prints both, with accuracy split by evidence completeness and by tool use.
 - **4k baseline on LongMemEval-S** ([#12](https://github.com/kimseungdae/agent-longterm-context/issues/12)), two runs with neutral session names, Haiku 5.5 reads, Sonnet 5.5 judges: **88.0% and 89.2%**, against 92.0 to 92.6% at 16k. The 4k ledger showed every evidence turn for 403 of 470 answerable questions; accuracy was 94.3% / 95.8% on those and 47.8% / 49.3% on the rest. 34 to 35 of the 51 to 58 wrong answers to answerable questions had evidence that did not fit. This is the measurement behind the 0.7.0 default of 8000. Ideas measured and not adopted are listed in [bench/longmemeval/README.md](bench/longmemeval/README.md#ideas-measured-and-not-adopted).
 
+### Fixed
+
+- Three `alc migrate` tests that create symbolic links are skipped when the OS refuses (`EPERM`: Windows without Developer Mode) instead of failing. Where links can be made they still run.
+
 ## [0.7.0] — 2026-12-08
 
 Merges the fork's 0.3.0–0.6.2 work into this repository ([#17](https://github.com/kimseungdae/agent-longterm-context/pull/17), by @cskwork). The entries for 0.3.0–0.6.2 below come from that fork.

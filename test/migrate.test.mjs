@@ -17,6 +17,18 @@ function spawnRel(home, cwd, args) {
   return spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), ...args], { env, cwd, encoding: 'utf8' }).stdout;
 }
 
+/** Windows 는 개발자 모드가 아니면 심볼릭 링크를 만들 수 없다(EPERM). 그때는 그 시험을 건너뛴다. */
+function symlinkOrSkip(t, target, link) {
+  try {
+    fs.symlinkSync(target, link);
+    return true;
+  } catch (e) {
+    if (e.code !== 'EPERM') throw e;
+    t.skip('심볼릭 링크를 만들 권한이 없음(EPERM)');
+    return false;
+  }
+}
+
 function write(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
@@ -320,7 +332,7 @@ test('migrate transcripts: 작업 폴더를 모르는 대화는 --bank 를 주�
   const f = fixture(t);
   write(path.join(f.codex, '2025', '08', '01', 'old.jsonl'), jsonl([{ id: 'old', timestamp: '2025-08-01T00:00:00Z' }]));
   fs.mkdirSync(f.claude, { recursive: true });
-  fs.symlinkSync(path.join(f.home, 'nowhere'), path.join(f.claude, 'dangling'));
+  if (!symlinkOrSkip(t, path.join(f.home, 'nowhere'), path.join(f.claude, 'dangling'))) return;
   const plain = alc(f.home, ['migrate', 'transcripts', '--claude-dir', f.claude, '--codex-dir', f.codex]);
   assert.equal(plain.code, 0, plain.err);
   assert.match(plain.out, /unknown 1, unreadable 1/);
@@ -334,7 +346,7 @@ test('migrate transcripts: 작은 레코드 뒤 큰 첫 질문(256KB 넘음)에�
     { type: 'queue-operation', timestamp: '2026-12-01T00:00:00Z' },
     { type: 'user', sessionId: 'b1', cwd: f.proj, entrypoint: 'cli', timestamp: '2026-12-01T00:00:01Z', message: { role: 'user', content: '이미지 붙임' }, pasted: 'x'.repeat(600 * 1024) },
   ]));
-  fs.symlinkSync(path.join(f.home, 'nowhere.jsonl'), path.join(dir, 'broken.jsonl'));
+  if (!symlinkOrSkip(t, path.join(f.home, 'nowhere.jsonl'), path.join(dir, 'broken.jsonl'))) return;
   const r = alc(f.home, ['migrate', 'transcripts', '--claude-dir', f.claude, '--codex-dir', f.codex]);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /대화 1개 \(건너뜀: unreadable 1\)/);
@@ -343,7 +355,7 @@ test('migrate transcripts: 작은 레코드 뒤 큰 첫 질문(256KB 넘음)에�
 test('migrate claude-memory: 읽을 수 없는 기억 파일은 건너뛰고, 심볼릭 링크로 적은 연결 폴더도 프로젝트 이름으로 찾는다', (t) => {
   const f = fixture(t);
   const link = path.join(f.home, 'linked');
-  fs.symlinkSync(f.proj, link);
+  if (!symlinkOrSkip(t, f.proj, link)) return;
   write(path.join(f.home, 'config.json'), JSON.stringify({ banks: { [link]: 'p' } }));
   const name = link.replace(/[^A-Za-z0-9]/g, '-');
   write(path.join(f.claude, name, 'memory', 'a.md'), '---\ntype: user\n---\n링크로 연 프로젝트');
