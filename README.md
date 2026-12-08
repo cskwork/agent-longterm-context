@@ -291,6 +291,7 @@ All results are published as measured, including failures and unfavourable numbe
 
 The design docs are in Korean.
 
+- [docs/overview/alc-overview.pdf](docs/overview/alc-overview.pdf) — architecture and principles with diagrams, every experiment so far, comparison tables (Korean; updated on every major release)
 - [CHANGELOG.md](CHANGELOG.md) — release notes
 - [AGENTS.md](AGENTS.md) — install steps and tool rules for agents
 - [bench/longmemeval/](bench/longmemeval/) — benchmark runner, judge prompts, raw results

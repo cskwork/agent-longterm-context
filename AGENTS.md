@@ -125,6 +125,10 @@
 9. **기억으로 답할 때**는 [skills/agent-longterm-context/SKILL.md](skills/agent-longterm-context/SKILL.md) 의 "기억으로 답할 때" 규칙을 따른다. 요점: 하나의 답을 단정한다, 기록에 없는 것은 0 이 아니라 "기록에 없음"이다, 세는 질문은 사례를 날짜와 함께 나열한 뒤 계산한다, 상대 날짜는 그 세션 날짜가 기준이다, 바뀐 값은 가장 최근 세션이 현재 값이다.
 10. **도구 오류(`isError`)** 는 메시지를 읽고 입력을 고친다. 같은 호출을 그대로 반복하지 않는다. 한 연산이 실패하면 그 호출의 연산은 하나도 반영되지 않았다.
 
+### 이 저장소를 고칠 때
+
+- **주요 변경이 들어가는 릴리스는 [개요 PDF](docs/overview/alc-overview.pdf)를 같은 커밋에서 갱신한다.** 주요 변경: 버전 올림(`CHANGELOG.md` 의 새 절), 저장·검색·원장·자동 회상의 구조나 기본값 변경, 새 벤치마크 결과나 재측정, 스키마·도구 변경. `docs/overview/alc-overview.html` 을 고치고 `bash docs/overview/render.sh` 로 다시 만든다. 절차와 확인 방법: [docs/overview/README.md](docs/overview/README.md).
+
 ## 5. CLI 요약
 
 ```sh

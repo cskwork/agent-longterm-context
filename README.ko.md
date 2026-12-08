@@ -293,6 +293,7 @@ CLI 에는 훅용 `alc auto-recall` 이 더 있다. 입력 형식은 [AGENTS.md]
 
 ## 문서
 
+- [docs/overview/alc-overview.pdf](docs/overview/alc-overview.pdf) — 구조·원리 다이어그램, 전체 실험 기록, 비교표(주요 릴리스마다 갱신)
 - [CHANGELOG.md](CHANGELOG.md) — 변경 기록(영문)
 - [AGENTS.md](AGENTS.md) — 에이전트용 설치 절차·도구 규칙
 - [bench/longmemeval/](bench/longmemeval/) — 벤치마크 실행기, 채점 프롬프트, 원시 결과

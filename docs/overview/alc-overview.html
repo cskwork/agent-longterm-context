@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>agent-longterm-context 구조와 원리</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif; color: #1f2937; font-size: 10.3pt; line-height: 1.6; margin: 0; }
+  h1 { font-size: 24pt; margin: 0 0 6pt; letter-spacing: -0.5pt; }
+  h2 { font-size: 15pt; margin: 0 0 8pt; padding-bottom: 4pt; border-bottom: 2px solid #2563eb; letter-spacing: -0.3pt; }
+  h3 { font-size: 11.5pt; margin: 12pt 0 4pt; color: #1e3a8a; }
+  p { margin: 4pt 0 6pt; }
+  code, .mono { font-family: "SF Mono", Menlo, monospace; font-size: 8.8pt; background: #f3f4f6; padding: 0 3px; border-radius: 3px; }
+  .page { page-break-after: always; }
+  .page:last-child { page-break-after: auto; }
+  .lead { font-size: 11.5pt; color: #374151; }
+  .tag { display: inline-block; font-size: 8pt; padding: 1px 7px; border-radius: 10px; background: #e0e7ff; color: #3730a3; margin-right: 4px; }
+  .box { border: 1px solid #d1d5db; border-radius: 8px; padding: 6pt 10pt; margin: 4pt 0; background: #fafafa; }
+  .key { border-left: 4px solid #2563eb; background: #eff6ff; border-radius: 4px; padding: 7pt 11pt; margin: 8pt 0; }
+  .warn { border-left: 4px solid #d97706; background: #fffbeb; border-radius: 4px; padding: 7pt 11pt; margin: 8pt 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 9.2pt; margin: 6pt 0 8pt; }
+  th, td { border: 1px solid #d1d5db; padding: 3.5pt 6pt; text-align: left; vertical-align: top; }
+  th { background: #f3f4f6; }
+  figure { margin: 8pt 0 10pt; text-align: center; }
+  figcaption { font-size: 8.6pt; color: #6b7280; margin-top: 3pt; }
+  svg path[stroke] { fill: none; }
+  svg text { font-family: "Apple SD Gothic Neo", "Pretendard", sans-serif; }
+  .ledger { font-family: "SF Mono", Menlo, monospace; font-size: 8.4pt; background: #111827; color: #e5e7eb; border-radius: 8px; padding: 10pt 12pt; line-height: 1.55; white-space: pre; text-align: left; }
+  .ledger .h { color: #93c5fd; } .ledger .m { color: #fcd34d; } .ledger .d { color: #9ca3af; } .ledger .r { color: #fca5a5; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; }
+  .num { font-size: 20pt; font-weight: 800; color: #2563eb; line-height: 1.1; }
+  .small { font-size: 8.8pt; color: #6b7280; }
+  ol, ul { margin: 4pt 0 6pt; padding-left: 18pt; }
+  li { margin: 2pt 0; }
+  /* 원조 ALC(cd27c0b, 0.2.0 + 같은 모델 비교) 이후 추가된 것 */
+  table, figure, .key, .warn, .box, .legend { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  .flow { page-break-after: auto; }
+  .flow + .flow h2 { margin-top: 14pt; }
+  .cover .num { font-size: 15pt; }
+  .nb { display: inline-block; font-size: 7.6pt; font-weight: 700; padding: 0 6px; border-radius: 9px; background: #f59e0b; color: #fff; margin: 0 3px; vertical-align: 1px; white-space: nowrap; }
+  .nb.up { background: #7c3aed; }
+  mark, .hl { background: #fef08a; padding: 0 2px; border-radius: 2px; }
+  tr.new td { background: #fefce8; }
+  tr.newup td { background: #f5f3ff; }
+  .newsec { border-left: 5px solid #f59e0b; padding-left: 10pt; }
+  .legend { border: 1px dashed #f59e0b; border-radius: 8px; padding: 6pt 10pt; background: #fffbeb; font-size: 9.2pt; }
+  table.x { font-size: 8.6pt; }
+  table.x th, table.x td { padding: 2.5pt 5pt; }
+  td.r, th.r { text-align: right; white-space: nowrap; }
+  .win { font-weight: 700; color: #047857; }
+</style>
+</head>
+<body>
+
+<!-- ============ 1. 표지 + 한 장 요약 ============ -->
+<section class="page">
+  <div style="margin-top:2mm">
+    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">최신: 로컬 main v0.6.2 + upstream main 1f22b86</span><span class="tag">2026-12-08 기준</span>
+    <h1>agent-longterm-context<br><span style="font-size:15pt;color:#4b5563;font-weight:600">구조와 원리 — 다이어그램으로 읽기</span></h1>
+    <p class="lead">한 줄 요약: <b>대화 원문은 손대지 않고 SQLite에 쌓기만 하고, 질문이 오면 낱말로 찾아서 "원장(ledger)"이라는 읽기 좋은 형태로 붙여 준다.</b> 그 위에 사용자의 결정·제약을 <b>명시적인 연산</b>으로 관리하는 "현재 이해 상태" 층이 따로 있다.</p>
+  </div>
+
+  <div class="grid2 cover" style="margin-top:6pt;gap:6pt;grid-template-columns:repeat(4,1fr);font-size:8.8pt;line-height:1.4">
+    <div class="box"><div class="num">0회</div>저장할 때 LLM·임베딩 호출 수.<br><span class="small">메시지 약 490개 저장 0.36초</span></div>
+    <div class="box"><div class="num">92.6%</div>LongMemEval-S 500문항, Haiku 5.5.<br><span class="small">문항당 답변 비용 $0.0065</span></div>
+    <div class="box"><div class="num">파일 1개</div>뱅크마다 SQLite 파일 하나.<br><span class="small">서버·벡터 DB·npm 의존성 없음 (Node 22 내장 <code>node:sqlite</code>)</span></div>
+    <div class="box"><div class="num">1/4</div>Hindsight 대비 모델이 읽는 문맥 양.<br><span class="small">정확도 89.2% 대 90.6%, 유의한 차이 아님 (p=0.35)</span></div>
+  </div>
+
+  <h3>이 문서를 읽는 순서</h3>
+  <table class="x">
+    <tr><th style="width:22%">장</th><th>무엇을 이해하게 되나</th></tr>
+    <tr><td>1. 큰 그림</td><td>구성 요소 4개(훅·MCP 서버·저장소·뱅크 파일)와 두 층(원문 층·상태 층)</td></tr>
+    <tr><td>2. 핵심 발상</td><td>"일을 쓰기 시점이 아니라 읽기 시점에 한다" — RAG·Hindsight와 무엇이 다른가</td></tr>
+    <tr><td>3. 쓰기 경로</td><td>프롬프트와 에이전트 답이 어떻게 저장되고 색인되나</td></tr>
+    <tr><td>4. 읽기 경로</td><td>검색어 분해 → BM25 + 희귀도 점수 → RRF 융합 → 원장</td></tr>
+    <tr><td>5. 원장</td><td>왜 "발췌"가 아니라 "세션 통째로"를 보여 주나</td></tr>
+    <tr><td>6. 세션 인지 회상</td><td>첫 프롬프트는 크게, 이후는 강한 새 기억만 (v0.5–0.6)</td></tr>
+    <tr><td>7. 상태 층</td><td>ADD·UPDATE·CONFIRM·REJECT·LINK·BRANCH·MERGE, 확정 대 추론</td></tr>
+    <tr><td>8. 예산·LOD·probe</td><td>토큰 예산 안에서 무엇을 먼저 싣고, 못 실은 것을 어떻게 알리나</td></tr>
+    <tr><td>9. 수치와 한계</td><td>무엇이 검증됐고 무엇이 아직 아닌가</td></tr>
+    <tr class="new"><td>10. 버전 타임라인</td><td>원조 ALC와 그 뒤에 더한 것 <span class="nb">포크 추가</span><span class="nb up">upstream 추가</span></td></tr>
+    <tr class="new"><td>11. 전체 실험 기록</td><td>지금까지 한 실험 전부(합성 실험부터 Codex 익명화까지), 넣지 않은 실험 포함</td></tr>
+    <tr class="new"><td>12. 비교표 모음</td><td>ALC 대 Hindsight 대 기준선, 버전별 비교</td></tr>
+  </table>
+  <div class="legend"><b>강조 표시 읽는 법.</b> <b>원조 ALC</b> = kimseungdae가 처음 만든 v0.1.0–0.2.0과 같은 모델 비교 실험이다. 포크가 갈라진 커밋은 <code>cd27c0b</code>(2026-12-07)이다. 그 뒤에 더한 것은 다음과 같이 표시한다.<br>
+  <span class="nb">포크 추가</span> cskwork 포크(로컬 main, v0.3.0–0.6.2)가 더한 것. 일부(대화 기록 가져오기·passages·focus 등)는 PR #2–#6으로 upstream에도 다시 들어갔다.<br>
+  <span class="nb up">upstream 추가</span> 포크가 갈라진 뒤 upstream(kimseungdae/main)에만 들어간 것. 진단값, 세션 단위 순위 검증, 세션 ID 익명화, Codex 오답 분석.<br>
+  표의 <span style="background:#fefce8;padding:0 4px">노란 행</span>·<span style="background:#f5f3ff;padding:0 4px">보라 행</span>, 본문의 <mark>노란 형광</mark>, 그림의 노란 테두리·NEW 표지가 추가분이다.</div>
+  <p class="small">출처: README.ko.md, docs/*.md, CHANGELOG.md, bench/*/README.md, src/*.mjs (로컬 main 16f5e04), upstream main 1f22b86의 CHANGELOG·docs/accuracy-review.ko.md·docs/codex-common-errors.ko.md. GitHub cskwork origin/main은 아직 v0.4.0이다. 로컬 main의 커밋 9개(v0.5.0–0.6.2)는 push되지 않았다.</p>
+</section>
+
+<!-- ============ 2. 큰 그림 ============ -->
+<section class="page">
+  <h2>1. 큰 그림 — 구성 요소와 두 층</h2>
+  <p>에이전트(Claude Code·Codex 등)는 두 길로 이 기억을 만난다. <b>훅</b>은 에이전트가 모르는 사이에 자동으로 저장·회상하고, <b>MCP 도구</b>는 에이전트가 필요할 때 직접 부른다. 둘 다 같은 <code>store.mjs</code>를 거쳐 같은 SQLite 파일에 닿는다.</p>
+  <figure>
+  <svg viewBox="0 0 720 470" width="100%">
+    <defs>
+      <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+    </defs>
+    <!-- client -->
+    <rect x="20" y="15" width="680" height="62" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+    <text x="40" y="40" font-size="14" font-weight="700" fill="#3730a3">에이전트 클라이언트</text>
+    <text x="40" y="62" font-size="11.5" fill="#4338ca">Claude Code · Codex · Cursor · <tspan fill="#b45309" font-weight="700">Hermes · Pi</tspan></text><g><rect x="238" y="52" width="34" height="13" rx="6" fill="#f59e0b"/><text x="255" y="62" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">NEW</text></g>
+    <rect x="420" y="27" width="120" height="38" rx="6" fill="#fff" stroke="#6366f1"/><text x="480" y="50" text-anchor="middle" font-size="11">사용자 프롬프트</text>
+    <rect x="560" y="27" width="120" height="38" rx="6" fill="#fff" stroke="#6366f1"/><text x="620" y="50" text-anchor="middle" font-size="11">에이전트 답·도구</text>
+
+    <!-- hooks -->
+    <rect x="20" y="110" width="330" height="120" rx="10" fill="#ecfdf5" stroke="#059669"/>
+    <text x="35" y="132" font-size="13" font-weight="700" fill="#065f46">훅 (자동, 에이전트가 모름)</text>
+    <rect x="35" y="143" width="300" height="36" rx="6" fill="#fff" stroke="#059669"/>
+    <text x="45" y="160" font-size="11" font-weight="700">UserPromptSubmit → alc auto-recall --log</text>
+    <text x="45" y="174" font-size="10" fill="#374151">프롬프트 저장 + 그 문장으로 검색해 원장을 붙임</text>
+    <rect x="35" y="185" width="300" height="36" rx="6" fill="#fefce8" stroke="#f59e0b" stroke-width="2"/><g><rect x="296" y="179" width="34" height="13" rx="6" fill="#f59e0b"/><text x="313" y="189" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">NEW</text></g>
+    <text x="45" y="202" font-size="11" font-weight="700">Stop → alc import-transcript</text>
+    <text x="45" y="216" font-size="10" fill="#374151">대화 JSONL의 새 줄(에이전트 답·도구 요약) 저장</text>
+
+    <!-- mcp -->
+    <rect x="370" y="110" width="330" height="120" rx="10" fill="#fff7ed" stroke="#d97706"/>
+    <text x="385" y="132" font-size="13" font-weight="700" fill="#9a3412">MCP 서버 (stdio, 에이전트가 호출)</text>
+    <text x="385" y="152" font-size="10.5" fill="#374151">src/mcp.mjs → src/tools.mjs (도구 8개)</text>
+    <g font-size="10" font-family="Menlo, monospace">
+      <text x="385" y="172">context_recall  context_read</text>
+      <text x="385" y="187">context_log     context_state</text>
+      <text x="385" y="202">context_apply   context_history</text>
+      <text x="385" y="217">context_probe   context_diff</text>
+    </g>
+
+    <!-- arrows client->hooks/mcp -->
+    <path d="M480,65 L480,92 L185,92 L185,108" fill="none" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+    <path d="M620,65 L620,98 L300,98 L300,108" fill="none" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+    <path d="M535,77 L535,108" fill="none" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+    <text x="541" y="87" font-size="9" fill="#6b7280">도구 호출</text>
+
+    <!-- store -->
+    <rect x="120" y="255" width="480" height="48" rx="10" fill="#f3f4f6" stroke="#374151"/>
+    <text x="360" y="276" text-anchor="middle" font-size="13" font-weight="700">src/store.mjs  (+ search.mjs · ledger.mjs · passages.mjs · tokens.mjs)</text>
+    <text x="360" y="293" text-anchor="middle" font-size="10.5" fill="#4b5563">저장 · 상태 연산 · 검색 순위 · 원장 조립 · 토큰 예산</text>
+    <path d="M185,230 L185,253" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+    <path d="M535,230 L535,253" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+
+    <!-- db -->
+    <rect x="20" y="325" width="680" height="135" rx="12" fill="#fff" stroke="#1f2937" stroke-width="1.6"/>
+    <text x="35" y="347" font-size="13" font-weight="700">ALC_HOME/banks/&lt;bank&gt;.db  — SQLite 파일 하나 (WAL)</text>
+    <path d="M360,303 L360,323" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+
+    <rect x="35" y="357" width="315" height="93" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="48" y="377" font-size="12.5" font-weight="700" fill="#1e40af">원문 층 (기억의 원천)</text>
+    <text x="48" y="396" font-size="10.5">events — 모든 발화. 덧붙이기만 (트리거로 수정·삭제 금지)</text>
+    <text x="48" y="413" font-size="10.5">events_fts (trigram) · events_words (porter)</text>
+    <rect x="44" y="419" width="250" height="15" rx="3" fill="#fef08a"/><text x="48" y="430" font-size="10.5">passages (약 1,100자 조각, 한글 2자 묶음)</text><g><rect x="298" y="420" width="34" height="13" rx="6" fill="#f59e0b"/><text x="315" y="430" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">NEW</text></g>
+    <text x="48" y="444" font-size="9.5" fill="#6b7280">→ 검색·원장의 재료. 벤치마크 점수는 전부 이 층에서 나옴</text>
+
+    <rect x="370" y="357" width="315" height="93" rx="8" fill="#fdf2f8" stroke="#db2777"/>
+    <text x="383" y="377" font-size="12.5" font-weight="700" fill="#9d174d">상태 층 (현재 이해 상태)</text>
+    <text x="383" y="396" font-size="10.5">items — 결정·제약·선호… (확정/추론)</text>
+    <text x="383" y="413" font-size="10.5">ops — 모든 연산 기록 (덧붙이기만)</text>
+    <text x="383" y="430" font-size="10.5">links · branches · item_changes · probes</text>
+    <text x="383" y="444" font-size="9.5" fill="#6b7280">→ 과거 어느 시점 상태든 복원 가능</text>
+  </svg>
+  <figcaption>그림 1. 전체 구성. 훅과 MCP 서버가 같은 뱅크 파일을 함께 연다(WAL + busy_timeout 5초).</figcaption>
+  </figure>
+
+  <div class="key"><b>원리 ①</b> 원문 층은 "무엇이 말해졌나"의 <b>변하지 않는 기록</b>이고, 상태 층은 "지금 무엇이 참인가"의 <b>계산된 시야</b>다. 상태가 틀리거나 빠져도 원문으로 되돌아가 검증할 수 있다. 데이터베이스의 event sourcing(이벤트 기록 + 계산된 상태)과 같은 모양이다.</div>
+
+  <h3>뱅크 = 격리 단위</h3>
+  <p>뱅크는 사용자·프로젝트 단위의 파일이다. 어느 뱅크를 쓸지는 <code>--bank</code> &gt; <code>ALC_BANK</code> &gt; <mark><code>config.json</code>의 작업 폴더 연결</mark><span class="nb">포크 추가</span> &gt; <code>default</code> 순으로 정한다. 폴더 연결이 있으면 worktree·하위 폴더도 같은 뱅크를 쓰고, 연결 안 된 폴더에서는 훅이 아무것도 하지 않는다.</p>
+</section>
+
+<!-- ============ 3. 핵심 발상 ============ -->
+<section class="page">
+  <h2>2. 핵심 발상 — 일을 "쓸 때"가 아니라 "읽을 때" 한다</h2>
+  <p>기억 시스템은 결국 "원문 → 모델이 읽을 문맥"으로 바꾸는 일을 어딘가에서 해야 한다. 어디서 하느냐가 설계의 갈림길이다.</p>
+  <figure>
+  <svg viewBox="0 0 720 330" width="100%">
+    <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs>
+    <text x="150" y="20" text-anchor="middle" font-size="12" font-weight="700" fill="#6b7280">쓰기 시점 (저장)</text>
+    <text x="560" y="20" text-anchor="middle" font-size="12" font-weight="700" fill="#6b7280">읽기 시점 (질문)</text>
+    <line x1="360" y1="10" x2="360" y2="320" stroke="#d1d5db" stroke-dasharray="4 4"/>
+
+    <!-- RAG -->
+    <text x="10" y="58" font-size="12.5" font-weight="700">일반 RAG</text>
+    <rect x="95" y="38" width="80" height="32" rx="5" fill="#fff" stroke="#9ca3af"/><text x="135" y="58" text-anchor="middle" font-size="10.5">원문 조각</text>
+    <rect x="200" y="38" width="130" height="32" rx="5" fill="#fee2e2" stroke="#dc2626"/><text x="265" y="58" text-anchor="middle" font-size="10.5">임베딩 호출 (비용)</text>
+    <path d="M175,54 L198,54" stroke="#4b5563" marker-end="url(#ar2)"/>
+    <rect x="390" y="38" width="140" height="32" rx="5" fill="#fff" stroke="#9ca3af"/><text x="460" y="58" text-anchor="middle" font-size="10.5">의미 검색 → 상위 조각</text>
+    <rect x="555" y="38" width="150" height="32" rx="5" fill="#f3f4f6" stroke="#9ca3af"/><text x="630" y="58" text-anchor="middle" font-size="10.5">조각 몇 개 (잘린 증거)</text>
+    <path d="M330,54 L388,54" stroke="#4b5563" marker-end="url(#ar2)"/><path d="M530,54 L553,54" stroke="#4b5563" marker-end="url(#ar2)"/>
+
+    <!-- Hindsight -->
+    <text x="10" y="138" font-size="12.5" font-weight="700">Hindsight</text>
+    <rect x="95" y="118" width="80" height="32" rx="5" fill="#fff" stroke="#9ca3af"/><text x="135" y="138" text-anchor="middle" font-size="10.5">메시지 묶음</text>
+    <rect x="200" y="110" width="130" height="48" rx="5" fill="#fee2e2" stroke="#dc2626"/><text x="265" y="130" text-anchor="middle" font-size="10.5">LLM 추출 (큰 비용)</text><text x="265" y="146" text-anchor="middle" font-size="9.5" fill="#7f1d1d">사실·개체·관계·요약</text>
+    <path d="M175,134 L198,134" stroke="#4b5563" marker-end="url(#ar2)"/>
+    <rect x="390" y="110" width="140" height="48" rx="5" fill="#fff" stroke="#9ca3af"/><text x="460" y="130" text-anchor="middle" font-size="10.5">의미+BM25+그래프+시간</text><text x="460" y="146" text-anchor="middle" font-size="9.5">→ 재정렬 모델</text>
+    <rect x="555" y="118" width="150" height="32" rx="5" fill="#f3f4f6" stroke="#9ca3af"/><text x="630" y="138" text-anchor="middle" font-size="10.5">추출된 사실들</text>
+    <path d="M330,134 L388,134" stroke="#4b5563" marker-end="url(#ar2)"/><path d="M530,134 L553,134" stroke="#4b5563" marker-end="url(#ar2)"/>
+
+    <!-- ALC -->
+    <rect x="5" y="185" width="710" height="80" rx="10" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="14" y="222" font-size="12.5" font-weight="700" fill="#1e40af">ALC</text>
+    <rect x="95" y="205" width="80" height="32" rx="5" fill="#fff" stroke="#2563eb"/><text x="135" y="225" text-anchor="middle" font-size="10.5">원문 그대로</text>
+    <rect x="200" y="200" width="130" height="42" rx="5" fill="#dcfce7" stroke="#059669"/><text x="265" y="218" text-anchor="middle" font-size="10.5">SQLite INSERT</text><text x="265" y="234" text-anchor="middle" font-size="9.5" fill="#065f46">색인은 같은 트랜잭션</text>
+    <path d="M175,221 L198,221" stroke="#4b5563" marker-end="url(#ar2)"/>
+    <rect x="390" y="200" width="140" height="42" rx="5" fill="#fff" stroke="#2563eb"/><text x="460" y="218" text-anchor="middle" font-size="10.5">어휘 검색 2종 + RRF</text><text x="460" y="234" text-anchor="middle" font-size="9.5">22ms, LLM 없음</text>
+    <rect x="555" y="200" width="150" height="42" rx="5" fill="#dbeafe" stroke="#2563eb"/><text x="630" y="218" text-anchor="middle" font-size="10.5" font-weight="700">원장</text><text x="630" y="234" text-anchor="middle" font-size="9.5">걸린 세션 통째로, 날짜순</text>
+    <path d="M330,221 L388,221" stroke="#4b5563" marker-end="url(#ar2)"/><path d="M530,221 L553,221" stroke="#4b5563" marker-end="url(#ar2)"/>
+    <text x="360" y="258" text-anchor="middle" font-size="10" fill="#1e40af">"이해"는 답하는 모델이 원문을 직접 읽으며 한다</text>
+
+    <!-- cost row -->
+    <text x="10" y="295" font-size="10.5" fill="#374151">LongMemEval-S 500문항 기록 저장 시간:  ALC <tspan font-weight="700" fill="#059669">1.1분</tspan> · Hindsight 8.4시간 · 임베딩 기준선 16.1시간</text>
+    <text x="10" y="315" font-size="10.5" fill="#374151">같은 모델(Haiku 5.5)이 읽은 정확도:  ALC 89.2% · Hindsight 90.6% · 임베딩 기준선 74.6%  (문맥: 1.27만 · 4.64만 · 2.60만 토큰)</text>
+  </svg>
+  <figcaption>그림 2. 비용이 드는 단계(빨강)가 어디 있는지 비교. ALC는 저장 쪽 비용을 0으로 만들고 읽기 쪽 "보여 주는 방식"에 공을 들인다.</figcaption>
+  </figure>
+
+  <div class="key"><b>원리 ②</b> 요약·추출은 정보를 잃는다. 원문을 그대로 두고 <b>"질문과 관련 있는 원문을 잘 고르고, 잘 배치해서"</b> 보여 주면, 이해는 답하는 모델이 그 자리에서 한다. 요즘 모델은 3만 토큰 정도의 원문을 잘 읽기 때문에 이 방식이 통한다.</div>
+
+  <h3>점수를 올린 세 가지 (Haiku 5.5, 500문항)</h3>
+  <table>
+    <tr><th>단계</th><th style="width:13%">정확도</th><th>바뀐 것</th></tr>
+    <tr><td>v0.1 — 에이전트가 직접 검색</td><td>68.0%</td><td>140자 발췌, 일치한 낱말 수로 점수 (50문항)</td></tr>
+    <tr><td>① 순위 검색 + 자동 회상</td><td>84.2%</td><td>BM25와 희귀도 점수를 RRF로 융합. 질문 문장 자체가 검색어라 모델이 검색어를 고르지 않음</td></tr>
+    <tr><td>② 사용자 원장</td><td>90.0%</td><td>걸린 세션의 사용자 발화를 통째로, 날짜순, "N일 전" 표시</td></tr>
+    <tr><td>③ 답변 규칙 (skill)</td><td><b>92.6%</b></td><td>개수는 단정하고, "언급 없음"을 0으로 답하지 않는 등 규칙 6개</td></tr>
+    <tr><td>천장: 정답 세션만 주기</td><td>94.8%</td><td>검색이 완벽해도 남는 차이는 읽는 모델의 몫</td></tr>
+  </table>
+</section>
+
+<!-- ============ 4. 쓰기 경로 ============ -->
+<section class="page">
+  <h2>3. 쓰기 경로 — 넣기만 한다</h2>
+  <figure>
+  <svg viewBox="0 0 720 300" width="100%">
+    <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs>
+    <rect x="10" y="20" width="150" height="50" rx="8" fill="#eef2ff" stroke="#6366f1"/><text x="85" y="42" text-anchor="middle" font-size="11" font-weight="700">사용자 프롬프트</text><text x="85" y="59" text-anchor="middle" font-size="9.5">UserPromptSubmit 훅</text>
+    <rect x="10" y="100" width="150" height="50" rx="8" fill="#fefce8" stroke="#f59e0b" stroke-width="2"/><g><rect x="122" y="94" width="34" height="13" rx="6" fill="#f59e0b"/><text x="139" y="104" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">NEW</text></g><text x="85" y="122" text-anchor="middle" font-size="11" font-weight="700">에이전트 답·도구</text><text x="85" y="139" text-anchor="middle" font-size="9.5">Stop 훅 (JSONL 새 줄만)</text>
+    <rect x="10" y="180" width="150" height="50" rx="8" fill="#eef2ff" stroke="#6366f1"/><text x="85" y="202" text-anchor="middle" font-size="11" font-weight="700">context_log / apply</text><text x="85" y="219" text-anchor="middle" font-size="9.5">에이전트가 직접</text>
+
+    <rect x="195" y="70" width="150" height="110" rx="8" fill="#fff" stroke="#374151"/>
+    <text x="270" y="92" text-anchor="middle" font-size="11" font-weight="700">거르기</text>
+    <text x="205" y="112" font-size="9.5">· &lt;task-notification&gt;은</text>
+    <text x="215" y="126" font-size="9.5">기계 프롬프트 → 저장 안 함</text>
+    <rect x="202" y="134" width="140" height="13" rx="2" fill="#fef08a"/><text x="205" y="144" font-size="9.5">· 자동 실행 대화는 기본 제외</text>
+    <rect x="202" y="152" width="140" height="13" rx="2" fill="#fef08a"/><text x="205" y="162" font-size="9.5">· 커서로 이미 읽은 줄 건너뜀</text>
+    <path d="M160,45 L193,95" stroke="#4b5563" marker-end="url(#ar3)"/><path d="M160,125 L193,125" stroke="#4b5563" marker-end="url(#ar3)"/><path d="M160,205 L193,160" stroke="#4b5563" marker-end="url(#ar3)"/>
+
+    <rect x="380" y="20" width="330" height="210" rx="10" fill="#f9fafb" stroke="#1f2937"/>
+    <text x="545" y="42" text-anchor="middle" font-size="11.5" font-weight="700">SQLite 트랜잭션 하나 (BEGIN IMMEDIATE)</text>
+    <rect x="395" y="55" width="300" height="34" rx="6" fill="#dbeafe" stroke="#2563eb"/><text x="545" y="76" text-anchor="middle" font-size="10.5"><tspan font-weight="700">events</tspan> INSERT (ts·role·session·text)</text>
+    <rect x="395" y="97" width="145" height="44" rx="6" fill="#fff" stroke="#2563eb"/><text x="467" y="116" text-anchor="middle" font-size="10">events_fts</text><text x="467" y="131" text-anchor="middle" font-size="9" fill="#4b5563">trigram (한글·부분 일치)</text>
+    <rect x="550" y="97" width="145" height="44" rx="6" fill="#fff" stroke="#2563eb"/><text x="622" y="116" text-anchor="middle" font-size="10">events_words</text><text x="622" y="131" text-anchor="middle" font-size="9" fill="#4b5563">porter 어간 (영어 BM25)</text>
+    <rect x="395" y="149" width="300" height="44" rx="6" fill="#fefce8" stroke="#f59e0b" stroke-width="2"/><g><rect x="657" y="143" width="34" height="13" rx="6" fill="#f59e0b"/><text x="674" y="153" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">NEW</text></g><text x="545" y="168" text-anchor="middle" font-size="10">passages (도구 줄 제외, 약 1,100자 조각)</text><text x="545" y="183" text-anchor="middle" font-size="9" fill="#4b5563">같은 내용은 최신 1건만 색인 · 한글 2자 묶음 + 영어 낱말</text>
+    <text x="545" y="216" text-anchor="middle" font-size="9.5" fill="#b91c1c">트리거: events·ops 의 UPDATE·DELETE → RAISE(ABORT)</text>
+    <path d="M345,125 L378,125" stroke="#4b5563" marker-end="url(#ar3)"/>
+
+    <text x="10" y="265" font-size="10.5" fill="#374151">LLM 호출 0회 · 임베딩 0회 · 외부 전송 0회.  모델이 결과를 읽기 전까지 아무것도 컴퓨터 밖으로 나가지 않는다.</text>
+    <text x="10" y="285" font-size="10.5" fill="#374151">메시지 약 490개 → 0.36초.  LongMemEval-M 기록 하나(약 150만 토큰) → 약 3초.</text>
+  </svg>
+  <figcaption>그림 3. 쓰기 경로. 색인 세 가지는 원문과 같은 트랜잭션에서 SQLite가 만든다. 원문은 덧붙이기만 한다.</figcaption>
+  </figure>
+
+  <h3>색인이 세 가지인 이유</h3>
+  <table>
+    <tr><th style="width:20%">색인</th><th>잡는 것</th><th>왜 필요한가</th></tr>
+    <tr><td><code>events_words</code></td><td>영어 낱말 (cuisine = cuisines)</td><td>BM25 순위의 재료. 드문 낱말·빈도·글 길이를 반영</td></tr>
+    <tr><td><code>events_fts</code></td><td>3글자 이상 부분 일치</td><td>한국어는 조사가 붙어("토큰은", "토큰을") 낱말 색인으로 못 찾는다</td></tr>
+    <tr class="new"><td><code>passages</code> <span class="nb">포크 추가</span></td><td>긴 코딩 대화의 대목</td><td>코딩 기록은 75%가 도구 줄이고 같은 프롬프트가 반복된다. 조각 단위로 나누고 중복을 빼야 "실제 df(문서 빈도)"가 맞는다 (v0.3.0, <code>focus</code> 원장용)</td></tr>
+  </table>
+
+  <div class="key"><b>원리 ③</b> 저장을 공짜로 만들면 <b>"무엇을 기억할지" 고를 필요가 없다.</b> 다 넣는다. LLM 추출 방식은 저장할 때 "중요한 것"을 골라야 하고, 그때 버린 것은 다시 찾을 수 없다.</div>
+
+  <h3>무엇이 들어가나</h3>
+  <ul>
+    <li><b>role</b>: <code>user</code> · <code>agent</code> · <code>tool</code> · <code>system</code> · <code>note</code>. 도구 줄은 저장하지만 회상 후보에서는 뺄 수 있다(<mark><code>recall.excludeRoles</code></mark><span class="nb">포크 추가</span>).</li>
+    <li><b>session</b>: 훅이 알려 준 <code>session_id</code>. 원장이 세션 단위로 묶는 기준이다.</li>
+    <li><b>ts</b>: 항상 UTC로 저장. 화면에 보일 때만 <code>ALC_TZ</code> 시간대로 바꾼다.</li>
+  </ul>
+</section>
+
+<!-- ============ 5. 읽기 경로 ============ -->
+<section class="page">
+  <h2>4. 읽기 경로 — 임베딩 없는 순위 검색</h2>
+  <figure>
+  <svg viewBox="0 0 720 380" width="100%">
+    <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs>
+    <rect x="200" y="10" width="320" height="36" rx="8" fill="#eef2ff" stroke="#6366f1"/><text x="360" y="33" text-anchor="middle" font-size="11.5">질문 문장 그대로: "DB 는 뭐로 하기로 했지?"</text>
+    <path d="M360,46 L360,64" stroke="#4b5563" marker-end="url(#ar4)"/>
+    <rect x="130" y="66" width="460" height="62" rx="8" fill="#fff" stroke="#374151"/>
+    <text x="360" y="86" text-anchor="middle" font-size="11.5" font-weight="700">① 검색어 분해</text>
+    <text x="360" y="104" text-anchor="middle" font-size="10">글자·숫자 묶음 → 소문자 → 불용어·한 글자 제거 → 한글 조사 떼기(은/는/을/를/에서…)</text>
+    <rect x="152" y="109" width="250" height="14" rx="2" fill="#fef08a"/><text x="360" y="120" text-anchor="middle" font-size="10">긴 붙여넣기는 앞쪽 32개만 (141초 → 2.7초)  →  [ "db", "하기로" ]</text><g><rect x="548" y="70" width="34" height="13" rx="6" fill="#f59e0b"/><text x="565" y="80" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">NEW</text></g>
+    <path d="M250,128 L180,152" stroke="#4b5563" marker-end="url(#ar4)"/><path d="M470,128 L540,152" stroke="#4b5563" marker-end="url(#ar4)"/>
+
+    <rect x="20" y="154" width="320" height="86" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="180" y="175" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e40af">② 순위 A: BM25</text>
+    <text x="35" y="195" font-size="10">FTS5 bm25() — 드문 낱말에 높은 점수,</text>
+    <text x="35" y="211" font-size="10">같은 낱말이 많을수록 +, 글이 길수록 −</text>
+    <text x="35" y="229" font-size="9.5" fill="#4b5563">"정확히 이 낱말이 중심인 글"을 찾는다</text>
+
+    <rect x="380" y="154" width="320" height="86" rx="8" fill="#fdf4ff" stroke="#a21caf"/>
+    <text x="540" y="175" text-anchor="middle" font-size="11.5" font-weight="700" fill="#86198f">② 순위 B: 희귀도 가중 커버리지</text>
+    <text x="395" y="195" font-size="10" font-family="Menlo, monospace">score = Σ ln(1 + N / df(낱말))</text>
+    <text x="395" y="211" font-size="10">글에 들어 있는 검색어마다 희귀도를 더한다</text>
+    <text x="395" y="229" font-size="9.5" fill="#4b5563">"드문 검색어 여러 개를 함께 품은 글"을 찾는다</text>
+
+    <path d="M180,240 L300,268" stroke="#4b5563" marker-end="url(#ar4)"/><path d="M540,240 L420,268" stroke="#4b5563" marker-end="url(#ar4)"/>
+    <rect x="200" y="270" width="320" height="56" rx="8" fill="#fef3c7" stroke="#d97706"/>
+    <text x="360" y="291" text-anchor="middle" font-size="11.5" font-weight="700" fill="#92400e">③ RRF 융합 (K = 60)</text>
+    <text x="360" y="312" text-anchor="middle" font-size="10.5" font-family="Menlo, monospace">fused(d) = Σ 1 / (60 + rank(d))</text>
+    <path d="M360,326 L360,344" stroke="#4b5563" marker-end="url(#ar4)"/>
+    <rect x="200" y="346" width="320" height="30" rx="8" fill="#dbeafe" stroke="#2563eb"/><text x="360" y="366" text-anchor="middle" font-size="11" font-weight="700">④ 상위 200건 → 원장 조립 (5장)</text>
+  </svg>
+  <figcaption>그림 4. 검색 파이프라인. 점수 크기가 아니라 <b>순위</b>만 합치므로 단위가 다른 두 점수를 맞출 필요가 없다.</figcaption>
+  </figure>
+
+  <h3>RRF를 숫자로 보기</h3>
+  <table>
+    <tr><th>원문</th><th>BM25 순위</th><th>커버리지 순위</th><th>RRF 점수</th><th>최종</th></tr>
+    <tr><td>ev#12 "DB 는 SQLite 로 하자"</td><td>1위</td><td>2위</td><td>1/61 + 1/62 = 0.0325</td><td><b>1위</b></td></tr>
+    <tr><td>ev#40 "Postgres 쓰기로 했던가?"</td><td>3위</td><td>1위</td><td>1/63 + 1/61 = 0.0323</td><td>2위</td></tr>
+    <tr><td>ev#7 "DB DB DB 로그"</td><td>2위</td><td>(없음)</td><td>1/62 = 0.0161</td><td>3위</td></tr>
+  </table>
+  <p>두 목록 모두에서 위에 있는 글이 이긴다. 한 목록에만 있는 글은 반쯤 점수를 받는다. 한글 낱말은 <code>events_words</code>로 못 찾으므로 trigram·<code>LIKE</code>로 모은 후보를 BM25 목록 뒤에 커버리지 순으로 잇는다(한글 질의가 순위 하나를 통째로 잃지 않게).</p>
+
+  <div class="key"><b>원리 ④</b> 질문 문장 자체를 검색어로 쓴다. 자동 회상 훅이 사용자 문장을 그대로 넣으므로 <b>모델이 검색을 잊거나 검색어를 잘못 고르는 일이 없다.</b> 정답 세션이 상위 10개 안에 든 비율: v0.1 31.9% → 지금 90.9%.</div>
+
+  <p class="small">버린 것: 상대 시간("two weeks ago")으로 구간을 좁히는 기능. 그런 질문 21개의 정답 세션 48개 중 구간 안에 있던 것이 20개뿐이라 오히려 정답을 걸렀다.</p>
+</section>
+
+<!-- ============ 6. 원장 ============ -->
+<section class="page">
+  <h2>5. 원장(ledger) — 발췌 대신 세션 통째로</h2>
+  <p>검색이 맞아도 <b>보여 주는 방식</b>이 나쁘면 틀린다. v0.1처럼 한 건씩 발췌하던 때, 오답 74개 중 <b>45개는 정답 발화가 화면에 아예 없었다.</b> 그래서 원장은 "걸린 세션"을 단위로 보여 준다.</p>
+
+  <figure>
+  <div class="ledger"><span class="h">## 2026-11-03 (화) · 35일 전 · session s-0412</span>
+<span class="m">▶ ev#12 user: DB 는 SQLite 로 하자. 서버 띄우기 싫어.</span>        <span class="d">← 검색에 걸린 발화</span>
+- ev#13 user: 파일 하나로 백업되는 게 좋고               <span class="d">← 같은 세션의 다른 사용자 발화 (전부)</span>
+- ev#15 user: WAL 모드로 해 줘
+<span class="m">▶ ev#14 agent: SQLite 는 node:sqlite 로 … [2,340자 중 일부]</span>  <span class="d">← 에이전트 쪽은 걸린 대목만</span>
+
+<span class="h">## 2026-11-20 (목) · 18일 전 · session s-0533</span>
+<span class="m">▶ ev#40 user: Postgres 쓰기로 했던가? 아니다 SQLite 유지.</span>
+- ev#41 user: 대신 동시 쓰기 테스트는 해 보자
+
+<span class="r">(예산 4000 초과로 생략: 2026-10-02 세션 일치 3건, 2026-09-18 세션 일치 1건)</span></div>
+  <figcaption>그림 5. 원장의 모양(예시). 날짜순, 요일과 "N일 전"을 미리 계산해 붙이고, 잘린 것과 못 실은 것을 적는다.</figcaption>
+  </figure>
+
+  <h3>조립 규칙</h3>
+  <ol>
+    <li><b>세션으로 묶기</b> — 순위 상위 200건을 세션별로 모은다.</li>
+    <li><b>사용자 발화는 전부</b> — 걸린 세션의 사용자 발화는 한 건 600자까지 모두 싣는다. 근거: 정답 발화의 <b>94%</b>가 사용자 발화인데, 글자 수로는 전체의 <b>13%</b>뿐이다. 싸고 확실한 증거다.</li>
+    <li><b>에이전트 발화는 걸린 대목만</b> — 순위 3위 안 1,500자, 10위 안 600자, 그 밖 300자. 최상위 에이전트 답과 짧은 답은 전문.</li>
+    <li><b>날짜순 + "N일 전"</b> — 날짜 계산을 모델에게 맡기지 않는다. 시간 추론 문항 92.1%의 바탕.</li>
+    <li><b>긴 세션 보호</b> — 세션 하나가 예산의 40%를 넘으면 걸린 발화와 그 앞뒤만 싣는다(통째로 빠지지 않게).</li>
+    <li><b>빠진 것을 알린다</b> — 잘린 발화에 <code>[N자 중 일부]</code>, 끝에 못 실은 세션의 날짜·일치 수. 모델은 이것을 보고 <code>context_read</code>로 펼치거나 다시 찾는다.</li>
+  </ol>
+
+  <div class="grid2">
+    <div class="box"><b>session 원장</b> (기본, 원조)<br><span class="small">위 규칙. 일상 대화·LongMemEval에 맞춤. <mark><code>hits</code> 원장</mark><span class="nb">포크 추가</span>은 걸린 발화와 바로 앞뒤 사용자 발화만 싣는다.</span></div>
+    <div class="box" style="background:#fefce8;border-color:#f59e0b"><b>focus 원장</b> <span class="nb">포크 추가</span> (코딩 기록용, 선택)<br><span class="small">passages 색인에서 걸린 대목 + 사용자 적중 뒤 에이전트 답 + 같은 발췌 1회. 실코딩 69문항에서 Hindsight 44.9% → <b>62–64%</b>.</span></div>
+  </div>
+
+  <div class="key"><b>원리 ⑤</b> 검색 정확도보다 <b>"증거 완전성"</b>(정답 발화가 전부 화면에 실렸나)이 점수를 정한다. 최종 구성에서 증거가 전부 실린 460문항은 94.1%, 일부라도 빠진 10문항은 30%였다. 원장은 증거 완전성을 높이는 장치다. 이 지표는 LLM 없이 무료로 잴 수 있다(16k 예산에서 S 97.9%).</div>
+</section>
+
+<!-- ============ 7. 세션 인지 회상 ============ -->
+<section class="page newsec">
+  <h2>6. 세션 인지 자동 회상 (v0.5–0.6.2, 로컬 main) <span class="nb">포크 추가</span></h2>
+  <p>매 프롬프트마다 크게 회상하면 긴 세션에서 문맥이 계속 쌓인다. 실제 세션 28개(이후 프롬프트 2,376개)를 다시 돌려 보니, 매번 회상은 프롬프트의 97.6%에 중앙값 2.5만 자를 더했지만 채점 모델은 120개 중 1개만 "필요했다"고 봤다. 그래서 <b>첫 프롬프트는 크게, 이후는 강한 새 기억만</b> 붙인다.</p>
+  <figure>
+  <svg viewBox="0 0 720 360" width="100%">
+    <defs><marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs>
+    <rect x="260" y="10" width="200" height="34" rx="8" fill="#eef2ff" stroke="#6366f1"/><text x="360" y="32" text-anchor="middle" font-size="11.5">프롬프트 도착 (session_id)</text>
+    <path d="M360,44 L360,62" stroke="#4b5563" marker-end="url(#ar5)"/>
+    <polygon points="360,64 480,96 360,128 240,96" fill="#fff" stroke="#374151"/>
+    <text x="360" y="93" text-anchor="middle" font-size="10.5">이 세션 marker</text><text x="360" y="108" text-anchor="middle" font-size="10.5">파일이 있나?</text>
+    <text x="210" y="90" font-size="10" text-anchor="end" fill="#059669">없음 (첫 프롬프트)</text>
+    <path d="M240,96 L130,96 L130,150" stroke="#4b5563" marker-end="url(#ar5)"/>
+    <rect x="20" y="152" width="220" height="62" rx="8" fill="#dcfce7" stroke="#059669"/>
+    <text x="130" y="174" text-anchor="middle" font-size="11.5" font-weight="700">크게 회상</text>
+    <text x="130" y="192" text-anchor="middle" font-size="10">budget (훅 설정, 예: 4000)</text>
+    <text x="130" y="207" text-anchor="middle" font-size="9.5" fill="#4b5563">붙인 ev id를 marker에 기록</text>
+
+    <text x="500" y="90" font-size="10" fill="#d97706">있음 (이후 프롬프트)</text>
+    <path d="M480,96 L590,96 L590,130" stroke="#4b5563" marker-end="url(#ar5)"/>
+    <rect x="460" y="132" width="260" height="56" rx="8" fill="#fff" stroke="#374151"/>
+    <text x="590" y="152" text-anchor="middle" font-size="11" font-weight="700">다시 검색, 그런데</text>
+    <text x="590" y="168" text-anchor="middle" font-size="9.5">이미 이 대화에 있거나 이미 붙인 기억은 뺌</text>
+    <text x="590" y="182" text-anchor="middle" font-size="9.5">(fresh-only 가중치)</text>
+    <path d="M590,188 L590,206" stroke="#4b5563" marker-end="url(#ar5)"/>
+    <polygon points="590,208 700,240 590,272 480,240" fill="#fff" stroke="#374151"/>
+    <text x="590" y="237" text-anchor="middle" font-size="10.5">새 기억 가중치</text><text x="590" y="252" text-anchor="middle" font-size="10.5">≥ laterMinWeight(10)?</text>
+    <text x="490" y="285" font-size="10" fill="#059669" text-anchor="end">예</text>
+    <path d="M540,258 L420,312" stroke="#4b5563" marker-end="url(#ar5)"/>
+    <rect x="280" y="300" width="200" height="50" rx="8" fill="#dcfce7" stroke="#059669"/>
+    <text x="380" y="321" text-anchor="middle" font-size="11" font-weight="700">작게 붙임</text>
+    <text x="380" y="339" text-anchor="middle" font-size="10">laterBudget 8000</text>
+    <text x="648" y="285" font-size="10" fill="#b91c1c">아니오</text>
+    <path d="M640,258 L640,298" stroke="#4b5563" marker-end="url(#ar5)"/>
+    <rect x="510" y="300" width="210" height="50" rx="8" fill="#fef3c7" stroke="#d97706"/>
+    <text x="615" y="320" text-anchor="middle" font-size="10.5" font-weight="700">한 줄 &lt;memory reminder&gt;</text>
+    <text x="615" y="338" text-anchor="middle" font-size="9.5">"없으면 context_recall 로 찾아라"</text>
+    <text x="20" y="250" font-size="9.5" fill="#4b5563">marker 위치:</text>
+    <text x="20" y="265" font-size="9.5" fill="#4b5563" font-family="Menlo, monospace">ALC_HOME/recalled/&lt;bank&gt;/</text>
+    <text x="20" y="280" font-size="9.5" fill="#4b5563" font-family="Menlo, monospace">  sha1(session)</text>
+    <text x="20" y="300" font-size="9.5" fill="#4b5563">세션 이름이 없으면(벤치마크)</text>
+    <text x="20" y="315" font-size="9.5" fill="#4b5563">매번 크게 회상한다.</text>
+  </svg>
+  <figcaption>그림 6. <code>alc auto-recall</code>의 판단 흐름 (bin/alc.mjs 236–280행). <code>--every-prompt</code> 또는 <code>firstPromptOnly:false</code>면 매번 크게 회상.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th>버전</th><th>이후 프롬프트 처리</th><th>근거 수치</th></tr>
+    <tr><td>0.5.0</td><td>강한 매치만 2,000 예산</td><td>14일 총 첨부 51.9M → 3.2M 자. 하지만 later 모드 정확도 74.0%로 떨어짐</td></tr>
+    <tr><td>0.6.0</td><td>laterBudget 2,000 → <b>8,000</b></td><td>LongMemEval 92.0% (매번 회상 93.8%), LoCoMo 92.0% 대 92.0%. 첨부량은 매번 회상보다 약 72% 적음</td></tr>
+    <tr><td>0.6.2</td><td>reminder 문구 변경: "첫 프롬프트에서만 찾았다. 대화에 없으면 답하기 전에 찾아라. 한/영 다른 낱말로도"</td><td>모델이 스스로 찾은 턴 23 → 49 / 197. LoCoMo 300문항 78.7% (매번 79.7%, p=0.74; Hindsight 66.7%)</td></tr>
+  </table>
+
+  <div class="key"><b>원리 ⑥</b> 문맥은 공짜가 아니다. 같은 대화에 <b>이미 있는 것은 다시 붙이지 않고</b>, 새로 강하게 맞는 것만 붙인다. 약하면 모델에게 "직접 찾아라"는 한 줄만 준다. 약점: 그 한 줄을 받고도 모델이 스스로 찾지 않는 경우가 많다(0.6.2가 줄이려는 부분).</div>
+</section>
+
+<!-- ============ 8. 상태 층 ============ -->
+<section class="page">
+  <h2>7. 상태 층 — 현재 이해 상태를 연산으로 관리</h2>
+  <p>원문 검색만으로는 "결국 무엇으로 정했나"가 흩어져 있다. 상태 층은 결정·제약·선호 같은 <b>현재의 이해</b>를 항목(item)으로 두고, 바뀔 때마다 <b>연산</b>으로 기록한다.</p>
+  <div class="box" style="text-align:center;font-size:12pt"><span class="mono" style="font-size:12pt">C<sub>t</sub> = f( C<sub>t−1</sub>, ΔH<sub>t</sub> )</span><br><span class="small">직전 상태 + 이번 대화의 변경분 → 다음 상태. 전체 이력을 다시 읽지 않고 변경분만 적용한다 (state reducer).</span></div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" width="100%">
+    <defs><marker id="ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs>
+    <text x="10" y="20" font-size="12" font-weight="700">버전 계보 (UPDATE는 덮어쓰지 않고 새 행을 만든다)</text>
+    <rect x="10" y="35" width="190" height="70" rx="8" fill="#f3f4f6" stroke="#9ca3af"/>
+    <text x="20" y="55" font-size="10.5" font-weight="700">#7 decision · 저장소</text><text x="20" y="72" font-size="10">"Postgres 를 쓴다"</text>
+    <text x="20" y="92" font-size="9.5" fill="#6b7280">inferred · <tspan fill="#b91c1c">superseded</tspan></text>
+    <path d="M200,70 L258,70" stroke="#4b5563" marker-end="url(#ar6)"/><text x="229" y="62" text-anchor="middle" font-size="9.5" font-weight="700">UPDATE</text>
+    <rect x="260" y="35" width="190" height="70" rx="8" fill="#fff" stroke="#d97706"/>
+    <text x="270" y="55" font-size="10.5" font-weight="700">#12 decision · 저장소</text><text x="270" y="72" font-size="10">"SQLite 를 쓴다"  prev_id=7</text>
+    <text x="270" y="92" font-size="9.5" fill="#92400e">inferred · active</text>
+    <path d="M450,70 L508,70" stroke="#4b5563" marker-end="url(#ar6)"/><text x="479" y="62" text-anchor="middle" font-size="9.5" font-weight="700">CONFIRM</text>
+    <rect x="510" y="35" width="200" height="70" rx="8" fill="#dcfce7" stroke="#059669"/>
+    <text x="520" y="55" font-size="10.5" font-weight="700">#12 (같은 행)</text><text x="520" y="72" font-size="10">certainty만 바뀜</text>
+    <text x="520" y="92" font-size="9.5" fill="#065f46">confirmed · active</text>
+    <text x="10" y="128" font-size="9.5" fill="#4b5563">항목 내용(kind·subject·body)은 절대 안 바뀐다. 바뀌는 것은 status·certainty뿐이고, 그 변화는 item_changes에 시각과 함께 남는다 → 과거 시점 복원.</text>
+
+    <text x="10" y="160" font-size="12" font-weight="700">분기 (대안을 따로 검토)</text>
+    <line x1="30" y1="200" x2="690" y2="200" stroke="#2563eb" stroke-width="3"/><text x="20" y="196" font-size="10" fill="#1e40af" text-anchor="end">main</text>
+    <circle cx="140" cy="200" r="6" fill="#2563eb"/><text x="140" y="222" text-anchor="middle" font-size="9.5">BRANCH "redis"</text>
+    <path d="M140,200 C180,170 220,168 260,168 L470,168 C510,168 540,180 560,200" fill="none" stroke="#db2777" stroke-width="2.5"/>
+    <text x="360" y="162" text-anchor="middle" font-size="9.5" fill="#9d174d">분기 안 ADD·UPDATE — main 에는 안 보임</text>
+    <circle cx="560" cy="200" r="7" fill="#db2777"/><text x="560" y="222" text-anchor="middle" font-size="9.5">MERGE</text>
+    <text x="560" y="238" text-anchor="middle" font-size="9" fill="#b91c1c">분기 뒤 main 의 그 항목이 바뀌었으면 → 충돌, 전체 거부</text>
+    <text x="300" y="238" text-anchor="middle" font-size="9" fill="#4b5563">버릴 때: REJECT branch (이유 필수) → abandoned</text>
+  </svg>
+  <figcaption>그림 7. 항목 버전 계보와 분기. 지우는 연산은 없다. 대체(superseded)·기각(rejected)·합침(merged)으로 상태만 바뀐다.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th style="width:14%">연산</th><th>하는 일</th><th>설계 판단</th></tr>
+    <tr><td><code>ADD</code></td><td>새 항목 (constraint·goal·decision·preference·fact·intent·question)</td><td>결론만이 아니라 조건·기준·미해결 사항도 담는다</td></tr>
+    <tr><td><code>UPDATE</code></td><td>새 버전 + 이전 버전 superseded</td><td>대체된 버전을 다시 바꾸려 하면 현재 버전 id를 알려 주며 거부 (조용히 넘기지 않음)</td></tr>
+    <tr><td><code>CONFIRM</code></td><td>inferred → confirmed</td><td>사용자가 확인했을 때만</td></tr>
+    <tr><td><code>REJECT</code></td><td>항목 기각 또는 분기 폐기</td><td><b>이유 필수</b> — "왜 안 하기로 했나"의 유일한 근거</td></tr>
+    <tr><td><code>LINK</code></td><td>causes · depends_on · supports · contradicts · related</td><td>특정 버전을 가리킨다. 1단계 표시만 (여러 단계 추적 없음)</td></tr>
+    <tr><td><code>BRANCH/MERGE</code></td><td>대안 검토 후 main에 합침</td><td>분기는 main에서만 (중첩 없음)</td></tr>
+  </table>
+  <p><b>원자성</b>: <code>context_apply</code> 한 번 = 트랜잭션 하나. 연산 하나라도 실패하면 같은 호출의 모든 연산과 근거 원문(<code>event</code>)까지 되돌린다.</p>
+</section>
+
+<!-- ============ 9. 확정 대 추론 + 시점 ============ -->
+<section class="page">
+  <h2>7-1. 확정 대 추론 — 상태 오염 막기</h2>
+  <div class="grid2">
+    <div>
+      <p>모든 항목에 <code>certainty</code>가 <b>기본값 없이 필수</b>로 붙는다.</p>
+      <ul>
+        <li><code>confirmed</code> — 사용자가 직접 말했다.</li>
+        <li><code>inferred</code> — 에이전트가 짐작했다.</li>
+      </ul>
+      <p>기본값을 두면 생각 없이 넘긴 값이 사실로 굳거나, 확정 지시가 추론에 묻힌다. 잘못된 추론이 확정처럼 다뤄지면 다음 판단이 그 위에 쌓인다(상태 오염).</p>
+    </div>
+    <figure style="margin:0">
+    <svg viewBox="0 0 340 200" width="100%">
+      <defs><marker id="ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs>
+      <rect x="10" y="20" width="130" height="44" rx="22" fill="#fef3c7" stroke="#d97706"/><text x="75" y="47" text-anchor="middle" font-size="12" font-weight="700">inferred</text>
+      <rect x="200" y="20" width="130" height="44" rx="22" fill="#dcfce7" stroke="#059669"/><text x="265" y="47" text-anchor="middle" font-size="12" font-weight="700">confirmed</text>
+      <path d="M140,42 L198,42" stroke="#4b5563" marker-end="url(#ar7)"/><text x="169" y="34" text-anchor="middle" font-size="9.5">CONFIRM</text>
+      <rect x="105" y="130" width="130" height="44" rx="22" fill="#fee2e2" stroke="#dc2626"/><text x="170" y="157" text-anchor="middle" font-size="12" font-weight="700">rejected</text>
+      <path d="M75,64 L140,128" stroke="#4b5563" marker-end="url(#ar7)"/><path d="M265,64 L200,128" stroke="#4b5563" marker-end="url(#ar7)"/>
+      <text x="72" y="105" font-size="9.5">REJECT(이유)</text><text x="232" y="105" font-size="9.5">REJECT(이유)</text>
+    </svg>
+    <figcaption>그림 8. 확정도 전이</figcaption>
+    </figure>
+  </div>
+
+  <h3>상태 출력의 순서 (<code>context_state</code>)</h3>
+  <figure>
+  <svg viewBox="0 0 720 70" width="100%">
+    <g font-size="11" text-anchor="middle">
+      <rect x="5" y="10" width="130" height="44" rx="6" fill="#dcfce7" stroke="#059669"/><text x="70" y="30" font-weight="700">① 확정</text><text x="70" y="46" font-size="9">constraint 가 맨 앞</text>
+      <rect x="148" y="10" width="130" height="44" rx="6" fill="#e0e7ff" stroke="#6366f1"/><text x="213" y="37" font-weight="700">② 미해결 질문</text>
+      <rect x="291" y="10" width="130" height="44" rx="6" fill="#fef3c7" stroke="#d97706"/><text x="356" y="30" font-weight="700">③ 추론</text><text x="356" y="46" font-size="9">"단정하지 말 것"</text>
+      <rect x="434" y="10" width="130" height="44" rx="6" fill="#fdf2f8" stroke="#db2777"/><text x="499" y="37" font-weight="700">④ 열린 분기</text>
+      <rect x="577" y="10" width="138" height="44" rx="6" fill="#f3f4f6" stroke="#6b7280"/><text x="646" y="30" font-weight="700">⑤ 답 못 찾은 probe</text><text x="646" y="46" font-size="9">아직 모르는 것</text>
+    </g>
+  </svg>
+  <figcaption>그림 9. 같은 묶음 안에서는 constraint → goal → decision → preference → fact → intent, 최신 먼저.</figcaption>
+  </figure>
+  <div class="key"><b>원리 ⑦</b> <b>반드시 지켜야 할 제약은 검색에 맡기지 않는다.</b> 검색은 놓칠 수 있다. 확정된 제약은 세션 시작 상태의 맨 앞에 싣는다(SessionStart 훅 → <code>context_state</code>).</div>
+
+  <h3>시간 여행: 과거 상태와 차이</h3>
+  <table>
+    <tr><th style="width:24%">질의</th><th>어떻게 계산하나</th></tr>
+    <tr><td><code>context_state(at)</code></td><td><code>created_at ≤ at</code>인 항목에, <code>item_changes</code> 중 <code>ts ≤ at</code>인 변화를 순서대로 다시 적용해 그 시점의 status·certainty를 만든다</td></tr>
+    <tr><td><code>context_diff(from,to)</code></td><td>두 시점 시야 비교 → 추가(이전 버전 id 표시) · 빠짐 · 확정도 변화</td></tr>
+    <tr><td><code>context_history(id)</code></td><td>한 항목의 모든 버전·연산·이유·관계·출처 원문</td></tr>
+  </table>
+  <p>이것이 가능한 이유는 <code>ops</code>와 <code>events</code>가 <b>덧붙이기만</b> 하기 때문이다. 지운 적이 없으니 어느 시점이든 다시 계산할 수 있다.</p>
+
+  <div class="warn"><b>주의</b> 상태 연산이 실제 장기 대화에서 판단을 더 낫게 하는지는 <b>아직 검증되지 않았다.</b> 벤치마크 점수(92.6% 등)는 전부 원문 층만 쓴 결과다. 상태 갱신이 빠지면 상태가 현실과 어긋나므로, 원문 검색이 항상 보조로 붙는다("현재 상태가 주, 원문 검색이 보조").</div>
+</section>
+
+<!-- ============ 10. 예산 · LOD · probe ============ -->
+<section class="page">
+  <h2>8. 토큰 예산 · 해상도 단계(LOD) · probe</h2>
+  <h3>해상도 단계 — 필요한 만큼만 내려간다</h3>
+  <figure>
+  <svg viewBox="0 0 720 170" width="100%">
+    <g>
+      <rect x="20" y="20" width="200" height="40" rx="6" fill="#dbeafe" stroke="#2563eb"/><text x="120" y="38" text-anchor="middle" font-size="11.5" font-weight="700">items</text><text x="120" y="53" text-anchor="middle" font-size="9.5">항목 요약 (본문 280자)</text>
+      <rect x="120" y="70" width="230" height="40" rx="6" fill="#bfdbfe" stroke="#2563eb"/><text x="235" y="88" text-anchor="middle" font-size="11.5" font-weight="700">history</text><text x="235" y="103" text-anchor="middle" font-size="9.5">+ 버전 계보·이유</text>
+      <rect x="250" y="120" width="260" height="40" rx="6" fill="#93c5fd" stroke="#2563eb"/><text x="380" y="138" text-anchor="middle" font-size="11.5" font-weight="700">raw (기본)</text><text x="380" y="153" text-anchor="middle" font-size="9.5">+ 원문 원장</text>
+    </g>
+    <text x="560" y="40" font-size="10.5">거침 · 싸다</text>
+    <line x1="545" y1="50" x2="545" y2="145" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ar6)"/>
+    <text x="560" y="145" font-size="10.5">세밀 · 비싸다</text>
+    <text x="560" y="95" font-size="9.5" fill="#4b5563">context_recall depth</text>
+  </svg>
+  <figcaption>그림 10. 대부분의 질문은 앞 단계에서 끝나고, 근거가 필요할 때만 원문까지 내려간다. 원문 원장은 상태 항목이 쓰고 남은 예산을 모두 받는다(상태 항목은 많아도 절반까지).</figcaption>
+  </figure>
+
+  <h3>예산 채우기 — 못 실은 것은 말한다</h3>
+  <ul>
+    <li><b>근사 토큰</b>: ASCII 4글자 ≈ 1토큰, 한글 등 1글자 ≈ 1토큰. 실제 Claude 토큰은 이 추정의 약 1.4배였다.</li>
+    <li>섹션별로 몫을 나누고 우선순위대로 줄을 채운다. 앞 섹션이 남긴 몫은 뒤로 넘긴다.</li>
+    <li>못 실은 줄은 <code>(예산 … 초과로 생략: 섹션 N건 …)</code>으로 <b>표시</b>한다. 말없이 버리지 않는다.</li>
+  </ul>
+  <div class="key"><b>원리 ⑧</b> 모델은 "없는 것"을 알 수 없다. <b>무엇이 빠졌는지 알려 주면</b> 모델이 짐작하는 대신 더 찾는다. 원장의 <code>[N자 중 일부]</code>와 생략 목록, 상태의 "답 못 찾은 probe"가 모두 같은 원리다.</div>
+
+  <h3>probe — 실패 우선 색인</h3>
+  <figure>
+  <svg viewBox="0 0 720 90" width="100%">
+    <defs><marker id="ar8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker></defs>
+    <g font-size="10.5" text-anchor="middle">
+      <rect x="5" y="20" width="160" height="50" rx="6" fill="#fee2e2" stroke="#dc2626"/><text x="85" y="41">상태로 답 못 함 /</text><text x="85" y="57">틀렸던 질문</text>
+      <rect x="190" y="20" width="160" height="50" rx="6" fill="#fff" stroke="#374151"/><text x="270" y="41">context_probe 로 등록</text><text x="270" y="57" font-size="9.5">답이 있던 항목·원문 연결</text>
+      <rect x="375" y="20" width="160" height="50" rx="6" fill="#fff" stroke="#374151"/><text x="455" y="41">비슷한 질문이 오면</text><text x="455" y="57" font-size="9.5">recall 이 그 위치를 가리킴</text>
+      <rect x="560" y="20" width="155" height="50" rx="6" fill="#f3f4f6" stroke="#6b7280"/><text x="637" y="41">끝내 못 찾으면</text><text x="637" y="57" font-size="9.5">상태 출력에 계속 표시</text>
+    </g>
+    <path d="M165,45 L188,45" stroke="#4b5563" marker-end="url(#ar8)"/><path d="M350,45 L373,45" stroke="#4b5563" marker-end="url(#ar8)"/><path d="M535,45 L558,45" stroke="#4b5563" marker-end="url(#ar8)"/>
+  </svg>
+  <figcaption>그림 11. "요약이 실패한 질문"을 검색 키로 쓰자는 발상. 합성 실험에서 직접 원문 검색이 더 나아서 실험은 보류됐고, 지금은 에이전트가 직접 등록하는 저장·검색만 있다.</figcaption>
+  </figure>
+
+  <h3>도구 8개를 질의 연산자로 읽으면</h3>
+  <table>
+    <tr><th>연산자</th><th>도구</th><th>상태</th></tr>
+    <tr><td>FIND</td><td><code>context_recall</code></td><td>구현 (어휘 검색)</td></tr>
+    <tr><td>PREV / NEXT</td><td><code>context_history</code></td><td>구현 (버전 계보)</td></tr>
+    <tr><td>STATE</td><td><code>context_state(at)</code></td><td>구현 (현재·과거)</td></tr>
+    <tr><td>DIFF</td><td><code>context_diff</code></td><td>구현 (두 시점)</td></tr>
+    <tr><td>CAUSE / EFFECT / ASSOC</td><td><code>LINK</code> + <code>context_history</code></td><td>부분 (1단계 표시만)</td></tr>
+    <tr><td>조합 질의(DSL)</td><td>—</td><td>없음 (로드맵)</td></tr>
+  </table>
+</section>
+
+<!-- ============ 11. 수치와 한계 + 요약 ============ -->
+<section class="page">
+  <h2>9. 무엇이 검증됐고, 무엇이 아닌가</h2>
+  <table>
+    <tr><th style="width:30%">항목</th><th>결과</th></tr>
+    <tr><td>LongMemEval-S 500, Haiku 5.5</td><td><b>92.6%</b> (90.0–94.6), $0.0065/문항. 재실행 90.8%, 92.0%</td></tr>
+    <tr><td>대화 전체를 프롬프트에 (50문항)</td><td>Haiku 92.0% $0.254 · Sonnet 94.0% $0.744 — ALC는 같은 정확도에 비용 1/39 · 1/8.6</td></tr>
+    <tr><td>같은 모델·같은 프롬프트, 기억만 교체</td><td>ALC 89.2% · Hindsight 90.6% (p=0.35) · 임베딩 74.6% (p=3.2×10⁻¹¹)</td></tr>
+    <tr><td>LongMemEval-M (컨텍스트 창보다 큰 기록)</td><td>32k 원장 87.0%, 16k 82.0%</td></tr>
+    <tr class="new"><td>실코딩 세션 69문항 <span class="nb">포크 추가</span></td><td>focus 원장 62–64% 대 Hindsight 44.9% (p=0.008). 같은 문항으로 튜닝해 낙관적</td></tr>
+    <tr class="new"><td>이관 기록 새 질문 40문항 <span class="nb">포크 추가</span></td><td>ALC focus 8k 85.0% 대 Hindsight 8k 67.5% (p=0.09, 유의 아님)</td></tr>
+    <tr class="new"><td>LoCoMo 다중 턴 300문항 (v0.6.2) <span class="nb">포크 추가</span></td><td>78.7% · 매번 회상 79.7% · Hindsight 66.7% (p=0.0008). multi-hop은 Hindsight 우세</td></tr>
+    <tr class="newup"><td>세션 ID 익명화, Codex 500쌍 <span class="nb up">upstream 추가</span></td><td>원래 ID 94.0% 대 익명 ID 93.6% (p=0.77). 정답 위치 단서가 점수를 부풀리지 않았다</td></tr>
+  </table>
+
+  <h3>한계</h3>
+  <ul>
+    <li><b>동의어를 못 찾는다.</b> "siblings" 대 "my brother"처럼 낱말이 겹치지 않으면 검색에 안 걸린다(S 470문항 중 6문항). 의미 검색은 의도적으로 넣지 않았다.</li>
+    <li><b>multi-hop 약함.</b> LoCoMo multi-hop 오답은 증거 턴의 30.7%가 후보에 아예 안 들어와서다(예산 탓은 1.8%).</li>
+    <li><b>기록이 길면 예산이 더 필요하다.</b> M 세트에서 16k로 잃은 문항 대부분이 multi-session이다. <mark>세션 단위 BM25 순위를 실제로 구현해 재 보니 사전 등록 기준에 못 미쳐 넣지 않았다</mark><span class="nb up">upstream 추가</span> (8k 83.4% → 84.9%, p=0.12).</li>
+    <li><mark><b>안내(reminder) 경로가 약하다.</b></mark><span class="nb">포크 추가</span> 이후 프롬프트에서 한 줄 안내만 받으면 모델이 스스로 잘 찾지 않는다(LongMemEval 64.0% 대 매번 회상 88.3%).</li>
+    <li><b>답변 규칙은 같은 벤치마크 오답을 보고 썼다.</b> 2%p 미만 차이는 잡음으로 봐야 한다.</li>
+    <li><b>상태 연산의 효과는 미검증.</b> 저자의 코딩 기록 분석에서 "확신 있게 틀린 답의 상당수는 바뀐 규칙"인데, 그 뱅크의 상태 항목은 0개였다. 확정 규칙을 UPDATE로 기록하는 것이 다음 과제로 적혀 있다.</li>
+    <li>토큰 수는 근사, 여러 프로세스의 대량 동시 쓰기는 시험하지 않음.</li>
+  </ul>
+
+  <h2 style="break-before:page">한 장 요약 — 원리 8개</h2>
+  <table>
+    <tr><th style="width:5%">#</th><th style="width:32%">원리</th><th>코드에서의 모습</th></tr>
+    <tr><td>①</td><td>원문은 불변, 상태는 계산된 시야</td><td><code>events</code>·<code>ops</code> append-only 트리거, <code>items</code>는 status만 변경</td></tr>
+    <tr><td>②</td><td>이해는 읽는 모델이 한다</td><td>저장 시 LLM 0회, 원장으로 원문을 잘 배치</td></tr>
+    <tr><td>③</td><td>저장이 공짜면 고를 필요가 없다</td><td>전부 INSERT, 색인은 같은 트랜잭션</td></tr>
+    <tr><td>④</td><td>질문 문장이 곧 검색어</td><td><code>auto-recall</code> 훅, BM25 + 희귀도 → RRF(K=60)</td></tr>
+    <tr><td>⑤</td><td>정확도는 증거 완전성이 정한다</td><td>세션 단위 원장, 사용자 발화 전부, 날짜순·N일 전</td></tr>
+    <tr class="new"><td>⑥</td><td>이미 있는 문맥은 다시 붙이지 않는다 <span class="nb">포크 추가</span></td><td>marker 파일, fresh-only 가중치 ≥ 10, laterBudget 8000, reminder</td></tr>
+    <tr><td>⑦</td><td>확정과 추론을 섞지 않고, 제약은 검색에 맡기지 않는다</td><td><code>certainty</code> 필수, REJECT 이유 필수, 상태 출력 맨 앞에 확정 제약</td></tr>
+    <tr><td>⑧</td><td>빠진 것을 알려 준다</td><td><code>[N자 중 일부]</code>, 생략 목록, 답 못 찾은 probe</td></tr>
+  </table>
+  <p class="small">이 세션의 프롬프트 맨 위에 붙은 <code>&lt;memory hits&gt;</code> 블록("# 회상: … (bank=aidt, 검색어 …)", "## 상태 항목")이 바로 이 저장소의 회상 출력이다(본문 280자 뒤 <code>(전문: context_history &lt;id&gt;)</code> 형식).</p>
+</section>
+
+
+<!-- ============ 10. 버전 타임라인 ============ -->
+<section class="page">
+  <h2>10. 버전 타임라인 — 원조 ALC와 그 뒤에 더한 것</h2>
+  <figure>
+  <svg viewBox="0 0 720 420" width="100%">
+    <line x1="20" y1="70" x2="700" y2="70" stroke="#2563eb" stroke-width="3"/>
+    <text x="20" y="22" font-size="12" font-weight="700" fill="#1e40af">원조 ALC (kimseungdae)</text>
+    <g font-size="10">
+      <circle cx="60" cy="70" r="7" fill="#2563eb"/><text x="60" y="52" text-anchor="middle" font-weight="700">0.1.0</text><text x="60" y="40" text-anchor="middle" fill="#6b7280" font-size="9">12-04</text>
+      <circle cx="170" cy="70" r="7" fill="#2563eb"/><text x="170" y="52" text-anchor="middle" font-weight="700">0.2.0</text><text x="170" y="40" text-anchor="middle" fill="#6b7280" font-size="9">12-07</text>
+      <circle cx="270" cy="70" r="7" fill="#2563eb"/><text x="270" y="52" text-anchor="middle" font-weight="700">cd27c0b</text><text x="270" y="40" text-anchor="middle" fill="#6b7280" font-size="9">12-07 · 분기점</text>
+    </g>
+    <g font-size="9" fill="#374151">
+      <text x="30" y="92">상태 연산 7종·저장소</text><text x="30" y="104">어휘 검색·MCP·CLI</text><text x="30" y="116">LME 68% (Haiku 50문항)</text>
+      <text x="135" y="92">순위 검색·원장</text><text x="135" y="104">auto-recall·답변 규칙</text><text x="135" y="116">LME 92.6% (500)</text>
+      <text x="280" y="92">같은 모델 비교(swap)</text><text x="280" y="104">89.2 대 Hindsight 90.6</text><text x="280" y="116">어시스턴트 답 전문 표시</text>
+    </g>
+    
+
+    <!-- fork lane -->
+    <text x="290" y="150" font-size="12" font-weight="700" fill="#b45309">포크 추가 (cskwork, 로컬 main)</text>
+    <path d="M270,70 L270,190 L700,190" stroke="#f59e0b" stroke-width="3"/>
+    <g font-size="10">
+      <circle cx="320" cy="190" r="7" fill="#f59e0b"/><text x="320" y="176" text-anchor="middle" font-weight="700">0.3.0</text>
+      <circle cx="400" cy="190" r="7" fill="#f59e0b"/><text x="400" y="176" text-anchor="middle" font-weight="700">0.4.0</text>
+      <circle cx="480" cy="190" r="7" fill="#f59e0b"/><text x="480" y="176" text-anchor="middle" font-weight="700">0.5.0</text>
+      <circle cx="560" cy="190" r="7" fill="#f59e0b"/><text x="560" y="176" text-anchor="middle" font-weight="700">0.6.0–0.6.1</text>
+      <circle cx="660" cy="190" r="7" fill="#f59e0b"/><text x="660" y="176" text-anchor="middle" font-weight="700">0.6.2</text>
+    </g>
+    <g font-size="8.8" fill="#374151">
+      <text x="282" y="212">import-transcript</text><text x="282" y="224">폴더→뱅크 연결</text><text x="282" y="236">passages·focus·hits</text><text x="282" y="248">도구 줄 제외·32어 상한</text><text x="282" y="260">코딩 69문항 62–64%</text>
+      <text x="380" y="212">alc migrate</text><text x="380" y="224">(Claude 기억·</text><text x="380" y="236">Hindsight·</text><text x="380" y="248">대화 기록)</text>
+      <text x="450" y="212">세션 인지 회상</text><text x="450" y="224">(첫 프롬프트만+</text><text x="450" y="236">강한 새 기억 2k)</text><text x="450" y="248">전역 설정·Hermes·Pi</text><text x="450" y="260">Hindsight 이관 도구</text>
+      <text x="530" y="212">laterBudget 8000</text><text x="530" y="224">LoCoMo 최종 비교</text><text x="530" y="236">(Hindsight 66.7%</text><text x="530" y="248"> 대 75.7%)</text>
+      <text x="625" y="212">안내 문구 변경</text><text x="625" y="224">모델이 스스로 검색</text><text x="625" y="236">LoCoMo 78.7%</text>
+    </g>
+
+    <!-- upstream lane -->
+    <text x="290" y="300" font-size="12" font-weight="700" fill="#6d28d9">upstream 추가 (kimseungdae, 포크 분기 뒤)</text>
+    <path d="M262,70 L262,340 L700,340" stroke="#7c3aed" stroke-width="3"/>
+    <g font-size="10">
+      <circle cx="340" cy="340" r="7" fill="#7c3aed"/><text x="340" y="326" text-anchor="middle" font-weight="700">PR #2–#6</text>
+      <circle cx="460" cy="340" r="7" fill="#7c3aed"/><text x="460" y="326" text-anchor="middle" font-weight="700">#11 · #7</text>
+      <circle cx="600" cy="340" r="7" fill="#7c3aed"/><text x="600" y="326" text-anchor="middle" font-weight="700">1f22b86</text>
+    </g>
+    <g font-size="8.8" fill="#374151">
+      <text x="282" y="362">포크 기능 재수용</text><text x="282" y="374">(0.3.0 초안, 미출시)</text>
+      <text x="410" y="362">회상 진단값(diagnostics)</text><text x="410" y="374">세션 단위 순위 → 기각</text>
+      <text x="545" y="362">세션 ID 익명화 Codex 500쌍</text><text x="545" y="374">공통 오답 25문항·지침 실험</text>
+    </g>
+    <text x="20" y="410" font-size="9" fill="#6b7280">두 갈래는 아직 합쳐지지 않았다. 로컬 main과 upstream/main은 cd27c0b에서 갈라져 각각 커밋 24개·12개가 더 있다.</text>
+  </svg>
+  <figcaption>그림 12. 버전 타임라인. 파랑 = 원조, 주황 = 포크 추가, 보라 = upstream 추가.</figcaption>
+  </figure>
+
+  <h3>무엇이 원조이고 무엇이 추가인가</h3>
+  <table class="x">
+    <tr><th style="width:24%">영역</th><th>원조 ALC (≤ cd27c0b)</th><th>추가</th></tr>
+    <tr><td>저장</td><td>원문 덧붙이기, trigram·porter 색인, <code>auto-recall --log</code>(사용자 발화만)</td><td class="hl"><span class="nb">포크</span> Stop 훅 <code>import-transcript</code>(에이전트 답·도구 요약), 자동 실행 대화 제외, 스키마 3 passages, <code>alc migrate</code></td></tr>
+    <tr><td>검색</td><td>BM25 + 희귀도 커버리지 → RRF</td><td class="hl"><span class="nb">포크</span> 한글 2자 묶음 BM25(실제 df), 검색어 32개 상한, 도구 줄 제외 <span class="nb up">upstream</span> 진단값</td></tr>
+    <tr><td>원장</td><td><code>session</code> 원장, 어시스턴트 상위 답 전문</td><td class="hl"><span class="nb">포크</span> <code>hits</code>·<code>focus</code> 원장</td></tr>
+    <tr><td>자동 회상 시점</td><td>매 프롬프트 크게</td><td class="hl"><span class="nb">포크</span> 첫 프롬프트 크게 + 이후 강한 새 기억만 8k + 안내 한 줄</td></tr>
+    <tr><td>설치·연동</td><td>프로젝트별 MCP·훅, Claude Code·Codex·Cursor</td><td class="hl"><span class="nb">포크</span> 전역 설정 기본, 폴더→뱅크 연결, Hermes·Pi 통합, 계측 로그</td></tr>
+    <tr><td>상태 층</td><td>연산 7종, 확정/추론, 시점 복원, probe</td><td>변경 없음 (아직 벤치마크 없음)</td></tr>
+    <tr><td>평가</td><td>LongMemEval S·M·oracle, swap(AMB)</td><td class="hl"><span class="nb">포크</span> 실코딩 69문항, 이관 40문항, 실세션 판정, LME later, LoCoMo <span class="nb up">upstream</span> 세션 단위 순위, 익명화, Codex 오답 분석</td></tr>
+  </table>
+</section>
+
+<!-- ============ 11. 전체 실험 기록 (1) ============ -->
+<section class="flow">
+  <h2>11. 전체 실험 기록 (1) — 원조 ALC 시기</h2>
+  <p class="small">채점 모델은 별도 표시가 없으면 Sonnet 5.5, 공식 LongMemEval 채점 프롬프트. p는 정확 McNemar(같은 문항 짝 비교). "A만/B만"은 한쪽만 맞힌 문항 수.</p>
+
+  <h3>E1. 설계 단계 합성 실험 (보고된 결과, 재실행 안 함)</h3>
+  <table class="x">
+    <tr><th>실험</th><th>조건</th><th>결과</th><th>결론</th></tr>
+    <tr><td>A. 실패 우선 색인</td><td>합성 한국어 선택형 216건</td><td>요약만 92 · 예상 중요도 145 · 실패 우선 168 · <b>직접 원문 검색 186</b> · 마지막 발언 117 · 전체 원문 216</td><td>직접 검색이 기본. probe는 저장·검색만 구현</td></tr>
+    <tr><td>B. 연상 기억</td><td>6만 기억 합성</td><td>메타데이터 조회 82.8% · 시냅스 탐색 83.0% · 연결 오류 20%면 70.8%</td><td>차이 없음. 시냅스 구조 미구현</td></tr>
+    <tr><td>C. 맥락 상태 엔진</td><td>1만 구조화 기록, 현재 50%·과거 50%</td><td>RAG-4 48.1% · RAG-12 52.9% · Temporal RAG 100% · CSE 단독 50% · <b>CSE+RAG 100%</b> (적재 42% 적음)</td><td>상태가 주, 원문 검색이 보조</td></tr>
+    <tr><td>C-2. 갱신 누락</td><td>같은 조건</td><td>누락 1% → 99.1% · 5% → 94.5% · 10% → 89.6% · 20% → 79.6%</td><td>원문 보조 조회가 필요한 이유</td></tr>
+  </table>
+
+  <h3>E2. LongMemEval-S 점수 만들기 (Haiku 5.5)</h3>
+  <table class="x">
+    <tr><th>구성</th><th>문항</th><th class="r">정확도</th><th>메모</th></tr>
+    <tr><td>v0.1, 에이전트가 직접 검색, 140자 발췌</td><td>50</td><td class="r">68.0%</td><td>Sonnet은 84.0%</td></tr>
+    <tr><td>순위 검색 + 자동 회상, 발췌 표시</td><td>500</td><td class="r">84.2%</td><td>오답 74개 중 45개는 정답 발화가 화면에 없음</td></tr>
+    <tr><td>원장 첫 버전, 16k, 규칙 없음</td><td>500</td><td class="r">90.0%</td><td></td></tr>
+    <tr><td><b>원장 16k + 답변 규칙 6개</b></td><td>500</td><td class="r"><b>92.6%</b></td><td>재실행 90.8%(중간 빌드), 92.0%(현재 코드)</td></tr>
+    <tr><td>같은 구성, Sonnet 5.5</td><td>50</td><td class="r">94.0%</td><td>이전 규칙 문구로 222문항 92.3% (같은 222에서 Haiku 89.6%)</td></tr>
+    <tr><td>대화 전체를 프롬프트에 (규칙 없음)</td><td>50</td><td class="r">92.0%</td><td>Sonnet 94.0%. 비용 Haiku $0.254, Sonnet $0.744</td></tr>
+    <tr><td>정답 세션만 (oracle), 규칙 없음 / 있음</td><td>500</td><td class="r">91.4% / 94.8%</td><td>읽기의 천장. Sonnet 50문항 96.0%</td></tr>
+    <tr><td>LongMemEval-M, 16k / 32k</td><td>100</td><td class="r">82.0% / 87.0%</td><td>문항당 약 150만 토큰. 잃은 9문항 중 7개가 multi-session</td></tr>
+  </table>
+
+  <h3>E3. 검색 지표 (LLM 없음, 답 있는 470문항)</h3>
+  <table class="x">
+    <tr><th></th><th class="r">R@5</th><th class="r">R@10</th><th class="r">R@20</th><th class="r">완전성 @4k</th><th class="r">@8k</th><th class="r">@16k</th><th class="r">@32k</th></tr>
+    <tr><td>S (세션 약 48개)</td><td class="r">85.1%</td><td class="r">90.9%</td><td class="r">95.7%</td><td class="r">86.6%</td><td class="r">94.3%</td><td class="r">97.9%</td><td class="r"></td></tr>
+    <tr><td>M (세션 약 475개)</td><td class="r">71.3%</td><td class="r">80.9%</td><td class="r">85.5%</td><td class="r">71.7%</td><td class="r">83.6%</td><td class="r">88.5%</td><td class="r">93.4%</td></tr>
+  </table>
+  <p class="small">증거가 전부 실린 460문항은 94.1%, 일부 빠진 10문항은 30.0% 정답. v0.1의 R@10은 31.9%였다.</p>
+
+  <h3>E4. 같은 모델, 기억만 교체 (swap, AMB 문맥, S 500, Haiku 5.5)</h3>
+  <table class="x">
+    <tr><th>기억</th><th class="r">정확도</th><th class="r">평균 문맥</th><th>짝 비교 (ALC 현재 코드 기준)</th></tr>
+    <tr><td>ALC 16k, 현재 코드</td><td class="r"><b>89.2%</b></td><td class="r">12.7k</td><td></td></tr>
+    <tr><td>ALC 16k, 0.2.0</td><td class="r">88.2%</td><td class="r">12.6k</td><td>15 대 10, p=0.42</td></tr>
+    <tr><td>Hindsight (Gemini 공개값 94.6%)</td><td class="r">90.6%</td><td class="r">46.4k</td><td>Hindsight만 24 대 ALC만 17, p=0.35</td></tr>
+    <tr><td>hybrid-search (공개값 74.0%)</td><td class="r">74.6%</td><td class="r">26.0k</td><td>26 대 99, p=3.2×10⁻¹¹</td></tr>
+  </table>
+
+  <h3>E5. 시험하고 넣지 않은 것 (원조 시기)</h3>
+  <table class="x">
+    <tr><th>시도</th><th>결과</th></tr>
+    <tr><td>상대 시간("two weeks ago")으로 검색 구간 좁히기</td><td>21문항의 정답 세션 48개 중 20개만 구간 안 → 정답을 거름. 뺌</td></tr>
+    <tr><td>답변 규칙 문구 다시 쓰기 2회</td><td>둘 다 점수 하락(개수 질문 136문항 93.4% → 89.7%). 버림</td></tr>
+    <tr><td>추론 강도 높이기(<code>--effort high</code>)</td><td>어려운 유형 266문항 +5 / −2, 유의 아님</td></tr>
+  </table>
+</section>
+
+<!-- ============ 11. 전체 실험 기록 (2) 포크 ============ -->
+<section class="flow newsec">
+  <h2>11. 전체 실험 기록 (2) — 포크 추가 실험 <span class="nb">포크 추가</span></h2>
+
+  <h3>E6. 실코딩 세션 69문항 (원문 13.5만 건, 75%가 도구 줄)</h3>
+  <p class="small">Haiku 5.5가 두 번 답하고, Sonnet 5.5가 조건을 모른 채 채점. 같은 69문항으로 설정을 골랐으므로 낙관적이다. kimseungdae/agent-longterm-context 이슈 #1로 보고했다.</p>
+  <table class="x">
+    <tr><th>조건</th><th class="r">정답률 1차 / 2차</th><th class="r">확신 오답</th><th class="r">입력 토큰</th><th class="r">회상 CPU</th></tr>
+    <tr><td>Hindsight recall 4k</td><td class="r">44.9 / 44.9%</td><td class="r">4 / 4</td><td class="r">1.14만</td><td class="r">6.4초</td></tr>
+    <tr><td>ALC 4k (원조 기본)</td><td class="r">37.7 / 34.8%</td><td class="r">8 / 12</td><td class="r">1.07만</td><td class="r">~1초</td></tr>
+    <tr><td>ALC 4k + hits + 도구 제외</td><td class="r">42.0 / 43.5%</td><td class="r">12 / 10</td><td class="r">1.07만</td><td class="r">~1초</td></tr>
+    <tr><td>ALC 6k + hits + 도구 제외</td><td class="r">46.4 / 49.3%</td><td class="r">7 / 8</td><td class="r">1.40만</td><td class="r">~1초</td></tr>
+    <tr><td>ALC 8k (원조)</td><td class="r">47.8 / 50.7%</td><td class="r">6 / 6</td><td class="r">1.73만</td><td class="r">~1초</td></tr>
+    <tr><td>ALC 8k + hits + 도구 제외</td><td class="r">55.1 / 50.7%</td><td class="r">7 / 8</td><td class="r">1.73만</td><td class="r">~1초</td></tr>
+    <tr class="new"><td><b>ALC 8k + passages + focus (채택)</b></td><td class="r win">62.3 / 63.8%</td><td class="r">4 / 4</td><td class="r">1.71만</td><td class="r">~0.3초</td></tr>
+    <tr><td>같은 방식 시제품(머리말 없음)</td><td class="r">66.7 / 71.0%</td><td class="r">5 / 4</td><td class="r">1.68만</td><td class="r">0.18초</td></tr>
+    <tr><td>위 + recency(30일)</td><td class="r">56.5 / 53.6%</td><td class="r">6 / 9</td><td class="r">1.73만</td><td class="r">~1초</td></tr>
+  </table>
+  <p class="small">focus 대 Hindsight 4k: p=0.008 / 0.011. focus 대 원조 8k: p=0.041 / 0.049. 이슈 #1의 별도 같은 조건 평가에서는 원조 4k 원장이 Hindsight 4k보다 낮았고(36.2% 대 44.9%), 16k끼리는 비슷했다(51.5% 대 50.0%).</p>
+
+  <h3>E7. focus 원장을 LongMemEval에 사전 등록 검증 (S 500, 16k, 2회)</h3>
+  <table class="x">
+    <tr><th>실행</th><th class="r">session</th><th class="r">focus</th><th class="r">session만 / focus만</th><th class="r">p</th></tr>
+    <tr><td>r1</td><td class="r">90.6%</td><td class="r">89.2%</td><td class="r">19 / 12</td><td class="r">0.28</td></tr>
+    <tr><td>r2</td><td class="r">90.4%</td><td class="r">90.0%</td><td class="r">19 / 17</td><td class="r">0.87</td></tr>
+  </table>
+  <p class="small">차이 없음. 증거 완전성 @16k는 session 98.1%, focus 94.7%(multi-session 96.7% → 88.4%). 그래서 기본은 session이고, focus는 코딩 기록용 선택이다.</p>
+
+  <h3>E8. Hindsight 이관 기록에서 만든 새 질문 40개</h3>
+  <table class="x">
+    <tr><th>조건</th><th class="r">정답률</th><th class="r">문맥 중앙값</th><th class="r">확신 오답</th></tr>
+    <tr><td>Hindsight recall 4k / 8k</td><td class="r">67.5% / 67.5%</td><td class="r">12,492 / 24,659자</td><td class="r">6 / 7</td></tr>
+    <tr><td>ALC focus 2000</td><td class="r">55.0%</td><td class="r">6,266자</td><td class="r"></td></tr>
+    <tr><td>ALC focus 4000</td><td class="r">77.5%</td><td class="r">12,317자</td><td class="r">1</td></tr>
+    <tr><td>ALC focus 8000</td><td class="r win">85.0%</td><td class="r">24,564자</td><td class="r">3</td></tr>
+  </table>
+  <p class="small">같은 크기끼리 4k p=0.45, 8k p=0.09로 유의 아님. 질문을 원문에서 만들었으므로 원문을 낱말로 찾는 ALC에 유리할 수 있다. 옮긴 뱅크: 원문 17만 9천 건, 세션 3,071개, 476 MB, 가져오기 약 5분, 회상 0.13–0.19초.</p>
+
+  <h3>E9. Hindsight 핵심 페이지를 옮길 가치 (실코딩 69문항)</h3>
+  <p class="small">기능 작업 페이지를 자동으로 넣으면 15.9%였고, 기억이 없을 때는 11.6%였다. 그래서 핵심 페이지(구성·개념·관례·결정)만 추론 항목으로 옮긴다.</p>
+</section>
+
+<section class="flow newsec">
+  <h2>11. 전체 실험 기록 (3) — 세션 인지 회상 근거 <span class="nb">포크 추가</span></h2>
+
+  <h3>E10. 매 프롬프트 회상의 비용 (14일, 프롬프트 2,447개, 세션 48개)</h3>
+  <table class="x">
+    <tr><th>예산</th><th class="r">프롬프트당 중앙값</th><th class="r">세션당 중앙값(매번)</th><th class="r">세션당 상위 10%(매번)</th><th class="r">세션당(첫 프롬프트만)</th></tr>
+    <tr><td>2000</td><td class="r">5,903자</td><td class="r">16,088자</td><td class="r">401,037자</td><td class="r">6,556자</td></tr>
+    <tr><td>4000</td><td class="r">12,657자</td><td class="r">32,431자</td><td class="r">844,442자</td><td class="r">13,157자</td></tr>
+    <tr><td>8000</td><td class="r">26,218자</td><td class="r">73,828자</td><td class="r">1,763,735자</td><td class="r">26,484자</td></tr>
+  </table>
+  <p class="small">프롬프트의 98.6%가 무엇이든 걸린다(최고 가중치 중앙값 2.8). 그래서 <code>minWeight</code>로는 거를 수 없고, 0.5.0부터 <code>firstPromptOnly</code>가 기본이다.</p>
+
+  <h3>E11. 첫 프롬프트만 회상하면 놓치는 것 (실세션 28개, Sonnet 판정)</h3>
+  <table class="x">
+    <tr><th>표본</th><th class="r">needed</th><th class="r">helpful</th><th class="r">irrelevant</th></tr>
+    <tr><td>첫 프롬프트 회상 (28)</td><td class="r">5 (18%)</td><td class="r">5 (18%)</td><td class="r">18 (64%)</td></tr>
+    <tr><td>이후 프롬프트, 무작위 (120)</td><td class="r">1 (0.8%)</td><td class="r">26 (22%)</td><td class="r">93 (78%)</td></tr>
+    <tr><td>이후 프롬프트, 새 기억 가중치 ≥ 10 (120)</td><td class="r">6 (5.0%)</td><td class="r">57 (47.5%)</td><td class="r">57 (47.5%)</td></tr>
+    <tr><td>같은 121개를 이후 예산 2000으로</td><td class="r">5</td><td class="r">46</td><td class="r">60 (+빈 것 9)</td></tr>
+  </table>
+  <p class="small">needed 7건은 모두 가중치 10 이상이었다. 이후 프롬프트 중 지난 기억이 꼭 필요한 비율은 약 1.6%로 추정한다. Hindsight 시기에 에이전트가 이후 프롬프트에서 기억 도구를 부른 비율은 1.0%(3,265개 중 33개)였다.</p>
+
+  <h3>E12. 이후 프롬프트에 다시 붙이는 기준</h3>
+  <table class="x">
+    <tr><th>기준</th><th class="r">붙는 프롬프트</th><th class="r">붙을 때 중앙값</th><th class="r">14일 합계</th></tr>
+    <tr><td>매번</td><td class="r">97.6%</td><td class="r">25,283자</td><td class="r">51.9M자</td></tr>
+    <tr><td>가중치 ≥ 5</td><td class="r">40.3%</td><td class="r">19,457자</td><td class="r">18.7M자</td></tr>
+    <tr class="new"><td><b>가중치 ≥ 10, 8000 (0.6.0 기본)</b></td><td class="r">33.0%</td><td class="r">18,099자</td><td class="r">14.8M자</td></tr>
+    <tr><td>가중치 ≥ 10, 2000 (0.5.0 기본)</td><td class="r">29.7%</td><td class="r">4,903자</td><td class="r">3.2M자</td></tr>
+    <tr><td>가중치 ≥ 20</td><td class="r">17.9%</td><td class="r">19,482자</td><td class="r">8.3M자</td></tr>
+  </table>
+
+  <h3>E13. LongMemEval-S를 "대화 중간 질문"으로 (later 모드, 500)</h3>
+  <table class="x">
+    <tr><th>구성</th><th class="r">전체</th><th class="r">기준 통과 389</th><th class="r">안내만 111</th><th class="r">붙인 양 중앙값</th></tr>
+    <tr><td>매번 16k (발표 구성)</td><td class="r win">92.6%</td><td class="r">93.8%</td><td class="r">88.3%</td><td class="r">15,437 토큰</td></tr>
+    <tr><td>대조: 매번 2k</td><td class="r">74.4%</td><td class="r">75.6%</td><td class="r">70.3%</td><td class="r"></td></tr>
+    <tr><td>0.5.0: 기준 10, 2k, 아니면 안내</td><td class="r">74.0%</td><td class="r">74.8%</td><td class="r">71.2%</td><td class="r">1,904 토큰</td></tr>
+    <tr class="new"><td><b>0.6.0: 기준 10, 8k, 아니면 안내</b></td><td class="r">85.8%</td><td class="r"><b>92.0%</b></td><td class="r">64.0%</td><td class="r"></td></tr>
+  </table>
+  <p class="small">0.5.0 대 2k 대조: 33 대 35(p=0.90). 하락은 전부 2k 예산 탓이고 기준·안내 자체의 손해는 없다. 0.6.0 대 매번: 8 대 42(p&lt;0.001), 차이는 전부 안내만 받은 문항에서 난다.</p>
+</section>
+
+<section class="flow newsec">
+  <h2>11. 전체 실험 기록 (4) — LoCoMo 다중 턴 <span class="nb">포크 추가</span></h2>
+  <p class="small">LoCoMo: 두 사람의 긴 대화 10개. 한 Claude 세션에서 질문 10개를 이어서 묻고, 질문마다 실제 <code>alc auto-recall --session</code>을 돌린다. Haiku 5.5 답변, Sonnet 5.5 채점, 범주 5(적대적)는 제외.</p>
+
+  <h3>E14. 첫 실행 (20세션 × 10문항, 시스템 프롬프트에 ALC 도구 이름 있음)</h3>
+  <table class="x">
+    <tr><th>조건</th><th class="r">전체 200</th><th class="r">첫 질문 20</th><th class="r">이후 180</th><th class="r">이후 입력 토큰</th><th class="r">비용</th></tr>
+    <tr><td>every: 매번 8k</td><td class="r">78.0%</td><td class="r">75.0%</td><td class="r">78.3%</td><td class="r">80,260</td><td class="r">$8.19</td></tr>
+    <tr><td>later2k (0.5.0)</td><td class="r">69.5%</td><td class="r">75.0%</td><td class="r">68.9%</td><td class="r">33,825</td><td class="r">$4.48</td></tr>
+    <tr><td>later8k (0.6.0)</td><td class="r">75.0%</td><td class="r">85.0%</td><td class="r">73.9%</td><td class="r">44,683</td><td class="r">$4.81</td></tr>
+  </table>
+
+  <h3>E15. 최종 비교 (30세션 × 10문항 = 300, 중립 시스템 프롬프트)</h3>
+  <table class="x">
+    <tr><th>조건</th><th class="r">전체 [95% CI]</th><th class="r">첫 질문 30</th><th class="r">이후 270</th><th class="r">이후 입력 토큰</th><th class="r">비용</th></tr>
+    <tr><td>none (기억 없음)</td><td class="r">0.0%</td><td class="r">0.0%</td><td class="r">0.0%</td><td class="r">1,076</td><td class="r">$5.49</td></tr>
+    <tr><td>Hindsight (reflect 훅 + recall 도구)</td><td class="r">66.7% [62.0, 71.7]</td><td class="r">80.0%</td><td class="r">65.2%</td><td class="r">22,671</td><td class="r">$6.98</td></tr>
+    <tr><td>every (0.5.0 이전)</td><td class="r win">79.7% [75.0, 84.3]</td><td class="r">80.0%</td><td class="r">79.6%</td><td class="r">80,070</td><td class="r">$12.30</td></tr>
+    <tr><td>later2k (0.5.0)</td><td class="r">71.7% [67.0, 76.3]</td><td class="r">83.3%</td><td class="r">70.4%</td><td class="r">30,568</td><td class="r">$6.49</td></tr>
+    <tr><td>later8k (0.6.0)</td><td class="r">75.7% [70.7, 80.7]</td><td class="r">86.7%</td><td class="r">74.4%</td><td class="r">43,861</td><td class="r">$7.10</td></tr>
+    <tr class="new"><td><b>later8kr (0.6.2, 새 안내 문구)</b></td><td class="r"><b>78.7%</b> [74.3, 83.3]</td><td class="r">86.7%</td><td class="r">77.8%</td><td class="r">45,026</td><td class="r">$7.26</td></tr>
+  </table>
+
+  <h3>E16. 짝 비교 (Holm 보정)</h3>
+  <table class="x">
+    <tr><th>A 대 B</th><th class="r">A만</th><th class="r">B만</th><th class="r">p</th><th>읽는 법</th></tr>
+    <tr><td>every 대 Hindsight</td><td class="r">62</td><td class="r">23</td><td class="r">0.0002</td><td>ALC 매번 회상이 이김</td></tr>
+    <tr><td>later8kr (0.6.2) 대 Hindsight</td><td class="r">59</td><td class="r">23</td><td class="r">0.0008</td><td>ALC 0.6.2가 이김</td></tr>
+    <tr><td>later8k (0.6.0) 대 Hindsight</td><td class="r">54</td><td class="r">27</td><td class="r">0.014</td><td>ALC 0.6.0이 이김</td></tr>
+    <tr><td>later2k (0.5.0) 대 Hindsight</td><td class="r">57</td><td class="r">42</td><td class="r">0.24</td><td>차이 없음</td></tr>
+    <tr><td>every 대 later2k</td><td class="r">36</td><td class="r">12</td><td class="r">0.0036</td><td>이후 2k는 손해</td></tr>
+    <tr><td>every 대 later8k</td><td class="r">27</td><td class="r">15</td><td class="r">0.24</td><td>차이 없음 (−4.0)</td></tr>
+    <tr><td>later8kr 대 every</td><td class="r">17</td><td class="r">20</td><td class="r">0.74</td><td>차이 없음 (−1.0)</td></tr>
+    <tr><td>later8kr 대 later8k</td><td class="r">20</td><td class="r">11</td><td class="r">0.45</td><td>새 안내 +3.0, 유의 아님</td></tr>
+  </table>
+
+  <h3>E17. 범주별·붙인 방식별</h3>
+  <table class="x">
+    <tr><th>LoCoMo 범주</th><th class="r">Hindsight</th><th class="r">every</th><th class="r">0.6.0</th><th class="r">0.6.2</th></tr>
+    <tr><td>multi-hop (범주 1, n=51)</td><td class="r win">60.8%</td><td class="r">49.0%</td><td class="r">39.2%</td><td class="r">49.0% (p=0.21)</td></tr>
+    <tr><td>single-hop (범주 4, n=175)</td><td class="r">68.6%</td><td class="r win">90.3%</td><td class="r">85.7%</td><td class="r"></td></tr>
+  </table>
+  <table class="x">
+    <tr><th>이후 턴</th><th class="r">턴 수</th><th class="r">정확도</th><th class="r">같은 질문 every</th><th class="r">모델이 스스로 검색</th></tr>
+    <tr><td>0.6.0, 기준 통과 8k 붙임</td><td class="r">73</td><td class="r">87.7%</td><td class="r">89.0%</td><td class="r"></td></tr>
+    <tr><td>0.6.0, 안내만</td><td class="r">197</td><td class="r">69.5%</td><td class="r">76.1%</td><td class="r">23</td></tr>
+    <tr class="new"><td>0.6.2, 안내만 (새 문구)</td><td class="r">197</td><td class="r">73.6%</td><td class="r">76.1%</td><td class="r">49</td></tr>
+    <tr><td>Hindsight, 붙인 것 없음</td><td class="r">270</td><td class="r">65.2%</td><td class="r">79.6%</td><td class="r">97</td></tr>
+  </table>
+  <p class="small">넣지 않은 것: 첫 검색 결과로 질의를 넓히는 RM3(LLM 없음). multi-hop 증거 포함률 47.5% → 47.9%에 그쳤고 다른 범주는 낮아졌다. 증거 회수 점검(<code>evidence_recall.mjs</code>)에서 multi-hop 증거 턴의 30.7%는 후보에 아예 없었고, 예산 때문에 빠진 것은 1.8%였다.</p>
+</section>
+
+<!-- ============ 11 (5) upstream ============ -->
+<section class="page flow" style="border-left:5px solid #7c3aed;padding-left:10pt">
+  <h2>11. 전체 실험 기록 (5) — upstream 추가 실험 <span class="nb up">upstream 추가</span></h2>
+
+  <h3>E18. 세션 단위 순위 (#7) — 기준 미달로 기각</h3>
+  <table class="x">
+    <tr><th>LongMemEval-M, 답 있는 470문항, 증거 완전성</th><th class="r">기존</th><th class="r">세션 단위 BM25 추가</th><th class="r">p</th></tr>
+    <tr><td>오프라인 모형 (118문항), 8k</td><td class="r">87.3%</td><td class="r">93.2%</td><td class="r">(예상치)</td></tr>
+    <tr><td><b>실제 원장 구현, 8k (사전 등록 지표)</b></td><td class="r">83.4%</td><td class="r">84.9%</td><td class="r">0.12</td></tr>
+    <tr><td>실제 원장 구현, 16k</td><td class="r">88.3%</td><td class="r">89.1%</td><td class="r"></td></tr>
+    <tr><td>실제 원장 구현, 4k (사전 등록 아님)</td><td class="r">70.2%</td><td class="r">73.2%</td><td class="r">0.024</td></tr>
+  </table>
+  <p class="small">사전 등록 기준에 못 미쳐 넣지 않았다. 다음은 아직 쓰지 않은 데이터(이슈 #1 실코딩 기록)로 4k를 다시 재는 것이다. 같은 시기에 회상 진단값(#11)을 넣었다. 모델이 보는 글은 그대로이며, S 1,410개 출력(470문항 × 4k/8k/16k)이 이전 빌드와 같았다.</p>
+
+  <h3>E19. 정답 위치 단서 점검과 세션 ID 익명화 (Codex <code>gpt-6.2-sol</code> low, S 500)</h3>
+  <p class="small">데이터의 정답 세션 948개는 이름이 전부 <code>answer_</code>로 시작한다. 이전 원장은 이 이름을 그대로 보여 줬다. swap 실행에서 모델 출력 403/500에 이 접두사가 나왔고, 답 없는 문항 30개 중 20개에 <code>_abs</code>가 보였다. 그래서 모든 세션을 <code>S000001</code> 같은 별칭으로 바꾸고 다시 쟀다.</p>
+  <table class="x">
+    <tr><th>항목</th><th class="r">원래 세션 ID</th><th class="r">익명 세션 ID</th></tr>
+    <tr><td>정확도</td><td class="r">470/500 (94.0%)</td><td class="r">468/500 (93.6%)</td></tr>
+    <tr><td>오답→정답 / 정답→오답</td><td class="r" colspan="2" style="text-align:center">5 / 7, p = 0.77 (차이 없음)</td></tr>
+    <tr><td>답 없음 30문항</td><td class="r">28</td><td class="r">28</td></tr>
+    <tr><td>첫 원장에 근거 발화 ID 전부 표시</td><td class="r">461/470</td><td class="r">461/470</td></tr>
+  </table>
+  <p class="small">결론: 정답 위치 단서가 점수를 부풀리지 않았다. 원장 제목 길이가 바뀌어 106문항은 실린 발화가 달라졌다.</p>
+
+  <h3>E20. 저장 범위와 예산에 따른 근거 노출 (S 470, LLM 없음)</h3>
+  <table class="x">
+    <tr><th>저장 범위 · 첫 원장 예산</th><th class="r">근거 ID 전부 표시</th><th class="r">근거 전문 전부 표시</th></tr>
+    <tr><td>사용자만 저장, 설치 예시 4k 모사</td><td class="r">374 (79.6%)</td><td class="r">미측정</td></tr>
+    <tr><td>사용자·에이전트 저장, 4k</td><td class="r">403 (85.7%)</td><td class="r">392 (83.4%)</td></tr>
+    <tr><td>사용자·에이전트 저장, 8k</td><td class="r">442 (94.0%)</td><td class="r">429 (91.3%)</td></tr>
+    <tr><td>사용자·에이전트 저장, 16k</td><td class="r">461 (98.1%)</td><td class="r">448 (95.3%)</td></tr>
+  </table>
+  <p class="small">사용자만 저장하면 에이전트 발화 질문은 5/56만 근거가 보였다. 반대로 multi-session은 사용자만 저장한 쪽이 높았다(101 대 85/121). 사용자 질문 뒤 짧은 답(300자 이하)을 함께 싣는 방식은 4k·16k 모두 변화 0건이었다.</p>
+
+  <h3>E21. Codex 공통 오답 25문항과 지침 실험</h3>
+  <table class="x">
+    <tr><th>문항 집단</th><th class="r">기존 지침</th><th class="r">변경 지침</th><th class="r">오답→정답 / 정답→오답</th></tr>
+    <tr><td>일반 지침 추가: 과거 공통 오답 25</td><td class="r">1/25</td><td class="r">4/25</td><td class="r">3 / 0</td></tr>
+    <tr><td>일반 지침 추가: 과거 양쪽 정답 50 (대조)</td><td class="r">49/50</td><td class="r">49/50</td><td class="r">0 / 0</td></tr>
+    <tr><td>수량 지침: 포인트 추가 적립량</td><td class="r">0/1</td><td class="r">1/1</td><td class="r">300점 → "필요 300, 보유 200, 추가 100"</td></tr>
+    <tr><td>수량 지침: 다른 수량 질문</td><td class="r">8/8</td><td class="r">8/8</td><td class="r">유지</td></tr>
+  </table>
+  <p class="small">25문항 판독: 답변 수정 6, 조건을 밝혀야 할 것 9, 정답표 검수가 필요한 것 10(예: 실제 날짜 차는 11주 4일인데 정답표는 15주). 답이 있는 23문항의 근거 발화 58개는 양쪽 16k 원장에 모두 전문으로 실려 있었다. 남은 오답은 검색이 아니라 읽기·계산 문제다. 같은 답을 세 번 다시 채점하면 정답 2, 오답 1로 갈린 사례도 있다(채점 흔들림).</p>
+</section>
+
+<!-- ============ 12. 비교표 모음 ============ -->
+<section class="page">
+  <h2>12. 비교표 모음</h2>
+
+  <h3>12-1. ALC 대 Hindsight — 모든 맞대결</h3>
+  <table class="x">
+    <tr><th>평가</th><th>조건</th><th class="r">ALC</th><th class="r">Hindsight</th><th class="r">p</th><th>판정</th></tr>
+    <tr><td>LongMemEval-S 500 (swap)</td><td>Haiku, 같은 프롬프트</td><td class="r">89.2%</td><td class="r">90.6%</td><td class="r">0.35</td><td>무승부. 문맥 1/3.6</td></tr>
+    <tr class="new"><td>실코딩 69 (이슈 #1, 원조 원장)</td><td>4k 대 4k</td><td class="r">36.2%</td><td class="r">44.9%</td><td class="r"></td><td>Hindsight 앞섬</td></tr>
+    <tr class="new"><td>실코딩 69 (이슈 #1, 원조 원장)</td><td>16k 대 16k</td><td class="r">51.5%</td><td class="r">50.0%</td><td class="r"></td><td>비슷</td></tr>
+    <tr class="new"><td>실코딩 69 (튜닝 세트)</td><td>focus 8k 대 4k</td><td class="r">62.3 / 63.8%</td><td class="r">44.9%</td><td class="r">0.008 / 0.011</td><td>ALC. 예산 다르고 낙관적</td></tr>
+    <tr class="new"><td>이관 새 질문 40</td><td>focus 4k 대 4k</td><td class="r">77.5%</td><td class="r">67.5%</td><td class="r">0.45</td><td>유의 아님</td></tr>
+    <tr class="new"><td>이관 새 질문 40</td><td>focus 8k 대 8k</td><td class="r">85.0%</td><td class="r">67.5%</td><td class="r">0.09</td><td>유의 아님</td></tr>
+    <tr class="new"><td>LoCoMo 300 다중 턴</td><td>0.6.2 기본값 대 기본 훅</td><td class="r">78.7%</td><td class="r">66.7%</td><td class="r">0.0008</td><td class="win">ALC</td></tr>
+    <tr class="new"><td>LoCoMo 300 다중 턴</td><td>매번 회상 대 기본 훅</td><td class="r">79.7%</td><td class="r">66.7%</td><td class="r">0.0002</td><td class="win">ALC</td></tr>
+    <tr class="new"><td>LoCoMo multi-hop 51</td><td>0.6.2 대 기본 훅</td><td class="r">49.0%</td><td class="r">60.8%</td><td class="r">0.21</td><td>Hindsight 앞섬(유의 아님)</td></tr>
+    <tr class="new"><td>LoCoMo single-hop 175</td><td>매번 회상 대 기본 훅</td><td class="r">90.3%</td><td class="r">68.6%</td><td class="r"></td><td>ALC</td></tr>
+    <tr><td>저장 시간 (S 500)</td><td></td><td class="r">1.1분</td><td class="r">8.4시간</td><td class="r"></td><td class="win">ALC (LLM 없음)</td></tr>
+    <tr><td>검색 시간</td><td>S 중앙값 / 코딩 CPU</td><td class="r">22ms / 0.3초</td><td class="r">675ms / 6.4초</td><td class="r"></td><td class="win">ALC</td></tr>
+  </table>
+
+  <h3>12-2. 자동 회상 방식 비교 (같은 질문)</h3>
+  <table class="x">
+    <tr><th>평가</th><th class="r">every (매번)</th><th class="r">0.5.0 (이후 2k)</th><th class="r">0.6.0 (이후 8k)</th><th class="r">0.6.2 (8k + 새 안내)</th></tr>
+    <tr><td>실세션 14일, 이후 프롬프트에 붙인 양</td><td class="r">51.9M자</td><td class="r">3.2M자</td><td class="r">14.8M자</td><td class="r">14.8M자</td></tr>
+    <tr><td>LongMemEval-S 500, later 모드</td><td class="r">92.6%</td><td class="r">74.0%</td><td class="r">85.8%</td><td class="r">미측정</td></tr>
+    <tr><td>└ 기준 통과 389</td><td class="r">93.8%</td><td class="r">74.8%</td><td class="r">92.0%</td><td class="r"></td></tr>
+    <tr><td>└ 안내만 111</td><td class="r">88.3%</td><td class="r">71.2%</td><td class="r">64.0%</td><td class="r"></td></tr>
+    <tr><td>LoCoMo 20×10, 이후 180</td><td class="r">78.3%</td><td class="r">68.9%</td><td class="r">73.9%</td><td class="r"></td></tr>
+    <tr><td><b>LoCoMo 30×10, 전체 300</b></td><td class="r win">79.7%</td><td class="r">71.7%</td><td class="r">75.7%</td><td class="r"><b>78.7%</b></td></tr>
+    <tr><td>LoCoMo 이후 턴 입력 토큰 중앙값</td><td class="r">80,070</td><td class="r">30,568</td><td class="r">43,861</td><td class="r">45,026</td></tr>
+  </table>
+  <p class="small">저장소의 권장: 기본은 0.6.2(매번 회상과 1점 차이, 이후 턴 입력 토큰 약 44% 적음). 정확도가 더 중요하면 매번 회상(<code>firstPromptOnly: false</code>). 2k로 돌아가지 말 것(p=0.0036).</p>
+
+  <h3>12-3. 원장 종류 비교</h3>
+  <table class="x">
+    <tr><th>원장</th><th>보여 주는 것</th><th class="r">LongMemEval-S 16k</th><th class="r">실코딩 69, 8k</th><th>권장</th></tr>
+    <tr><td><code>session</code> (원조)</td><td>걸린 세션의 사용자 발화 전부 + 걸린 에이전트 대목</td><td class="r">90.4–90.6%</td><td class="r">47.8 / 50.7%</td><td>일반 대화 기본</td></tr>
+    <tr class="new"><td><code>hits</code> <span class="nb">포크</span></td><td>걸린 발화 + 바로 앞뒤 사용자 발화</td><td class="r">미측정</td><td class="r">55.1 / 50.7% (도구 제외)</td><td>중간 단계</td></tr>
+    <tr class="new"><td><code>focus</code> <span class="nb">포크</span></td><td>passages에서 걸린 대목 + 사용자 적중 뒤 에이전트 답, 도구 줄 없음</td><td class="r">89.2–90.0%</td><td class="r win">62.3 / 63.8%</td><td>코딩 기록</td></tr>
+  </table>
+
+  <h3>12-4. 같은 질문, 다른 접근 (LongMemEval-S)</h3>
+  <table class="x">
+    <tr><th>접근</th><th class="r">Haiku</th><th class="r">Sonnet</th><th class="r">입력 토큰</th><th class="r">문항당 비용 (Haiku / Sonnet)</th></tr>
+    <tr><td>ALC 16k 원장 + 규칙</td><td class="r">92.6% (500) · 94.0% (50)</td><td class="r">94.0% (50)</td><td class="r">31k</td><td class="r">$0.0065 / $0.086</td></tr>
+    <tr><td>대화 전체를 프롬프트에</td><td class="r">92.0% (50)</td><td class="r">94.0% (50)</td><td class="r">168k</td><td class="r">$0.254 / $0.744</td></tr>
+    <tr><td>정답 세션만 + 규칙 (천장)</td><td class="r">94.8% (500)</td><td class="r">96.0% (50, 규칙 없음)</td><td class="r"></td><td class="r">$0.0028 / –</td></tr>
+    <tr><td>임베딩 hybrid-search (swap)</td><td class="r">74.6% (500)</td><td class="r"></td><td class="r">26.0k 문맥</td><td class="r"></td></tr>
+    <tr class="newup"><td>ALC 16k, Codex <code>gpt-6.2-sol</code> <span class="nb up">upstream</span></td><td class="r" colspan="2">94.0% (원래 ID) · 93.6% (익명 ID), 500</td><td class="r"></td><td class="r"></td></tr>
+  </table>
+</section>
+
+</body>
+</html>
