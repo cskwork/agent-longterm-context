@@ -24,7 +24,7 @@ import { bankFile } from '../../src/paths.mjs';
 import { renderRecall } from '../../src/tools.mjs';
 import { estimateTokens } from '../../src/tokens.mjs';
 import { elements, haystackRows, lmeDate, questionIndex, SESSION_ID_SCHEME } from './data.mjs';
-import { judgePrompt } from './judge.mjs';
+import { declinedPrompt, judgePrompt } from './judge.mjs';
 import { completedQuestions } from './results.mjs';
 import { sample } from './sample.mjs';
 
@@ -62,10 +62,10 @@ function ingest(q, home) {
   fs.rmSync(home, { recursive: true, force: true });
   const store = new Store({ file: bankFile(home, BANK), bank: BANK });
   try {
-    const { rows } = haystackRows(q);
+    const { rows, meta } = haystackRows(q);
     const t0 = performance.now();
-    store.importEvents(rows);
-    return { events: rows.length, ms: Math.round(performance.now() - t0) };
+    const ids = store.importEvents(rows);
+    return { events: rows.length, ms: Math.round(performance.now() - t0), answerIds: ids.filter((id, i) => meta[i].hasAnswer) };
   } finally {
     store.close();
   }
@@ -158,7 +158,7 @@ If the memory does not contain the information, say you don't know. Finish with 
 const FULL_SYSTEM = (date) => `You are a personal assistant. Below the question are the full transcripts of your past chat sessions with the user, each with its date.
 Today is ${date}. Answer the question from those sessions. If they do not contain the information, say you don't know. Finish with a concise final answer.${guide()}`;
 
-async function answer(q, home) {
+async function answer(q, home, answerIds) {
   const date = q.question_date;
   if (opt.mode === 'alc' || opt.mode === 'auto' || opt.mode === 'later') {
     const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date), ALC_TZ: 'UTC' } } } };
@@ -171,7 +171,10 @@ async function answer(q, home) {
       return { ...(await claude([...args, '--system-prompt', REMINDER_SYSTEM(date)], `Question: ${q.question}\n\n<memory reminder>${REMINDER}</memory reminder>`)), ...extra };
     }
     const hits = autoContext(q, home);
-    return { ...(await claude([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${hits}\n</memory ledger>`)), auto_tokens: estimateTokens(hits) };
+    // Same test as retrieval.mjs "evidence complete": every has_answer turn is printed in the attached ledger.
+    const shown = new Set([...hits.matchAll(/^[▶-] ev#(\d+) /gm)].map((m) => Number(m[1])));
+    const complete = answerIds.length === 0 ? null : answerIds.every((id) => shown.has(id));
+    return { ...(await claude([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${hits}\n</memory ledger>`)), auto_tokens: estimateTokens(hits), auto_complete: complete };
   }
   const transcript = q.haystack_sessions
     .map((s, i) => `### Session ${i + 1} (${q.haystack_dates[i]})\n${s.map((t) => `${t.role}: ${t.content}`).join('\n')}`)
@@ -186,20 +189,30 @@ async function judge(q, response) {
   return { correct: verdict.startsWith('yes'), cost: r.total_cost_usd };
 }
 
+/** For a wrong answer to an answerable question: did the model decline ("I don't know") or commit to a wrong claim? */
+async function declined(q, response) {
+  const r = await claude([...BASE_ARGS, '--model', opt['judge-model'], '--max-turns', '1'], declinedPrompt(q, response));
+  const verdict = r.result.trim().toLowerCase();
+  if (!/^(yes|no)\b/.test(verdict)) throw new Error(`declined check said neither yes nor no: ${JSON.stringify(r.result)}`);
+  return { declined: verdict.startsWith('yes'), cost: r.total_cost_usd };
+}
+
 async function runOne(q) {
   const home = path.resolve(opt.out, 'banks', q.question_id);
-  const ing = opt.mode === 'full' ? { events: 0, ms: 0 } : ingest(q, home);
+  const ing = opt.mode === 'full' ? { events: 0, ms: 0, answerIds: [] } : ingest(q, home);
   const t0 = performance.now();
-  const a = await answer(q, home);
+  const a = await answer(q, home, ing.answerIds);
   const ms = Math.round(performance.now() - t0);
   // No answer is scored as wrong without asking the judge (an empty reply must not pass as abstention).
   const j = a.gave_up ? { correct: false, cost: 0 } : await judge(q, a.result);
+  const abstention = q.question_id.endsWith('_abs');
+  const d = j.correct || a.gave_up || abstention ? { declined: null, cost: 0 } : await declined(q, a.result);
   if (opt.mode !== 'full') fs.rmSync(home, { recursive: true, force: true });
   const u = a.usage;
   return {
     question_id: q.question_id,
     question_type: q.question_type,
-    abstention: q.question_id.endsWith('_abs'),
+    abstention,
     mode: opt.mode,
     session_id_scheme: sessionIdScheme,
     guide: opt.guide,
@@ -212,6 +225,7 @@ async function runOne(q) {
     gold: q.answer,
     hypothesis: a.result,
     correct: j.correct,
+    declined: d.declined,
     gave_up: a.gave_up ?? null,
     ingest_events: ing.events,
     ingest_ms: ing.ms,
@@ -221,10 +235,11 @@ async function runOne(q) {
     auto_context_tokens: a.auto_tokens ?? 0,
     later_weight: a.later_weight,
     later_attached: a.later_attached,
+    auto_complete: a.auto_complete ?? null,
     input_tokens: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
     output_tokens: u.output_tokens,
     answer_cost_usd: a.total_cost_usd,
-    judge_cost_usd: j.cost,
+    judge_cost_usd: j.cost + d.cost,
   };
 }
 

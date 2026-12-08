@@ -70,6 +70,8 @@ Each row is a measured run on all 500 questions with Haiku 5.5, except the first
 
 With the final configuration, the ledger showed **every** evidence message for 460 of the 470 answerable questions, and the model got 94.1% of those right. For the 10 questions where some evidence was missing, it got 30%.
 
+**With a 4k ledger** (the hook default before 0.7.0) the same configuration scored **88.0% and 89.2%** in two runs. The ledger showed every evidence message for 403 of the 470 answerable questions; the model got 94 to 96% of those right and 48 to 49% of the other 67. At 4k most errors come from evidence that did not fit, at 16k from reading. These two runs stored sessions under neutral aliases, not the dataset's session names ([details](bench/longmemeval/README.md#the-4k-ledger-2026-12-07)).
+
 ### What the memory contributes, measured without an LLM
 
 *Evidence completeness* is the share of questions for which every evidence message appears in the recall output at a given token budget. It needs no model and no money, and it runs on the whole set in minutes: `node bench/longmemeval/retrieval.mjs`.

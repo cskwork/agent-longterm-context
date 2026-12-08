@@ -85,6 +85,8 @@ All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples s
 |---|---|---|---|---|
 | [s500-ledger-guide-haiku-5-5.jsonl](results/s500-ledger-guide-haiku-5-5.jsonl) | **auto, 16k ledger, answer rules** | Haiku 5.5 | S, 500 | **92.6%** |
 | [s500-ledger-guide-rerun-haiku-5-5.jsonl](results/s500-ledger-guide-rerun-haiku-5-5.jsonl) | same, current code (2026-12-07) | Haiku 5.5 | S, 500 | 92.0% |
+| [s500-ledger4k-guide-anon-r1-haiku-5-5.jsonl](results/s500-ledger4k-guide-anon-r1-haiku-5-5.jsonl) | auto, **4k** ledger, answer rules, neutral session names (2026-12-07) | Haiku 5.5 | S, 500 | 88.0% |
+| [s500-ledger4k-guide-anon-r2-haiku-5-5.jsonl](results/s500-ledger4k-guide-anon-r2-haiku-5-5.jsonl) | same, second run | Haiku 5.5 | S, 500 | 89.2% |
 | [s500-later-w10-b2000-haiku-5-5.jsonl](results/s500-later-w10-b2000-haiku-5-5.jsonl) | `later`: the question as a later prompt of a session (0.5.0 defaults: ledger at 2k only when weight ≥ 10, else the one-line reminder), answer rules, 2026-12-08 | Haiku 5.5 | S, 500 | 74.0% |
 | [s500-ledger2k-guide-haiku-5-5.jsonl](results/s500-ledger2k-guide-haiku-5-5.jsonl) | auto, **2k** ledger on every question, answer rules, 2026-12-08 (control for `later`) | Haiku 5.5 | S, 500 | 74.4% |
 | [s500-later-w10-b8000-haiku-5-5.jsonl](results/s500-later-w10-b8000-haiku-5-5.jsonl) | `later --later-budget 8000` (0.6.0 defaults), answer rules, 2026-12-08 | Haiku 5.5 | S, 500 | 85.8% |
@@ -97,7 +99,31 @@ All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples s
 | [m100-ledger16k-guide-haiku-5-5.jsonl](results/m100-ledger16k-guide-haiku-5-5.jsonl) | auto, 16k ledger, answer rules | Haiku 5.5 | M, 100 | 82.0% |
 | [m100-ledger32k-guide-haiku-5-5.jsonl](results/m100-ledger32k-guide-haiku-5-5.jsonl) | auto, 32k ledger, answer rules | Haiku 5.5 | M, 100 | 87.0% |
 
-Every line holds the question, the gold answer, the model's full answer, the verdict, tokens, turns, latency, store time, and cost, so each score can be checked by hand.
+Every line holds the question, the gold answer, the model's full answer, the verdict, tokens, turns, latency, store time, and cost, so each score can be checked by hand. Runs from 2026-12-07 on also record `auto_complete` (was every evidence turn printed in the attached ledger, the same test as *evidence complete* below) and `declined` (for a wrong answer to an answerable question, did the model decline or commit to a wrong claim; the judge model is asked once more with the prompt in [judge.mjs](judge.mjs), which is not part of LongMemEval).
+
+### The 4k ledger (2026-12-07)
+
+4,000 tokens was the hook default before 0.7.0 (now 8,000). Same configuration as the 16k runs except the budget, two runs. The 16k column counts evidence with the current code, so it differs by one question from the table under *Retrieval metrics* ([#12](https://github.com/kimseungdae/agent-longterm-context/issues/12)).
+
+| LongMemEval-S, 500 questions, Haiku 5.5 | 4k, run 1 | 4k, run 2 | 16k (two runs) |
+|---|---|---|---|
+| **Accuracy** | **88.0%** (440/500) | **89.2%** (446/500) | 92.6% / 92.0% |
+| multi-session | 76.9% (93/121) | 78.5% (95/121) | 85.1% / 86.8% |
+| temporal-reasoning | 85.8% (109/127) | 89.8% (114/127) | 92.1% / 91.3% |
+| single-session-preference | 70.0% (21/30) | 80.0% (24/30) | 86.7% / 76.7% |
+| Ledger showed every evidence turn (470 answerable) | 403 | 403 | 461 / 461 |
+| Accuracy on those | 94.3% (380/403) | 95.8% (386/403) | 94.1% (434/461) / 93.1% (429/461) |
+| Accuracy on the rest | 47.8% (32/67) | 49.3% (33/67) | 2 of 9 / 3 of 9 |
+| Wrong answers to answerable questions | 58 | 51 | 34 / 38 |
+| of which the model committed to a wrong answer | 39 | 32 | |
+| of which it declined ("I don't know") | 19 | 19 | |
+| Questions where the model called a memory tool | 149 (76.5% right) | 161 (77.0% right) | 67 / 57 |
+| Median input tokens per question | 15.7k | 15.7k | 31.5k |
+
+- **At 4k the budget is the main source of errors; at 16k it is reading.** 35 and 34 of the wrong answers to answerable questions had evidence missing from the ledger (16k: 7 and 6). When all the evidence was shown, accuracy was the same as at 16k.
+- When evidence was missing, the model called a tool for 73% and 76% of those questions and got 49% and 53% of them right (38% and 44% without a tool call).
+- Paired with the 16k runs on the same 500 questions: 26 to 30 questions were right only at 16k and 7 to 12 only at 4k (exact McNemar p from 0.0002 to 0.034 over the four pairings).
+- **The 4k runs stored every session under a neutral per-question alias** (`session_id_scheme: anonymous-v1`, see *Comparing anonymized session IDs* above). The 16k Haiku runs used the dataset's session names, so the gap above mixes the budget with the names. With another reader at 16k the names made no measurable difference (94.0% and 93.6%, p = 0.77, *Paired Codex evaluation* above). A 16k Haiku run with aliases has not been made.
 
 ### Development runs (`results/dev/`)
 
@@ -200,6 +226,21 @@ Evidence completeness predicts accuracy. In the final 500-question Haiku run:
 |---|---|---|
 | Every answer turn was in the ledger | 460 | 94.1% |
 | At least one was missing | 10 | 30.0% |
+
+## Ideas measured and not adopted
+
+Simulated without an LLM on the 470 answerable S questions (2026-12-07, [#12](https://github.com/kimseungdae/agent-longterm-context/issues/12)). The number is evidence completeness; the baseline is 85.7 / 94.0 / 98.1 at 4k / 8k / 16k. The simulation code is not in the repository.
+
+| Idea | 4k | 8k | 16k | Result |
+|---|---|---|---|---|
+| Context keywords by rule: search again with the 3 most common topic words of the top 10 hits and merge | 86.0 | 94.9 | 97.7 | no effect |
+| Same with 6 words | 84.7 | 95.1 | 98.5 | no effect |
+| Two-tier ledger: the top 3 sessions in full, the 2 best turns of every other session | 84.7 | 87.0 | 87.0 | worse |
+| `hits` ledger | 86.4 | 93.4 | 96.0 | no difference |
+| `focus` ledger | 66.0 | 89.1 | 94.7 | worse (built for coding history) |
+| Adaptive budget: 4k, raised to 8k when a sufficiency signal fires | 91.7% at a mean of 5.2k tokens | | | +1 point over a fixed budget of the same size; the signal is weak |
+
+**A rule-based check of a draft answer** ([#14](https://github.com/kimseungdae/agent-longterm-context/issues/14)) was tested on the 1,000 stored 16k answers before building it. The check flagged an answer when a session it did not lean on matched the question as well as the sessions it did, or when a later session covered the same question words. Constants were chosen on half of the questions and judged once on the other half (221 questions, 442 answers). It flagged 56.5% of the wrong answers (13/23) and 32.7% of the right ones (137/419), a ratio of 1.73; the pre-registered bar was a ratio of 2 with at most 30% of right answers flagged. Within a question type the two rates were about equal (multi-session: 58.3% and 51.1%), so the check followed the question type, not the error. The tool was not built.
 
 ## How to read these numbers
 

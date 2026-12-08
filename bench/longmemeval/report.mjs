@@ -28,6 +28,7 @@ const rows = files.map((f) => {
   if (rs.length === 0) throw new Error(`no results in ${f}`);
   const of = (pred) => rs.filter(pred);
   const score = (sel) => pct(sel.filter((r) => r.correct).length, sel.length);
+  const has = (key) => rs.some((r) => r[key] !== undefined);
   return {
     name: `${rs[0].mode}${rs[0].auto_budget ? ` ${rs[0].auto_budget / 1000}k` : ''}${rs[0].guide ? ' + guide' : ''} / ${rs[0].model}`,
     n: rs.length,
@@ -35,6 +36,13 @@ const rows = files.map((f) => {
     overall: score(rs),
     types: TYPES.map((t) => score(of((r) => r.question_type === t && !r.abstention))),
     abstention: score(of((r) => r.abstention)),
+    // Fields added later (declined, auto_complete) are missing from older result files: show — for those.
+    confidentWrong: has('declined') ? of((r) => r.declined === false).length : '—',
+    declined: has('declined') ? of((r) => r.declined === true).length : '—',
+    gaveUp: of((r) => r.gave_up).length,
+    complete: has('auto_complete') ? score(of((r) => !r.abstention && r.auto_complete === true)) : '—',
+    incomplete: has('auto_complete') ? score(of((r) => !r.abstention && r.auto_complete === false)) : '—',
+    tools: score(of((r) => r.answer_turns > 1)),
     tokens: Math.round(median(rs.map((r) => r.input_tokens))),
     turns: median(rs.map((r) => r.answer_turns)),
     seconds: (median(rs.map((r) => r.answer_ms)) / 1000).toFixed(1),
@@ -53,6 +61,12 @@ console.log(line('**Overall**', rows.map((r) => `**${r.overall}**`)));
 console.log(line('95% confidence interval', rows.map((r) => r.ci)));
 TYPES.forEach((t, i) => console.log(line(t, rows.map((r) => r.types[i]))));
 console.log(line('abstention (_abs)', rows.map((r) => r.abstention)));
+console.log(line('wrong: committed to an answer (answerable questions)', rows.map((r) => r.confidentWrong)));
+console.log(line('wrong: declined to answer (answerable questions)', rows.map((r) => r.declined)));
+console.log(line('wrong: no answer within the turn / cost limit', rows.map((r) => r.gaveUp)));
+console.log(line('accuracy when the attached ledger showed every evidence turn (answerable questions)', rows.map((r) => r.complete)));
+console.log(line('accuracy when it did not', rows.map((r) => r.incomplete)));
+console.log(line('accuracy on questions where the model called a tool', rows.map((r) => r.tools)));
 console.log(line('median input tokens / question', rows.map((r) => r.tokens.toLocaleString('en-US'))));
 console.log(line('median answer turns', rows.map((r) => r.turns)));
 console.log(line('median answer latency (s)', rows.map((r) => r.seconds)));

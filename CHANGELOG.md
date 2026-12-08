@@ -12,6 +12,11 @@ All notable changes to this project. Every benchmark number below comes from a r
   - **URLs keep only repository and path names** (scheme, host, code-host owner, route words such as `pull`/`issues` and pure numbers are dropped). Applies to `context_recall` as well.
 - Measured on the author's real bank (133 user prompts in 10 sessions, replayed in time order, each attached unit judged needed/helpful/irrelevant by Sonnet 5.5): unit precision 20.6% → 26.0%, needed units 3 → 4, attached text 177 KB → 142 KB. The rules were designed while looking at this set and only 10–11 recall blocks were judged, so treat the gain as optimistic. LongMemEval S and M (470 answerable questions × 4k/8k/16k): evidence completeness and token counts are identical on all 2,820 rows. Worst case on a 30,000-prompt bank: 1.3 s for a 60-line all-template prompt.
 
+### Added
+
+- **Wrong-answer metrics in the benchmark** ([#12](https://github.com/kimseungdae/agent-longterm-context/issues/12)): `run.mjs` records for every question whether the attached ledger showed every evidence turn (`auto_complete`) and, for a wrong answer to an answerable question, whether the model declined or committed to a wrong claim (`declined`, one more call to the judge model). `report.mjs` prints both, with accuracy split by evidence completeness and by tool use.
+- **4k baseline on LongMemEval-S** ([#12](https://github.com/kimseungdae/agent-longterm-context/issues/12)), two runs with neutral session names, Haiku 5.5 reads, Sonnet 5.5 judges: **88.0% and 89.2%**, against 92.0 to 92.6% at 16k. The 4k ledger showed every evidence turn for 403 of 470 answerable questions; accuracy was 94.3% / 95.8% on those and 47.8% / 49.3% on the rest. 34 to 35 of the 51 to 58 wrong answers to answerable questions had evidence that did not fit. This is the measurement behind the 0.7.0 default of 8000. Ideas measured and not adopted are listed in [bench/longmemeval/README.md](bench/longmemeval/README.md#ideas-measured-and-not-adopted).
+
 ## [0.7.0] — 2026-12-08
 
 Merges the fork's 0.3.0–0.6.2 work into this repository ([#17](https://github.com/kimseungdae/agent-longterm-context/pull/17), by @cskwork). The entries for 0.3.0–0.6.2 below come from that fork.
