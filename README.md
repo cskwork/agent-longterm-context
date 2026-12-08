@@ -143,13 +143,13 @@ Then add the auto-recall hook, which is the configuration the benchmark measures
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 4000" } ] }
+      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 8000" } ] }
     ]
   }
 }
 ```
 
-Every message the user sends is searched first and the ledger is attached, and `--log` stores the message for later sessions. A budget of 4,000 keeps everyday turns cheap; the benchmark used 16,000. [docs/clients.md](docs/clients.md) covers other clients (Codex, Cursor), scopes, and a SessionStart hook that injects the state. Since 0.6.0 the hook recalls in full once per session (`recall.firstPromptOnly`, default on). Later prompts search again and attach only new past context that matches strongly (weight ≥ `laterMinWeight` 10, at `laterBudget` 8000); otherwise a one-line reminder to use `context_recall`. On real sessions this attaches about 72% less than recalling on every message; when it attaches, accuracy matches every-prompt recall on LongMemEval (92.0% vs 93.8%) and multi-turn LoCoMo (92.0% vs 92.0%). Set `"firstPromptOnly": false` in `<ALC_HOME>/config.json` or pass `--every-prompt` to recall in full on every message. All evaluations: [bench/session-recall/README.md](bench/session-recall/README.md).
+Every message the user sends is searched first and the ledger is attached, and `--log` stores the message for later sessions. The default first-prompt budget is 8,000 (4,000 before 0.7.0). Across 4k–32k, 8k is where the gain per extra token drops: the share of answerable LongMemEval questions whose evidence is fully shown goes 85.7% → 94.0% (S) and 70.2% → 83.4% (M) from 4k to 8k, then rises about 4 times more slowly per token (S 98.1%, M 88.3% at 16k). At 4k, answer accuracy was 88.0–89.2% against 92.0–92.6% at 16k. The benchmark used 16,000. [docs/clients.md](docs/clients.md) covers other clients (Codex, Cursor), scopes, and a SessionStart hook that injects the state. Since 0.6.0 the hook recalls in full once per session (`recall.firstPromptOnly`, default on). Later prompts search again and attach only new past context that matches strongly (weight ≥ `laterMinWeight` 10, at `laterBudget` 8000); otherwise a one-line reminder to use `context_recall`. On real sessions this attaches about 72% less than recalling on every message; when it attaches, accuracy matches every-prompt recall on LongMemEval (92.0% vs 93.8%) and multi-turn LoCoMo (92.0% vs 92.0%). Set `"firstPromptOnly": false` in `<ALC_HOME>/config.json` or pass `--every-prompt` to recall in full on every message. All evaluations: [bench/session-recall/README.md](bench/session-recall/README.md).
 
 You can also use it from the CLI only:
 
@@ -168,7 +168,7 @@ node bin/alc.mjs state  --bank my-project --budget 1500
 ```sh
 node bin/alc.mjs migrate all                       # plan: Claude Code memory files, Hindsight, past transcripts
 node bin/alc.mjs migrate claude-memory --apply     # ~/.claude/projects/*/memory/*.md → state items
-node bin/alc.mjs migrate hindsight --apply --map project:AIDT=aidt   # Hindsight core pages → inferred state items
+node bin/alc.mjs migrate hindsight --apply --map project:WEB=web   # Hindsight core pages → inferred state items
 node bin/alc.mjs migrate transcripts --apply       # Claude Code and Codex transcripts you ran yourself → raw history
 ```
 

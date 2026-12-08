@@ -2,7 +2,22 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
-## [Unreleased]
+## [0.7.0] — 2026-12-08
+
+Merges the fork's 0.3.0–0.6.2 work into this repository ([#17](https://github.com/kimseungdae/agent-longterm-context/pull/17), by @cskwork). The entries for 0.3.0–0.6.2 below come from that fork.
+
+### Changed
+
+- **Default first-prompt budget 4000 → 8000** (`auto-recall --budget`, `recall.budget`). Swept 4k–32k without an LLM on the 470 answerable LongMemEval questions: evidence fully shown rises 85.7% → 94.0% (S) and 70.2% → 83.4% (M) from 4k to 8k, then about 4 times more slowly per token (12k: 96.8% / 86.6%, 16k: 98.1% / 88.3%, M 32k: 93.4%). At 4k, answer accuracy was 88.0% and 89.2% (two runs, Haiku 5.5) against 92.0–92.6% at 16k. Because recall is attached in full only on the first prompt of a session (`firstPromptOnly`), the larger default costs once per session. Hooks that pass `--budget 4000` keep 4000. Answer accuracy at 8k has not been measured.
+- Hook and config examples (README, docs/clients.md, examples/, AGENTS.md) use 8000.
+
+### Fixed
+
+- Tests pass on Windows. Temporary homes were deleted before the stores opened in them were closed (`t.after` runs in registration order and Windows cannot delete an open file); they are now removed when the test file exits. The unreadable-folder migrate test is skipped on Windows, where `chmod 000` does not block reads.
+
+### Removed
+
+- A compiled Python cache file under `bench/migrated-history/`; `__pycache__/` is ignored.
 
 ### Added
 
@@ -73,7 +88,7 @@ Bring existing memory into ALC with one command.
 
 - **`alc migrate <claude-memory|hindsight|transcripts|all>`**. It shows a plan by default and writes only with `--apply`. Reruns add nothing: each ADD/UPDATE records its source key and hash in the op's `detail.origin` (not in `reason`), so an edited source becomes an `UPDATE`, and an item the user rejected, replaced, or confirmed afterwards is left alone. A source already migrated into another bank stays there and is updated there; if another bank cannot be read, nothing is written. A failing bank is reported and the rest still run. Items added by hand earlier with `reason: "migrated from <key>"` are recognized too.
   - `claude-memory`: Claude Code memory files become state items. `feedback`/`user` are confirmed, `project`/`reference` are inferred. The bank comes from the project's work folder (`cwd` in its transcripts). When the transcripts are gone, the project folder name is matched against mapped folders (exact name or name + `-`, longest wins).
-  - `hindsight`: Hindsight core pages (not `knowledge:feature-work`) become inferred `fact` items, read from a running server or `--hindsight-file`. Feature-work pages are skipped: as auto-injected context they scored 15.9% against 11.6% with no memory on 69 real coding questions. The full export is saved under `<ALC_HOME>/migrate/`. `--map` routes a Hindsight bank or a tag (for example `project:AIDT=aidt`) to a bank.
+  - `hindsight`: Hindsight core pages (not `knowledge:feature-work`) become inferred `fact` items, read from a running server or `--hindsight-file`. Feature-work pages are skipped: as auto-injected context they scored 15.9% against 11.6% with no memory on 69 real coding questions. The full export is saved under `<ALC_HOME>/migrate/`. `--map` routes a Hindsight bank or a tag (for example `project:WEB=web`) to a bank.
   - `transcripts`: Claude Code and Codex transcripts through the existing idempotent import. Only sessions a person opened are imported (Claude Code other than SDK runs with entrypoint `sdk-*`; Codex other than `codex exec`, subagents, or Codex launched by Claude Code); `--include-automated` adds the rest. On one machine 3,364 of 3,675 transcripts were automated runs.
 - `Store.origins()` lists migrated items. `config.bankFor()` is now the one bank rule for hooks and migrate (`--bank` > `ALC_BANK` > folder mapping > `default`).
 

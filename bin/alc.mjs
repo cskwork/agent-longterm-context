@@ -29,7 +29,7 @@ const HELP = `alc — agent-longterm-context CLI
   log --role <user|agent|tool|system|note> --text <글|-> [--session s]
   recall <질의> [--since t] [--until t] [--status active|all] [--depth items|history|raw] [--limit n] [--budget n]
   read <원문 id>... [--around n] [--budget n]        원문 전문과 같은 세션의 앞뒤 발화
-  auto-recall [--prompt 글] [--log] [--budget n]     자동 회상: 질문 문장으로 검색한 결과를 출력한다.
+  auto-recall [--prompt 글] [--log] [--budget n]     자동 회상: 질문 문장으로 검색한 결과를 출력한다(첫 프롬프트 예산 기본 8000).
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
         --log 는 검색 뒤 그 질문을 user 원문으로 남긴다(훅 JSON 의 session_id 가 세션이 된다). 검색할 낱말이 없거나 일치가 없으면 아무것도 출력하지 않는다.
         환경 변수 ALC_AUTO_RECALL=off 면 아무것도 출력하지도 남기지도 않는다(자동화 도구가 부르는 Claude 용).
@@ -229,7 +229,7 @@ async function autoRecall(args) {
     const ledger = v.ledger ?? d.ledger ?? 'session';
     if (!LEDGER_MODES.includes(ledger)) throw new AlcError('INVALID_INPUT', `--ledger 는 ${LEDGER_MODES.join('|')} 중 하나: ${ledger}`);
     const excludeRoles = v['exclude-roles'] !== undefined ? v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean) : d.excludeRoles ?? [];
-    const budget = checkBudget(int('budget', v.budget) ?? d.budget ?? 4000);
+    const budget = checkBudget(int('budget', v.budget) ?? d.budget ?? 8000);
     const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
     if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
     const store = ctx.store(bank);

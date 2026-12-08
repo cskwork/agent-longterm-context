@@ -365,7 +365,7 @@ test('migrate hindsight: 예전 키 하나는 한 페이지만 차지한다', (t
   assert.match(alc(f.home, ['migrate', 'hindsight', '--hindsight-file', file, '--bank', 'h', '--apply']).out, /h: 추가 1, 갱신 0, 그대로 1/);
 });
 
-test('migrate transcripts: 읽을 수 없는 Codex 폴더는 unreadable, 심볼릭 링크 .jsonl 은 가져온다', { skip: process.getuid?.() === 0 }, (t) => {
+test('migrate transcripts: 읽을 수 없는 Codex 폴더는 unreadable, 심볼릭 링크 .jsonl 은 가져온다', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, (t) => {
   const f = fixture(t);
   const day = path.join(f.codex, '2026', '12', '01');
   const real = path.join(f.home, 'real.jsonl');

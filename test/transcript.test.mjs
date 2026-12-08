@@ -16,7 +16,7 @@ const jsonl = (recs) => `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`;
 const claudeLines = [
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '배포 브랜치가 뭐야?' } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:01Z', isMeta: true, message: { role: 'user', content: 'meta' } },
-  { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:02Z', message: { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '심사계는 aidt-stg 로 배포합니다.' }, { type: 'tool_use', name: 'Bash', input: { command: 'git log --oneline\nsecond line' } }] } },
+  { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:02Z', message: { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '심사계는 shop-stg 로 배포합니다.' }, { type: 'tool_use', name: 'Bash', input: { command: 'git log --oneline\nsecond line' } }] } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:03Z', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } },
   { type: 'assistant', sessionId: 's1', timestamp: '2026-12-01T00:00:04Z', isSidechain: true, message: { content: [{ type: 'text', text: '하위 에이전트 글' }] } },
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:05Z', message: { role: 'user', content: '<command-name>/model</command-name>\n<command-args>opus</command-args>' } },
@@ -31,7 +31,7 @@ test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메�
   assert.equal(session, 's1');
   assert.deepEqual(turns.map((t) => [t.role, t.text]), [
     ['user', '배포 브랜치가 뭐야?'],
-    ['agent', '심사계는 aidt-stg 로 배포합니다.'],
+    ['agent', '심사계는 shop-stg 로 배포합니다.'],
     ['tool', 'Bash git log --oneline'],
     ['user', '/model opus'],
     ['user', '작업 중에 보낸 질문'],
@@ -163,11 +163,11 @@ test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면
 
 test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로가 이긴다', (t) => {
   const home = tmpHome(t);
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { '/w/aidt': 'aidt', '/w/aidt/sub': 'sub' }, recall: { budget: 8000, ledger: 'hits', excludeRoles: ['tool'] } }));
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { '/w/shop': 'shop', '/w/shop/sub': 'sub' }, recall: { budget: 8000, ledger: 'hits', excludeRoles: ['tool'] } }));
   const c = loadConfig(home);
-  assert.equal(bankForCwd(c, '/w/aidt/worktrees/x'), 'aidt');
-  assert.equal(bankForCwd(c, '/w/aidt/sub'), 'sub');
-  assert.equal(bankForCwd(c, '/w/aidt-other'), null);
+  assert.equal(bankForCwd(c, '/w/shop/worktrees/x'), 'shop');
+  assert.equal(bankForCwd(c, '/w/shop/sub'), 'sub');
+  assert.equal(bankForCwd(c, '/w/shop-other'), null);
   assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, laterMinWeight: undefined, laterBudget: undefined, recency: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
@@ -224,7 +224,7 @@ test('CLI: 연결 안 된 폴더에서는 훅이 아무것도 하지 않고, 연
   assert.equal(rec.status, 0, rec.stderr);
   const out = JSON.parse(rec.stdout).hookSpecificOutput;
   assert.equal(out.hookEventName, 'UserPromptSubmit');
-  assert.match(out.additionalContext, /aidt-stg/);
+  assert.match(out.additionalContext, /shop-stg/);
   const logs = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual([logs[0].bank, logs[0].budget, logs[0].ledger], ['proj', 2000, 'hits']);
   assert.ok(Number.isInteger(logs[0].cpu_ms));
@@ -246,19 +246,19 @@ test('auto-recall firstPromptOnly: 세션마다 처음 붙인 한 번만 회상�
   const ask = (session) => run(['auto-recall'], JSON.stringify({ prompt: '심사계 배포 브랜치?', cwd: proj, session_id: session }));
   // 일치 없는 첫 프롬프트는 표식을 남기지 않는다: 다음 프롬프트가 첫 회상이 된다
   assert.equal(run(['auto-recall'], JSON.stringify({ prompt: '전혀없는낱말조합', cwd: proj, session_id: 's1' })).stdout, '');
-  assert.match(ask('s1').stdout, /aidt-stg/);
+  assert.match(ask('s1').stdout, /shop-stg/);
   // 두 번째부터는 회상 대신 한 줄 안내만 붙는다
   const again = ask('s1').stdout;
-  assert.doesNotMatch(again, /aidt-stg/);
+  assert.doesNotMatch(again, /shop-stg/);
   assert.match(again, /^<memory reminder>.*bank=proj.*context_recall.*<\/memory reminder>\n$/);
-  assert.match(ask('s2').stdout, /aidt-stg/);
+  assert.match(ask('s2').stdout, /shop-stg/);
   // --session 으로 같은 세션을 이어 받고, 세션이 없으면 매번 회상한다
   assert.match(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--prompt', '심사계 배포 브랜치?']).stdout, /^<memory reminder>/);
   // --no-reminder 는 안내도 붙이지 않고, --every-prompt 는 매번 회상한다
   assert.equal(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--no-reminder', '--prompt', '심사계 배포 브랜치?']).stdout, '');
-  assert.match(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--every-prompt', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
-  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
-  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /aidt-stg/);
+  assert.match(run(['auto-recall', '--bank', 'proj', '--session', 's2', '--every-prompt', '--prompt', '심사계 배포 브랜치?']).stdout, /shop-stg/);
+  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /shop-stg/);
+  assert.match(run(['auto-recall', '--bank', 'proj', '--prompt', '심사계 배포 브랜치?']).stdout, /shop-stg/);
   // 설정 검증
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { firstPromptOnly: 'yes' } }));
   assert.match(ask('s3').stderr, /firstPromptOnly/);
@@ -266,13 +266,13 @@ test('auto-recall firstPromptOnly: 세션마다 처음 붙인 한 번만 회상�
   assert.match(ask('s3').stderr, /reminder/);
   // 기본값: 설정에 없어도 firstPromptOnly·reminder 가 켜져 있다
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' } }));
-  assert.match(ask('s4').stdout, /aidt-stg/);
+  assert.match(ask('s4').stdout, /shop-stg/);
   assert.match(ask('s4').stdout, /^<memory reminder>/);
   // 설정으로 끄기
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { reminder: false } }));
   assert.equal(ask('s4').stdout, '');
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { firstPromptOnly: false } }));
-  assert.match(ask('s4').stdout, /aidt-stg/);
+  assert.match(ask('s4').stdout, /shop-stg/);
 });
 
 test('auto-recall 이후 프롬프트: 이 대화에 없고 아직 붙이지 않은 기억이 강하게 맞을 때만 laterBudget 으로 붙인다', (t) => {

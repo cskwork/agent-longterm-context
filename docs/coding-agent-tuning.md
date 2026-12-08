@@ -1,6 +1,6 @@
 # 코딩 에이전트용 기억: 실측과 개선 과제
 
-2026-12-07. 실무 코딩 세션 기록(Hindsight `aidt` 뱅크 문서 2,654개, 원문 13.5만 사건)으로 Hindsight recall 과 같은 조건에서 비교한 결과다. 원 보고: kimseungdae/agent-longterm-context#1.
+2026-12-07. 실무 코딩 세션 기록(Hindsight 뱅크 문서 2,654개, 원문 13.5만 사건)으로 Hindsight recall 과 같은 조건에서 비교한 결과다. 원 보고: kimseungdae/agent-longterm-context#1.
 
 ## 이 포크가 더한 것
 

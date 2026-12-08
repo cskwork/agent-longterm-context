@@ -139,7 +139,7 @@ node bin/alc.mjs apply   --bank <BANK> --file ops.json        # 또는 --ops - (
 node bin/alc.mjs log     --bank <BANK> --role user --text "..." [--session s1]
 node bin/alc.mjs recall  --bank <BANK> "질의" [--since 2026-12-01] [--depth items|history|raw] [--budget 4000]
 node bin/alc.mjs read    --bank <BANK> <원문 id>... [--around 2]
-node bin/alc.mjs auto-recall --bank <BANK> [--prompt "질문"] [--log] [--budget 4000]   # 훅용. --prompt 가 없으면 표준입력의 훅 JSON
+node bin/alc.mjs auto-recall --bank <BANK> [--prompt "질문"] [--log] [--budget 8000]   # 훅용. --prompt 가 없으면 표준입력의 훅 JSON
 node bin/alc.mjs history --bank <BANK> <id>
 node bin/alc.mjs probe   --bank <BANK> --question "..." [--item 3] [--event 7]
 node bin/alc.mjs diff    --bank <BANK> --from 2026-12-01 [--to 2026-12-04]

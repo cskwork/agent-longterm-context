@@ -143,13 +143,13 @@ claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-pro
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 4000" } ] }
+      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank my-project --log --budget 8000" } ] }
     ]
   }
 }
 ```
 
-사용자가 보내는 글마다 먼저 검색해 원장을 붙이고, `--log` 는 그 글을 저장해 다음 세션에서 찾을 수 있게 한다. 예산 4,000 은 평소 대화의 비용을 낮게 유지하는 값이고, 벤치마크는 16,000 을 썼다. 다른 클라이언트(Codex, Cursor), 범위(scope), 세션 시작 때 상태를 넣는 SessionStart 훅은 [docs/clients.md](docs/clients.md). 0.6.0 부터 훅은 세션마다 첫 프롬프트에서 한 번 크게 회상한다(`recall.firstPromptOnly`, 기본 켬). 그 뒤 프롬프트는 다시 검색하지만, 이 대화에 없는 새 기억이 강하게 맞을 때만(가중치 `laterMinWeight` 10 이상) `laterBudget`(기본 8000)으로 붙이고, 아니면 `context_recall` 을 쓰라는 한 줄 안내만 붙인다. 실제 세션에서 매 메시지 회상보다 약 72% 적게 붙인다. 붙일 때의 정확도는 LongMemEval(92.0% 대 93.8%)과 다중 턴 LoCoMo(92.0% 대 92.0%)에서 매 메시지 회상과 같다. 매 메시지 크게 회상하려면 `<ALC_HOME>/config.json` 에 `"firstPromptOnly": false` 를 넣거나 `--every-prompt` 를 준다. 모든 평가: [bench/session-recall/README.md](bench/session-recall/README.md).
+사용자가 보내는 글마다 먼저 검색해 원장을 붙이고, `--log` 는 그 글을 저장해 다음 세션에서 찾을 수 있게 한다. 첫 프롬프트 예산 기본값은 8,000 이다(0.7.0 전에는 4,000). 4k~32k 를 재 보면 8k 에서 토큰당 이득이 꺾인다. 답 있는 LongMemEval 문항 중 근거가 원장에 전부 실린 비율은 4k→8k 에서 85.7%→94.0%(S), 70.2%→83.4%(M)로 오르고, 그 뒤로는 토큰당 약 4분의 1 속도로 오른다(16k 에서 S 98.1%, M 88.3%). 4k 의 답변 정확도는 88.0~89.2%, 16k 는 92.0~92.6% 였다. 벤치마크는 16,000 을 썼다. 다른 클라이언트(Codex, Cursor), 범위(scope), 세션 시작 때 상태를 넣는 SessionStart 훅은 [docs/clients.md](docs/clients.md). 0.6.0 부터 훅은 세션마다 첫 프롬프트에서 한 번 크게 회상한다(`recall.firstPromptOnly`, 기본 켬). 그 뒤 프롬프트는 다시 검색하지만, 이 대화에 없는 새 기억이 강하게 맞을 때만(가중치 `laterMinWeight` 10 이상) `laterBudget`(기본 8000)으로 붙이고, 아니면 `context_recall` 을 쓰라는 한 줄 안내만 붙인다. 실제 세션에서 매 메시지 회상보다 약 72% 적게 붙인다. 붙일 때의 정확도는 LongMemEval(92.0% 대 93.8%)과 다중 턴 LoCoMo(92.0% 대 92.0%)에서 매 메시지 회상과 같다. 매 메시지 크게 회상하려면 `<ALC_HOME>/config.json` 에 `"firstPromptOnly": false` 를 넣거나 `--every-prompt` 를 준다. 모든 평가: [bench/session-recall/README.md](bench/session-recall/README.md).
 
 CLI 만으로도 쓸 수 있다.
 
@@ -168,7 +168,7 @@ node bin/alc.mjs state  --bank my-project --budget 1500
 ```sh
 node bin/alc.mjs migrate all                       # 계획: Claude Code 기억 파일, Hindsight, 지난 대화 기록
 node bin/alc.mjs migrate claude-memory --apply     # ~/.claude/projects/*/memory/*.md → 상태 항목
-node bin/alc.mjs migrate hindsight --apply --map project:AIDT=aidt   # Hindsight 핵심 페이지 → 추론 상태 항목
+node bin/alc.mjs migrate hindsight --apply --map project:WEB=web   # Hindsight 핵심 페이지 → 추론 상태 항목
 node bin/alc.mjs migrate transcripts --apply       # 사람이 직접 연 Claude Code·Codex 대화 → 원문
 ```
 
