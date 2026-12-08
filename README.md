@@ -281,7 +281,7 @@ Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall respo
 
 ## Roadmap
 
-1. **Session-level ranking, re-tested at 4k** on data not used so far (real coding history from issue #1). On LongMemEval-M it gained only at 4k, which was not the pre-registered metric ([#7](https://github.com/kimseungdae/agent-longterm-context/issues/7)).
+1. **Answer accuracy at the 8k default budget.** At 8k the ledger shows every evidence turn for 94.0% of answerable LongMemEval-S questions, but answer accuracy has not been measured there. Session-level ranking ([#7](https://github.com/kimseungdae/agent-longterm-context/issues/7)) gained only at 4k, which was not the pre-registered metric; it is on hold now that the default is 8k.
 2. **Full 500 questions with Sonnet**, and the full-history baseline with the same answer rules.
 3. **State operations on the benchmark**: measure state + raw search against raw search alone, especially on knowledge-update and temporal questions.
 4. English tool output, and more baselines at the same answer model and memory budget.
