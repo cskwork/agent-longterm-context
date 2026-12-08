@@ -1,4 +1,4 @@
-# agent-longterm-context
+# agent-longterm-context (ALC)
 
 **Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies.**
 
@@ -88,7 +88,7 @@ The M set is about 1.5M tokens per question, more than the context window of the
 | 16k | 82.0% (82/100) | 73.3–88.3 | 50.0% (12/24) | 32.2k | $0.0075 |
 | 32k | 87.0% (87/100) | 79.0–92.2 | 62.5% (15/24) | 53.9k | $0.0139 |
 
-The same 100 questions scored 91/100 on S at 16k. With ten times more history, 7 of the 9 questions lost at 16k are multi-session questions, where one missing session breaks a count. That is the gap session-level ranking (see the roadmap) is meant to close.
+The same 100 questions scored 91/100 on S at 16k. With ten times more history, 7 of the 9 questions lost at 16k are multi-session questions, where one missing session breaks a count. Session-level ranking was built to close this gap; measured on the real ledger it helped less than expected (see below).
 
 ### The three ideas
 
@@ -102,7 +102,7 @@ The same 100 questions scored 91/100 on S at 16k. With ten times more history, 7
 - **The answer rules were written after reading errors on this benchmark**, not on a held-out split. Two later rewordings were tried and dropped because they scored lower. Answers also vary from run to run: when 17 wrong Sonnet answers were simply rerun, 12 came out right. Treat differences under 2 points as noise. Three full 500-question runs of the final configuration scored 92.6%, 90.8% and 92.0%, with small ledger changes between them; between two of those runs, 339 questions got the same ledger and 16 of them still changed verdict.
 - **The judge is Claude Sonnet 5.5** with the official LongMemEval judge prompts. The paper used GPT-4o. Each question was run once.
 - **Lexical search misses different wording.** For 6 of the 470 answerable S questions the answer session shares no search word with the question ("siblings" versus "my brother"). The same happens when the question names a category and the history names only its members. The model can search again with other words, but there is no semantic search.
-- **Longer histories need a larger budget**, as the M row shows. In an offline experiment (118 M questions, a simplified model of the ledger), adding session-level BM25 to the session ranking raised evidence completeness from 87.3% to 93.2% at 8k and from 94.1% to 97.5% at 16k. It needs a schema change and is next on the roadmap.
+- **Longer histories need a larger budget**, as the M row shows. An offline experiment (118 M questions, a simplified model of the ledger) suggested that adding session-level BM25 to the session ranking would raise evidence completeness from 87.3% to 93.2% at 8k. Implemented on the current ledger (no schema change) and measured on all 470 answerable M questions, it did not reach its pre-registered target: 83.4% → 84.9% at 8k (p = 0.12) and 88.3% → 89.1% at 16k. At 4k it rose from 70.2% to 73.2% (p = 0.024), but 4k was not the pre-registered metric. It is not shipped ([#7](https://github.com/kimseungdae/agent-longterm-context/issues/7)).
 - **Token budgets are character-based estimates.** For this data the real token count was about 1.4 times the estimate, and the Claude Code CLI adds about 10k tokens of its own to every call, the baselines included.
 - **Other systems publish their own numbers.** Hindsight, for example, reports 83.6–91.4% depending on the answer model in its technical report (arXiv 2512.12818) and 94.6% on its public page. Those runs used different answer and judge models, so they are not directly comparable with the tables above.
 - This benchmark exercises raw-history recall only. The state operations are not used in it.
@@ -279,7 +279,7 @@ Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall respo
 
 ## Roadmap
 
-1. **Session-level ranking** for long histories (offline experiment on M: +5.9 points of evidence completeness at 8k).
+1. **Session-level ranking, re-tested at 4k** on data not used so far (real coding history from issue #1). On LongMemEval-M it gained only at 4k, which was not the pre-registered metric ([#7](https://github.com/kimseungdae/agent-longterm-context/issues/7)).
 2. **Full 500 questions with Sonnet**, and the full-history baseline with the same answer rules.
 3. **State operations on the benchmark**: measure state + raw search against raw search alone, especially on knowledge-update and temporal questions.
 4. English tool output, and more baselines at the same answer model and memory budget.

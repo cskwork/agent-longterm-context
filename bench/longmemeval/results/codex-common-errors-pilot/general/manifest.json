@@ -1,0 +1,18 @@
+{
+  "mode": "auto",
+  "guide": true,
+  "auto_budget": 16000,
+  "model": "gpt-6.2-sol",
+  "judge_model": "gpt-6.2-sol",
+  "effort": "low",
+  "judge_effort": "low",
+  "session_id_schemes": {
+    "baseline": "anonymous-v1",
+    "candidate": "anonymous-v1"
+  },
+  "judge_citations": "neutral-alias-v1",
+  "data_sha256": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442",
+  "reader_sha256": "cd8e6629e5be0fda07d0ffb771b9384a0dd702f9b24a62f9ada024d6546e1448",
+  "candidate_reader_sha256": "21350f335d7aaab48cf141c65ca86e7fa5a5f9f6aaa6822765c6f85fbe78d1b8",
+  "judge_sha256": "05316500d1f753895622e26762b14dba3c7434ca7c235f8c2c363bf68d4f4121"
+}

@@ -52,6 +52,31 @@ node bench/longmemeval/chart.mjs      # redraws chart.svg from results/
 
 Results are appended to `results.jsonl`, one line per question. Rerunning the same command retries only the questions that are missing. `--seed` changes the sample (default 1), `--judge-model` the judge, and `--concurrency` the number of questions in flight (default 3).
 
+### Comparing anonymized session IDs against the published S500 run
+
+The published auto-mode runs used the dataset's session names. These can identify evidence sessions (`answer_`) and abstention cases (`_abs`). The runner now stores a neutral per-question alias such as `S000001` for each distinct session, including distractors. The initial ledger and follow-up tools see the same aliases. Gold session labels remain available to the retrieval evaluator.
+
+For a paired comparison with `results/s500-ledger-guide-rerun-haiku-5-5.jsonl` (460/500 correct), run the same 500 questions with the same reader, judge, guide and 16k budget. Use a separate output directory. Each new answer records `session_id_scheme: anonymous-v1`.
+
+```sh
+node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/s500-ledger-guide-anonymous-v1-haiku-5-5 --mode auto --auto-budget 16000 --guide --n 500 --model claude-haiku-5-5 --judge-model claude-sonnet-5-5
+```
+
+### Paired Codex evaluation
+
+`codex-paired.mjs` independently generates and judges two answers for each question: one with dataset session names and one with neutral aliases. Both use the same Codex model, reasoning effort, 16k ledger, answer instructions and two optional memory tools (`context_recall` and `context_read`). Each answer and judgment runs in a fresh, ephemeral CLI session. The judge receives the official question-specific rubric, reference answer and candidate answer. Original session IDs cited in a candidate answer are converted to the same aliases the anonymous reader sees. Stored hypotheses retain the reader's original text.
+
+```sh
+node bench/longmemeval/codex-paired.mjs --data longmemeval_s_cleaned.json --out runs/codex-paired-s500-sol-low --model gpt-6.2-sol --effort low --n 500 --concurrency 12
+node bench/longmemeval/codex-paired-report.mjs runs/codex-paired-s500-sol-low
+```
+
+This requires an authenticated Codex CLI supporting `exec --ephemeral --ignore-user-config`. On Windows, `ALC_BENCH_CODEX_BIN` can point to the native executable. Rerunning the first command in the same output directory resumes unanswered questions and pending judgments. The report verifies both arms against the published S500 question IDs, questions and gold answers. It reports paired changes and the exact two-sided McNemar test after all 500 pairs are complete.
+
+On 2026-12-07, Codex CLI 0.174.0 completed all 500 pairs. Accuracy was **470/500 (94.0%) with dataset IDs** and **468/500 (93.6%) with aliases**. Five judgments changed from wrong to right and seven from right to wrong (exact paired p = 0.7744). Error rates were 6.0% and 6.4%. Changing the header length also changed which turns fit in the initial ledger for 106 questions. [Dataset-ID results](results/codex-s500-sol-low/raw/results.jsonl) · [Alias results](results/codex-s500-sol-low/anonymous/results.jsonl) · [Run settings](results/codex-s500-sol-low/manifest.json)
+
+For a reader-instruction experiment, pass `--compare-guide <text-file>` and a new `--out`. Both readers then receive anonymous session IDs. The `baseline` arm uses the original prompt and the `candidate` arm appends the text file. `--ids` selects the same questions for both arms. The [common-error review](../../docs/codex-common-errors.ko.md) records the selected questions, instructions and paired results for two exploratory runs.
+
 ## Published runs
 
 All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples smaller than 500 are the seed-1 stratified sample.

@@ -2,6 +2,14 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [Unreleased]
+
+### Added
+
+- **Recall diagnostics** ([#11](https://github.com/kimseungdae/agent-longterm-context/pull/11)): `context_recall` returns `data.diagnostics` (seed hits, sessions shown and omitted, truncated turns, tokens used, budget). The text the model sees is unchanged.
+- **Paired retrieval comparison**: `retrieval.mjs --out` writes one line per question (evidence complete, latest-answer-session complete, tokens, recall time), and [retrieval-compare.mjs](bench/longmemeval/retrieval-compare.mjs) compares two such files with an exact McNemar test per budget and question type.
+- **Session ID anonymization runs** in `bench/longmemeval/` (Codex paired evaluation, 500 questions) with a common-error analysis: [docs/accuracy-review.ko.md](docs/accuracy-review.ko.md), [docs/codex-common-errors.ko.md](docs/codex-common-errors.ko.md).
+
 ## [0.6.2] — 2026-12-08
 
 ### Changed

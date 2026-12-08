@@ -85,6 +85,25 @@ claude -p "context_state 를 불러 보라" \
 
 훅 명령은 Claude Code 를 띄운 환경 변수를 물려받는다. `ALC_HOME` 을 따로 쓴다면 MCP 서버와 같은 값을 쓰도록 맞춘다(다르면 서로 다른 저장소를 본다).
 
+### Stop 훅 (대화 기록 가져오기, 코딩 에이전트용)
+
+`--log` 는 사용자 글만 남긴다. 코딩 작업에서는 에이전트가 찾아낸 원인·결정·결과가 더 자주 다시 필요하다. Stop 훅에서 `import-transcript` 를 부르면 응답이 끝날 때마다 대화 기록 파일의 새 줄을 읽어 사용자·에이전트 발화와 도구 호출 한 줄 요약(`Bash git status` 처럼)을 넣는다. 도구 결과·추론·하위 에이전트 대화는 넣지 않는다. 같은 원문(세션·시각·역할·본문이 모두 같음)은 두 번 넣지 않으므로 훅이 겹쳐 돌거나 처음부터 다시 읽어도 안전하다.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" auto-recall --bank <BANK> --budget 4000" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "node \"<REPO>/bin/alc.mjs\" import-transcript --bank <BANK>" } ] }
+    ]
+  }
+}
+```
+
+이때 `auto-recall` 에는 `--log` 를 빼야 한다(사용자 글이 두 세션 이름으로 두 번 남는다). 지난 기록 파일을 한꺼번에 넣으려면 `alc import-transcript --bank <BANK> --file <경로>` 를 파일마다 부른다.
+
 ### skill (선택)
 
 [skills/agent-longterm-context/SKILL.md](../skills/agent-longterm-context/SKILL.md) 를 `.claude/skills/agent-longterm-context/SKILL.md` 로 복사하면 언제 어떤 도구를 부를지 규칙이 함께 실린다.
@@ -101,6 +120,8 @@ args = ["<REPO>/src/mcp.mjs", "--bank", "<BANK>"]
 ```
 
 형식은 Codex 문서에서 확인할 것. 세션 시작 주입 훅이 없다면 AGENTS.md 에 "세션 시작 때 context_state 를 부른다"는 규칙을 적어 둔다.
+
+Codex 훅(`~/.codex/hooks.json`)도 같은 명령을 쓴다. UserPromptSubmit 은 JSON 출력으로 맥락을 붙이므로 `auto-recall ... --hook-json` 을, Stop 에는 `import-transcript --bank <BANK>` 를 건다. Codex 는 바뀐 훅을 처음 실행할 때 신뢰 여부를 묻는다.
 
 ## Cursor
 

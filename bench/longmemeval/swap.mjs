@@ -27,8 +27,9 @@ import { parseArgs } from 'node:util';
 import zlib from 'node:zlib';
 import { Store } from '../../src/store.mjs';
 import { renderRecall } from '../../src/tools.mjs';
-import { elements, haystackRows, lmeDate, questionIndex } from './data.mjs';
+import { elements, haystackRows, lmeDate, questionIndex, SESSION_ID_SCHEME } from './data.mjs';
 import { judgePrompt } from './judge.mjs';
+import { completedQuestions } from './results.mjs';
 import { sample } from './sample.mjs';
 
 // LongMemEval dates are wall-clock times stored as UTC (see run.mjs).
@@ -52,6 +53,7 @@ const { values: opt } = parseArgs({
   },
 });
 if (!opt.data || !opt.reference || !opt.memory || !opt.name || !opt.out) throw new Error('--data, --reference, --memory, --name and --out are required');
+const sessionIdScheme = opt.memory === 'alc' ? SESSION_ID_SCHEME : 'published-context';
 
 // AMB LongMemEvalDataset.build_rag_prompt, copied verbatim
 // (github.com/vectorize-io/agent-memory-benchmark, src/memory_bench/dataset/longmemeval.py).
@@ -192,6 +194,7 @@ async function runOne(q) {
     question_type: q.question_type,
     abstention: q.question_id.endsWith('_abs'),
     memory: opt.name,
+    session_id_scheme: sessionIdScheme,
     model: opt.model,
     judge_model: opt['judge-model'],
     question: q.question,
@@ -213,7 +216,7 @@ const picked = new Set(opt.ids ? opt.ids.split(',') : sample(index, Number(opt.n
 for (const id of picked) if (!index.some((q) => q.question_id === id)) throw new Error(`no question ${id}`);
 fs.mkdirSync(CLEAN_CWD, { recursive: true });
 const resultsFile = path.join(opt.out, 'results.jsonl');
-const done = new Set(fs.existsSync(resultsFile) ? fs.readFileSync(resultsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).question_id) : []);
+const done = completedQuestions(resultsFile, { memory: opt.name, session_id_scheme: sessionIdScheme });
 const todoCount = [...picked].filter((id) => !done.has(id)).length;
 console.log(`${picked.size} picked, ${picked.size - todoCount} already done, ${todoCount} to run (memory=${opt.name}, model=${opt.model}, judge=${opt['judge-model']})`);
 

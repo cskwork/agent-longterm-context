@@ -23,8 +23,9 @@ import { Store } from '../../src/store.mjs';
 import { bankFile } from '../../src/paths.mjs';
 import { renderRecall } from '../../src/tools.mjs';
 import { estimateTokens } from '../../src/tokens.mjs';
-import { elements, haystackRows, lmeDate, questionIndex } from './data.mjs';
+import { elements, haystackRows, lmeDate, questionIndex, SESSION_ID_SCHEME } from './data.mjs';
 import { judgePrompt } from './judge.mjs';
+import { completedQuestions } from './results.mjs';
 import { sample } from './sample.mjs';
 
 // LongMemEval dates are wall-clock times stored as UTC. Display them in UTC so labels match the dataset (src/clock.mjs).
@@ -55,6 +56,7 @@ const { values: opt } = parseArgs({
 });
 if (!opt.data || !opt.out) throw new Error('--data and --out are required');
 if (!['auto', 'alc', 'full', 'later'].includes(opt.mode)) throw new Error(`--mode must be auto, alc, full or later: ${opt.mode}`);
+const sessionIdScheme = opt.mode === 'full' ? 'transcript-ordinal' : SESSION_ID_SCHEME;
 
 function ingest(q, home) {
   fs.rmSync(home, { recursive: true, force: true });
@@ -199,6 +201,7 @@ async function runOne(q) {
     question_type: q.question_type,
     abstention: q.question_id.endsWith('_abs'),
     mode: opt.mode,
+    session_id_scheme: sessionIdScheme,
     guide: opt.guide,
     effort: opt.effort ?? null,
     auto_budget: opt.mode === 'auto' ? Number(opt['auto-budget']) : opt.mode === 'later' ? Number(opt['later-budget']) : null,
@@ -232,7 +235,7 @@ if (opt.ids) for (const id of opt.ids.split(',')) if (!index.some((q) => q.quest
 const picked = new Set((opt.ids ? opt.ids.split(',') : sample(index, Number(opt.n), Number(opt.seed)).map((q) => q.question_id)));
 fs.mkdirSync(CLEAN_CWD, { recursive: true });
 const resultsFile = path.join(opt.out, 'results.jsonl');
-const done = new Set(fs.existsSync(resultsFile) ? fs.readFileSync(resultsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).question_id) : []);
+const done = completedQuestions(resultsFile, { mode: opt.mode, session_id_scheme: sessionIdScheme });
 const todoCount = [...picked].filter((id) => !done.has(id)).length;
 console.log(`${picked.size} picked, ${picked.size - todoCount} already done, ${todoCount} to run (mode=${opt.mode}, model=${opt.model}, guide=${opt.guide}, effort=${opt.effort ?? 'default'})`);
 
