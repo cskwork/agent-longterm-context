@@ -12,6 +12,7 @@ For each question:
    - `--mode alc`. Nothing is attached. The model has the same two tools and must search by itself.
    - `--mode full`. Every session is put in the prompt (the long-context baseline). With `longmemeval_oracle.json`, which holds only the answer sessions, this mode measures the reading ceiling.
 3. **Answer rules (`--guide`).** Six rules for answering from memory are appended to the system prompt. The same text is used in every mode, and it is the "answering from memory" section of [the skill](../../skills/agent-longterm-context/SKILL.md).
+   `--multi` adds one more rule (not part of any published run yet): when a session was left out or the ledger does not show what the question asks about, call `context_recall` once more with 3 to 5 keyword sets in `queries`, the sessions already seen in `skip_sessions`, and a budget of 8000 ([#13](https://github.com/kimseungdae/agent-longterm-context/issues/13)).
 4. **Limits.** `--max-turns 12` and `--max-budget-usd 0.5` per question. If either is hit, the question is scored **wrong** without asking the judge. This did not happen in any published run of the final configuration.
 5. **Judge.** The official LongMemEval yes/no prompts, copied verbatim into [judge.mjs](judge.mjs). Only the judge model differs from the paper, which used GPT-4o.
 

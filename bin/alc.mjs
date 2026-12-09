@@ -27,7 +27,8 @@ const HELP = `alc — agent-longterm-context CLI
   apply (--ops '<JSON 배열>' | --file ops.json | --ops -)   상태 연산 적용 (- 는 표준입력)
         [--event-role user --event-text "근거 발언"]
   log --role <user|agent|tool|system|note> --text <글|-> [--session s]
-  recall <질의> [--since t] [--until t] [--status active|all] [--depth items|history|raw] [--limit n] [--budget n]
+  recall <질의> [--also 낱말묶음]... [--skip 세션]... [--since t] [--until t] [--status active|all] [--depth items|history|raw] [--limit n] [--budget n]
+        --also 는 같은 것을 다르게 부르는 낱말 묶음(여러 번 가능). 질의와 묶음마다 따로 찾아 순위를 합친다. --skip 은 이미 본 세션을 뺀다.
   read <원문 id>... [--around n] [--budget n]        원문 전문과 같은 세션의 앞뒤 발화
   auto-recall [--prompt 글] [--log] [--budget n]     자동 회상: 질문 문장으로 검색한 결과를 출력한다(첫 프롬프트 예산 기본 8000).
         --prompt 가 없으면 표준입력의 훅 JSON({"prompt": ...})을 읽는다(Claude Code UserPromptSubmit 훅).
@@ -78,7 +79,7 @@ const SPECS = {
   state: { branch: { type: 'string' }, at: { type: 'string' }, budget: { type: 'string' } },
   apply: { ops: { type: 'string' }, file: { type: 'string' }, 'event-role': { type: 'string' }, 'event-text': { type: 'string' }, 'event-session': { type: 'string' } },
   log: { role: { type: 'string' }, text: { type: 'string' }, session: { type: 'string' } },
-  recall: { since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
+  recall: { also: { type: 'string', multiple: true }, skip: { type: 'string', multiple: true }, since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
   'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' } },
@@ -135,7 +136,7 @@ function toolArgs(cmd, v, pos) {
       return ['context_log', clean({ bank: v.bank, role: v.role, text: v.text === '-' ? readStdin() : v.text, session: v.session })];
     case 'recall':
       if (pos.length === 0) throw new AlcError('INVALID_INPUT', 'recall: 질의를 줄 것');
-      return ['context_recall', clean({ bank: v.bank, query: pos.join(' '), since: v.since, until: v.until, status: v.status, depth: v.depth, limit: int('limit', v.limit), budget: int('budget', v.budget) })];
+      return ['context_recall', clean({ bank: v.bank, query: pos.join(' '), queries: v.also, skip_sessions: v.skip, since: v.since, until: v.until, status: v.status, depth: v.depth, limit: int('limit', v.limit), budget: int('budget', v.budget) })];
     case 'read':
       if (pos.length === 0) throw new AlcError('INVALID_INPUT', 'read: 원문 id 를 하나 이상 줄 것');
       return ['context_read', clean({ bank: v.bank, ids: pos.map((x) => int('id', x)), around: int('around', v.around), budget: int('budget', v.budget) })];

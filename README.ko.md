@@ -225,7 +225,7 @@ node bin/alc.mjs migrate transcripts --apply       # 사람이 직접 연 Claude
 
 | 도구 | 하는 일 |
 |---|---|
-| `context_recall` | 상태 항목·probe·원문 순위 검색. 원문은 원장으로 돌려준다. 시간 범위, 예산 |
+| `context_recall` | 상태 항목·probe·원문 순위 검색. 원문은 원장으로 돌려준다. 시간 범위, 예산. `queries` 로 에이전트가 고른 낱말 묶음(동의어·상위어·관련 고유명사)을 더하고, `skip_sessions` 로 이미 본 세션을 뺀다 |
 | `context_read` | 원문 전문과 같은 세션의 앞뒤 발화 |
 | `context_log` | 원문만 남기기 |
 | `context_state` | 현재(또는 `at` 시점) 이해 상태를 토큰 예산 안에서 |

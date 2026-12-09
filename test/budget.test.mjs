@@ -68,3 +68,18 @@ test('context_recall diagnostics(#9): 글은 그대로 두고 표시·미표시 
   assert.equal(d.budget, 500);
   assert.doesNotMatch(r.text, /diagnostics|seedHits/);
 });
+
+test('context_recall queries·skip_sessions: 묶음으로 넓히고 본 세션을 빼며, 뺀 수는 diagnostics 에도 담는다', (t) => {
+  const ctx = toolCtx(t);
+  runTool('context_log', { role: 'user', text: 'I adopted a puppy named Biscuit', session: 'a' }, ctx);
+  runTool('context_log', { role: 'user', text: 'The vet said my dog needs a dental cleaning', session: 'b' }, ctx);
+  const one = runTool('context_recall', { query: 'puppy' }, ctx);
+  assert.doesNotMatch(one.text, /dental/);
+  assert.equal(one.data.diagnostics.skippedSessions, 0);
+  const r = runTool('context_recall', { query: 'puppy', queries: ['dog vet'], skip_sessions: ['a'] }, ctx);
+  assert.match(r.text, /▶ ev#2 user: The vet said my dog/);
+  assert.doesNotMatch(r.text, /Biscuit/);
+  assert.match(r.text, /이미 본 세션 1개는 뺐다/);
+  assert.equal(r.data.diagnostics.skippedSessions, 1);
+  assert.throws(() => runTool('context_recall', { query: 'puppy', queries: Array(7).fill('dog') }, ctx), /최대 6개/);
+});

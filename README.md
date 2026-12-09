@@ -221,7 +221,7 @@ Only the resolution that is needed gets loaded: item summary → change history 
 
 | Tool | What it does |
 |---|---|
-| `context_recall` | Ranked search over items, probes, and raw events. Raw events come back as a ledger, with time range and budget |
+| `context_recall` | Ranked search over items, probes, and raw events. Raw events come back as a ledger, with time range and budget. `queries` adds keyword sets the agent chooses (synonyms, broader terms, related names); `skip_sessions` leaves out sessions already seen |
 | `context_read` | Full text of raw events plus the neighbouring turns of the same session |
 | `context_log` | Records a raw event only |
 | `context_state` | Current (or `at` a past time) understanding state, within a token budget |

@@ -47,6 +47,10 @@ export const TEMPLATE_MIN_REPEATS = 3;
 export const TEMPLATE_MIN_TOKENS = 3;
 const TEMPLATE_MAX_LINES = 60;
 const TEMPLATE_CANDIDATES = 200;
+/** recall 의 queries(낱말 묶음) 최대 개수 */
+export const MAX_QUERY_SETS = 6;
+/** recall 의 skipSessions 최대 개수 */
+export const MAX_SKIP_SESSIONS = 50;
 const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 /** 틀 비교용 낱말: 소문자, 숫자가 든 낱말은 모두 '#'(시각·id 가 달라도 같은 틀). end 는 줄 안에서 그 낱말이 끝나는 위치 @param {string} line */
@@ -1011,14 +1015,28 @@ export class Store {
 
   /**
    * 상태 항목·probe·원문을 어휘로 검색한다.
+   * excludeRoles: 원문 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
+   * queries: 같은 것을 다르게 부르는 낱말 묶음(동의어·상위어·관련 고유명사). query 와 묶음마다 따로 찾아 원문 순위를 RRF 로 합친다.
+   *   어휘 검색은 낱말이 다르면 못 찾는다. 무슨 낱말로 바꿔 볼지는 질문을 이해한 호출자(에이전트)가 안다.
+   * skipSessions: 이미 본 세션. 결과에서 빼고 그 자리에 다른 세션을 싣는다.
    * recency: 세션 선택에서 최근 세션을 앞세운다. 점수 = 1/(60+첫 적중 순위) × (1 + weight × 0.5^(경과 일/halfLifeDays)).
    *   예산에 다 못 싣는 경우 오래된 세션 대신 최근 세션이 실린다(바뀐 규칙의 새 버전이 빠지는 것을 줄인다).
-   * @param {{query: string, since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}}} o
+   * @param {{query: string, queries?: string[], skipSessions?: string[], since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}, passages?: boolean}} o
    */
-  recall({ query, since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false }) {
+  recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
-    const terms = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
-    if (terms.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
+    // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
+    // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
+    const own = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
+    if (own.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
+    if (!Array.isArray(queries) || queries.length > MAX_QUERY_SETS || queries.some((q) => typeof q !== 'string' || q.trim() === '')) {
+      throw new AlcError('INVALID_INPUT', `queries 는 빈 글이 아닌 문자열 ${MAX_QUERY_SETS}개 이하여야 함`);
+    }
+    if (!Array.isArray(skipSessions) || skipSessions.length > MAX_SKIP_SESSIONS || skipSessions.some((x) => typeof x !== 'string' || x === '')) {
+      throw new AlcError('INVALID_INPUT', `skipSessions 는 세션 이름 ${MAX_SKIP_SESSIONS}개 이하여야 함`);
+    }
+    // 항목·probe 검색과 원장 강조에는 묶음의 낱말도 쓴다(query 의 낱말이 앞)
+    const terms = interleave([own, ...queries.map((q) => rankTerms(q))], MAX_SEARCH_TERMS);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
     if (s && u && s > u) throw new AlcError('INVALID_INPUT', `since(${s}) 가 until(${u}) 보다 늦음`);
@@ -1049,8 +1067,34 @@ export class Store {
     // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
     // passages: 패시지 색인으로 찾는다(도구 줄은 색인에 없음). 원장 'focus' 가 쓴다.
-    const res = passages ? this.searchPassages({ query, since, until, limit: SESSION_POOL }) : this.search({ query, since, until, limit: SESSION_POOL, excludeRoles });
-    const found = res.events.map((e, rank) => ({ ...e, rank }));
+    // 뺄 세션은 순위를 매기기 전에 거른다(뒤에서 거르면 그 세션들이 후보를 다 차지했을 때 남는 것이 없다)
+    const skip = new Set(skipSessions);
+    const skippedSeen = new Set();
+    const find = (/** @type {string} */ q) => {
+      const r = passages ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip }) : this.search({ query: q, since, until, limit: SESSION_POOL, excludeRoles, skipSessions: skip });
+      for (const x of r.skipped) skippedSeen.add(x);
+      return r;
+    };
+    const res = find(query);
+    let ranked = res.events;
+    let searchTerms = res.terms;
+    let termWeights = /** @type {any} */ (res).termWeights;
+    if (queries.length) {
+      // 묶음을 한 질의로 이어 붙이지 않는다: 흔한 낱말이 많은 묶음이 드문 낱말 하나짜리 묶음을 밀어낸다. 순위만 합친다.
+      const all = [res, ...queries.map(find)];
+      const key = (/** @type {any} */ e) => e.passageId ?? e.id;
+      const byKey = new Map();
+      for (const r of all) for (const e of r.events) if (!byKey.has(key(e))) byKey.set(key(e), e);
+      // 점수가 같으면 먼저 넣은 쪽(query, 앞 묶음)이 앞선다(정렬이 안정적이라 넣은 순서가 남는다)
+      ranked = [...rrf(all.map((r) => r.events.map(key)))].sort((a, b) => b[1] - a[1]).map(([k]) => byKey.get(k));
+      searchTerms = interleave(all.map((r) => r.terms), MAX_SEARCH_TERMS);
+      if (passages) {
+        termWeights = new Map();
+        for (const r of all) for (const [t, w] of /** @type {any} */ (r).termWeights) termWeights.set(t, Math.max(w, termWeights.get(t) ?? 0));
+      }
+    }
+    const skipped = skippedSeen.size;
+    const found = ranked.slice(0, SESSION_POOL).map((e, rank) => ({ ...e, rank }));
     let sessions = passages ? this.#groupPassageSessions(found, s, u) : this.#groupSessions(found, s, u);
     if (recency) {
       const { halfLifeDays: h, weight: w } = recency;
@@ -1065,7 +1109,8 @@ export class Store {
     }
     // 관련도 신호: 상위 원문이 질문의 드문 낱말 가중치를 얼마나 덮는지(0~1). 자동 회상에서 약한 일치를 거르는 데 쓴다.
     // bestWeight = 상위 20건 중 가장 많이 덮은 원문의 드문 낱말 가중치 합(흔한 낱말만 걸리면 낮다)
-    const top = found.slice(0, 20);
+    // 묶음(queries)의 원문은 다른 질의의 덮음이라 섞지 않는다: query 자신의 결과로만 잰다
+    const top = res.events.slice(0, 20);
     const signal = {
       coverage: top.length ? Math.max(...top.map((e) => e.coverage)) : 0,
       bestWeight: top.length ? Math.max(...top.map((e) => e.coverage * res.queryWeight)) : 0,
@@ -1073,7 +1118,7 @@ export class Store {
     };
 
     const events = passages ? [...new Map(found.map((e) => [e.id, e])).values()] : found;
-    return { bank: this.bank, query, terms, since: s, until: u, items: itemRows, probes, events: events.slice(0, limit), sessions, signal, searchTerms: res.terms, termWeights: /** @type {any} */ (res).termWeights };
+    return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, events: events.slice(0, limit), sessions, skipped, signal, searchTerms, termWeights };
   }
 
   /**
@@ -1120,14 +1165,16 @@ export class Store {
    * 두 bm25 목록과 희소성(실제 df 로 계산한 IDF) 가중 커버리지 목록을 RRF 로 합친다. 결과는 패시지 단위(같은 원문의 여러 조각이 따로 걸릴 수 있음).
    * @param {{query: string, since?: string, until?: string, limit?: number}} o
    */
-  searchPassages({ query, since, until, limit = 20 }) {
+  searchPassages({ query, since, until, limit = 20, skipSessions = new Set() }) {
     const terms = passageTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
     /** @type {Map<string, number>} */
     const termWeights = new Map();
-    const none = { terms, events: [], queryWeight: 0, termWeights };
+    /** @type {Set<string>} */
+    const skipped = new Set();
+    const none = { terms, events: [], queryWeight: 0, termWeights, skipped };
     if (terms.length === 0) return none;
     const POOL = 500;
     const total = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
@@ -1165,12 +1212,13 @@ export class Store {
       .sort((a, b) => b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
       .map(([id]) => byId.get(id))
       .filter((p) => (s === null || p.ts >= s) && (u === null || p.ts <= u))
+      .filter((p) => !skipSessions.has(p.session) || (skipped.add(p.session), false))
       .slice(0, limit)
       .map((p) => ({
         id: p.event_id, passageId: p.id, ts: p.ts, role: p.role, session: p.session, text: p.text, passageText: p.text, start_pos: p.start_pos, end_pos: p.end_pos,
         coverage: queryWeight > 0 ? weightOf.get(p.id) / queryWeight : 0,
       }));
-    return { terms, events, queryWeight, termWeights };
+    return { terms, events, queryWeight, termWeights, skipped };
   }
 
   /**
@@ -1216,16 +1264,18 @@ export class Store {
    * excludeRoles: 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
    * @param {{query: string, since?: string, until?: string, limit?: number, excludeRoles?: string[]}} o
    */
-  search({ query, since, until, limit = 20, excludeRoles = [] }) {
+  search({ query, since, until, limit = 20, excludeRoles = [], skipSessions = new Set() }) {
     for (const r of excludeRoles) if (!ROLES.includes(r) || r === 'user') throw new AlcError('INVALID_INPUT', `excludeRoles 에는 ${ROLES.filter((x) => x !== 'user').join('|')} 만 쓸 수 있음: ${r}`);
     const skip = new Set(excludeRoles);
+    /** @type {Set<string>} */
+    const skipped = new Set();
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 15초 초과).
     // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다. 평가 질문은 최대 17개라 영향이 없다.
     const terms = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
-    if (terms.length === 0) return { terms, events: [], queryWeight: 0 };
+    if (terms.length === 0) return { terms, events: [], queryWeight: 0, skipped };
     const POOL = Math.max(limit * 5, 200);
     // 후보: 영어·숫자 낱말은 낱말 색인(bm25 순), 한글 낱말은 trigram/LIKE
     // 역할·기간 조건은 후보를 모은 뒤 건다. 상한 전에 거는 부분 질의(rowid IN ...)는 13.5만 건 뱅크에서 회상 CPU 를 0.2초 → 5~7초로 늘리고
@@ -1244,7 +1294,7 @@ export class Store {
       hangulIds.set(t, list);
       for (const id of list) ids.add(id);
     }
-    if (ids.size === 0) return { terms, events: [], queryWeight: 0 };
+    if (ids.size === 0) return { terms, events: [], queryWeight: 0, skipped };
 
     const bmRank = new Map(bm.map((id, r) => [id, r]));
     const fetched = new Map(
@@ -1252,7 +1302,8 @@ export class Store {
     );
     const rows = [...ids]
       .map((id) => fetched.get(id))
-      .filter((e) => !skip.has(e.role) && !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u));
+      .filter((e) => !skip.has(e.role) && !isMachinePrompt(e.text) && (s === null || e.ts >= s) && (u === null || e.ts <= u))
+      .filter((e) => !skipSessions.has(e.session) || (skipped.add(e.session), false));
 
     // 커버리지: 후보가 포함한 검색어의 희소성(IDF) 합. 한글·영어 낱말을 같은 기준으로 센다.
     // 영어는 낱말 색인(어간 일치)으로, 한글은 부분 문자열(조사 무관)로 포함 여부를 본다.
@@ -1302,7 +1353,7 @@ export class Store {
       .sort((a, b) => b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
       .slice(0, limit)
       .map(([id]) => byId.get(id));
-    return { terms, events: out, queryWeight };
+    return { terms, events: out, queryWeight, skipped };
   }
 
   /** 뱅크 요약 수치 */
@@ -1316,6 +1367,18 @@ export class Store {
       probes: n('SELECT COUNT(*) AS n FROM probes'),
     };
   }
+}
+
+/**
+ * 여러 낱말 목록을 하나로(중복 제외, max 개까지). 다 들어가면 목록 순서 그대로, 넘치면 번갈아 하나씩 뽑는다(앞 목록만으로 상한이 차서 뒤 목록의 낱말이 통째로 빠지지 않게).
+ * @param {string[][]} lists @param {number} max
+ */
+function interleave(lists, max) {
+  const all = [...new Set(lists.flat())];
+  if (all.length <= max) return all;
+  const out = new Set();
+  for (let i = 0; out.size < max && lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length && out.size < max) out.add(l[i]);
+  return [...out];
 }
 
 const STATUS_RANK = { active: 0, merged: 1, superseded: 2, rejected: 3 };

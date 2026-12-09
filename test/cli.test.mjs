@@ -128,6 +128,13 @@ test('auto-recall: 훅 JSON 의 질문으로 검색해 출력하고, --log 면 �
   const again = alc(home, ['recall', '--bank', 'h', 'smoker']);
   assert.match(again.out, /세션 s · 일치 1건/);
   assert.match(again.out, /- ev#3 user: It cost 250 dollars/, '검색어에 안 걸려도 같은 세션의 사용자 발화는 실린다');
+  // --also 는 다른 낱말 묶음으로 넓히고, --skip 은 이미 본 세션을 뺀다
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'user', '--session', 'bbq', '--text', 'The brisket took twelve hours on the grill']).code, 0);
+  const also = alc(home, ['recall', '--bank', 'h', 'smoker', '--also', 'brisket grill', '--skip', 's']);
+  assert.equal(also.code, 0, also.err);
+  assert.match(also.out, /세션 bbq · 일치 1건/);
+  assert.match(also.out, /이미 본 세션 1개는 뺐다/);
+  assert.doesNotMatch(also.out, /250 dollars/);
   const badSession = alc(home, ['auto-recall', '--bank', 'h'], JSON.stringify({ prompt: 'smoker', session_id: 7 }));
   assert.notEqual(badSession.code, 0);
   assert.match(badSession.err, /session_id 가 문자열이 아님/);

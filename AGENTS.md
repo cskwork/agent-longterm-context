@@ -91,7 +91,7 @@
 | `context_state` | 현재(또는 `at` 시점) 이해 상태. 확정 → 미해결 질문 → 추론 → 열린 분기 → 답 못 찾은 probe 순, 토큰 예산 안 | `bank?` `branch?` `at?` `budget?`(기본 1500) |
 | `context_apply` | 상태 연산 여러 개를 원자 적용 | `ops[]`(1~50), `event?{role,text}` |
 | `context_log` | 원문만 남기기(상태 불변) | `role` `text` `session?` |
-| `context_recall` | 상태 항목·probe·원문 순위 검색. 원문은 원장(걸린 세션의 사용자 발화 전부 + 에이전트 발화는 걸린 대목, 날짜순)으로 돌려준다 | `query` `since?` `until?` `status?` `depth?` `limit?` `budget?` |
+| `context_recall` | 상태 항목·probe·원문 순위 검색. 원문은 원장(걸린 세션의 사용자 발화 전부 + 에이전트 발화는 걸린 대목, 날짜순)으로 돌려준다 | `query` `queries?` `skip_sessions?` `since?` `until?` `status?` `depth?` `limit?` `budget?` |
 | `context_read` | recall 이 보여 준 원문의 전문 + 같은 세션 앞뒤 발화 | `ids` `around?` `budget?` |
 | `context_history` | 한 항목의 모든 버전·연산·관계·출처 | `id` |
 | `context_probe` | 답하지 못한 질문 등록 / 답 위치 연결 | `question` `note?` `items?` `events?` 또는 `id`+연결 |
@@ -119,7 +119,7 @@
 3. **확정과 추론을 구분한다**: 사용자가 직접 말하거나 확인한 것만 `confirmed`. 에이전트가 짐작한 의도·선호는 `inferred`.
 4. **사용자가 추론을 확인하면** `CONFIRM`, 부정하면 `REJECT`(이유 필수). 지우지 않는다.
 5. **내용이 바뀌면** 새로 ADD 하지 말고 기존 항목을 `UPDATE` 한다(이력이 이어진다). 대체된 항목 id 로 UPDATE 하면 오류가 현재 버전 id 를 알려 준다.
-6. **상태만으로 답할 수 없으면** `context_recall`. 질문 문장을 그대로 넣어도 된다(bm25 순위). 발췌가 잘렸거나 앞뒤 맥락이 필요하면 `context_read` 로 펼친다. 개수를 세거나 여러 세션을 합쳐야 하면 낱말을 바꿔 다시 찾아 빠진 것이 없는지 확인한다.
+6. **상태만으로 답할 수 없으면** `context_recall`. 질문 문장을 그대로 넣어도 된다(bm25 순위). 발췌가 잘렸거나 앞뒤 맥락이 필요하면 `context_read` 로 펼친다. 개수를 세거나 여러 세션을 합쳐야 하면 낱말을 바꿔 다시 찾아 빠진 것이 없는지 확인한다. 다시 찾을 때는 `queries` 에 다른 낱말 묶음(동의어·상위어·관련 고유명사) 3~5개를 한 번에 주고, 이미 본 세션은 `skip_sessions` 로 뺀다(빼지 않으면 같은 세션이 다시 나온다).
 7. **상태로 답하지 못했거나 틀렸던 질문**은 `context_probe` 로 남기고, 답이 있던 항목·원문 id 를 `items`/`events` 로 연결한다. 끝내 못 찾았으면 연결 없이 남긴다(상태에 "답 못 찾은 probe"로 보인다).
 8. **저장하지 않는 것**: 인사, 잡담, 일회성 정보, 비밀번호·토큰 같은 비밀.
 9. **기억으로 답할 때**는 [skills/agent-longterm-context/SKILL.md](skills/agent-longterm-context/SKILL.md) 의 "기억으로 답할 때" 규칙을 따른다. 요점: 하나의 답을 단정한다, 기록에 없는 것은 0 이 아니라 "기록에 없음"이다, 세는 질문은 사례를 날짜와 함께 나열한 뒤 계산한다, 상대 날짜는 그 세션 날짜가 기준이다, 바뀐 값은 가장 최근 세션이 현재 값이다.

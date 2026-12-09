@@ -5,7 +5,7 @@ import { bankForCwd, loadConfig } from './config.mjs';
 import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
-import { CERTAINTIES, KINDS, LIMITS, MAIN, RELS, ROLES, Store } from './store.mjs';
+import { CERTAINTIES, KINDS, LIMITS, MAIN, MAX_QUERY_SETS, MAX_SKIP_SESSIONS, RELS, ROLES, Store } from './store.mjs';
 import { compose, checkBudget, estimateTokens, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 import { packFocus, packLedger } from './ledger.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
@@ -207,6 +207,7 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
       sessions: r.sessions.length,
       shownSessions: packed?.shown ?? 0,
       omittedSessions: packed?.omitted ?? (depth === 'raw' ? 0 : r.sessions.length),
+      skippedSessions: r.skipped,
       truncatedTurns: [...text.matchAll(/\[\d+자 중 일부\]/g)].length,
       usedTokens: estimateTokens(text),
       budget: limit,
@@ -215,6 +216,8 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   const header = [`# 회상: ${JSON.stringify(r.query)} (bank=${r.bank}, 검색어 ${r.terms.join(' ')}${r.since ? `, since ${r.since}` : ''}${r.until ? `, until ${r.until}` : ''})`];
   const found = r.items.length + r.probes.length + r.events.length;
   if (found === 0) header.push('', '(일치 없음. 다른 낱말로 다시 찾거나, 끝내 못 찾으면 context_probe 로 질문을 남길 것)');
+  const skipNote = depth === 'raw' && r.skipped > 0 ? `이미 본 세션 ${r.skipped}개는 뺐다(skip_sessions).` : null;
+  if (skipNote && r.sessions.length === 0) header.push('', skipNote);
   const probeLines = r.probes.flatMap((p) => [
     `- p#${p.id} 질문: ${preview(p.question, 200)}${p.note ? ` / 메모: ${preview(p.note, 160)}` : ''}`,
     ...p.items.map((it) => `  → #${it.id} [${it.kind}·${it.status}${it.heads.length ? `→${it.heads.map((h) => `#${h}`).join(',')}` : ''}] ${flat(it.subject)}: ${preview(it.body, 160)}`),
@@ -257,11 +260,11 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   const title = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 사용자 발화는 원문 그대로, 그 밖은 전체 상위권의 사용자 외 최상위 발화 하나(상한 적용)와 짧은 답은 전문, 나머지는 걸린 대목. 펼치기: context_read)';
   const focusTitle = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 긴 원문은 걸린 대목만, 사용자 적중 뒤 에이전트 답을 함께. 도구 줄은 없음. 펼치기: context_read)';
   const prefix = [head.text, '', ledger === 'focus' ? focusTitle : title].join('\n');
-  const room = limit - estimateTokens(prefix) - 2;
+  const room = limit - estimateTokens(prefix) - 2 - (skipNote ? estimateTokens(skipNote) + 1 : 0);
   const packed = ledger === 'focus'
     ? packFocus({ sessions: r.sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now() })
     : packLedger({ sessions: r.sessions, terms: r.terms, budget: room, now: store.now(), mode: ledger });
-  return view([prefix, ...packed.lines].join('\n'), packed);
+  return view([prefix, ...packed.lines, ...(skipNote ? [skipNote] : [])].join('\n'), packed);
 }
 
 /** @param {ReturnType<Store['read']>} evs @param {number} limit */
@@ -390,12 +393,14 @@ export const TOOLS = [
     title: '회상 검색',
     readOnly: true,
     description:
-      '현재 상태만으로 답할 수 없을 때 부른다(FIND). 상태 항목(과거 버전 포함)·probe·원문을 어휘로 검색해 출처 id 와 함께 돌려준다. 한국어 조사가 붙은 낱말도 찾는다. 질문 문장을 그대로 넣어도 된다(흔한 낱말은 빼고, 드문 낱말에 가중치를 두는 bm25 순위, 영어 어간 처리). 의미(임베딩) 검색은 아니므로 못 찾으면 다른 낱말로 다시 시도한다. 원문은 세션별로 묶어 날짜순으로 보여 준다: 사용자 발화는 그 세션 것을 원문 그대로 전부, 그 밖의 발화는 검색에 걸린 대목만. 세션마다 날짜와 "며칠 전"이 붙고, 예산에 못 실은 세션은 끝에 적힌다(budget 을 늘리거나 since/until 로 좁혀 다시 부를 것). 잘린 발화는 context_read 로 펼친다. depth: items(항목 요약만) < history(+변경 이력) < raw(+원문, 기본).',
+      '현재 상태만으로 답할 수 없을 때 부른다(FIND). 상태 항목(과거 버전 포함)·probe·원문을 어휘로 검색해 출처 id 와 함께 돌려준다. 한국어 조사가 붙은 낱말도 찾는다. 질문 문장을 그대로 넣어도 된다(흔한 낱말은 빼고, 드문 낱말에 가중치를 두는 bm25 순위, 영어 어간 처리). 의미(임베딩) 검색은 아니므로 못 찾으면 다른 낱말로 다시 시도한다: queries 에 동의어·상위어·관련 고유명사 묶음 3~5개를 한 번에 주고, 이미 본 세션은 skip_sessions 로 뺀다. 원문은 세션별로 묶어 날짜순으로 보여 준다: 사용자 발화는 그 세션 것을 원문 그대로 전부, 그 밖의 발화는 검색에 걸린 대목만. 세션마다 날짜와 "며칠 전"이 붙고, 예산에 못 실은 세션은 끝에 적힌다(budget 을 늘리거나 since/until 로 좁혀 다시 부를 것). 잘린 발화는 context_read 로 펼친다. depth: items(항목 요약만) < history(+변경 이력) < raw(+원문, 기본).',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['query'],
       properties: {
         bank,
         query: { type: 'string', minLength: 1, maxLength: 500 },
+        queries: { type: 'array', maxItems: MAX_QUERY_SETS, items: { type: 'string', minLength: 1, maxLength: 200 }, description: '같은 것을 다르게 부르는 낱말 묶음(동의어·상위어·관련 고유명사). query 와 묶음마다 따로 찾아 순위를 합친다. 첫 결과에 답이 없으면 3~5개를 한 번에 준다. 예: ["강아지 반려견", "동물병원 수의사", "보리"]' },
+        skip_sessions: { type: 'array', maxItems: MAX_SKIP_SESSIONS, items: { type: 'string', minLength: 1, maxLength: LIMITS.session }, description: '이미 본 세션 이름(원장 머리줄의 "세션 …"). 결과에서 빼고 그 자리에 다른 세션을 싣는다' },
         since: time('이 시각 이후'),
         until: time('이 시각 이전'),
         status: { type: 'string', enum: ['active', 'all'], description: 'all(기본) = 대체·기각된 과거 버전도 표시, active = 현재 항목만' },
@@ -407,7 +412,7 @@ export const TOOLS = [
     run(a, ctx) {
       const store = ctx.store(a.bank);
       const d = ctx.config.recall;
-      const r = store.recall({ query: a.query, since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8, excludeRoles: d.excludeRoles, recency: d.recency, passages: d.ledger === 'focus' });
+      const r = store.recall({ query: a.query, queries: a.queries ?? [], skipSessions: a.skip_sessions ?? [], since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8, excludeRoles: d.excludeRoles, recency: d.recency, passages: d.ledger === 'focus' });
       const v = recallView(r, a.depth ?? 'raw', checkBudget(a.budget ?? d.budget ?? DEFAULT_RECALL_BUDGET), store, { ledger: d.ledger });
       return { data: { ...r, diagnostics: v.diagnostics }, text: v.text };
     },

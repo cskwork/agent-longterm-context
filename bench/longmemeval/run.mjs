@@ -51,12 +51,14 @@ const { values: opt } = parseArgs({
     'later-min-weight': { type: 'string', default: '10' },
     'later-budget': { type: 'string', default: '2000' },
     guide: { type: 'boolean', default: false },
+    multi: { type: 'boolean', default: false },
     effort: { type: 'string' },
   },
 });
 if (!opt.data || !opt.out) throw new Error('--data and --out are required');
 if (!['auto', 'alc', 'full', 'later'].includes(opt.mode)) throw new Error(`--mode must be auto, alc, full or later: ${opt.mode}`);
 const sessionIdScheme = opt.mode === 'full' ? 'transcript-ordinal' : SESSION_ID_SCHEME;
+if (opt.multi && (!opt.guide || opt.mode === 'full')) throw new Error('--multi adds a rule to --guide about a memory tool: use it with --guide and --mode auto or alc');
 
 function ingest(q, home) {
   fs.rmSync(home, { recursive: true, force: true });
@@ -136,7 +138,10 @@ How to answer:
 - For questions that count, add up or compare, first list every instance across all sessions with its date, then compute. Count each distinct thing once. Include things the user mentioned only in passing, and give a single number.
 - For time questions, compute from the session dates. A relative expression inside a session ("last month", "two weeks ago") is relative to that session's date, not to today.
 - When a fact changed over time, the most recent session is the current truth.`;
-const guide = () => (opt.guide ? GUIDE : '');
+// --multi: the keyword-set rule (queries / skip_sessions of context_recall). Off by default so earlier runs stay reproducible.
+const MULTI = `
+- When a matching session was left out, or the ledger does not show the thing the question asks about, call context_recall once more: put 3 to 5 keyword sets that name the same thing differently (synonyms, broader terms, related names) in "queries", the session names you have already seen in "skip_sessions", and a "budget" of 8000. Without "skip_sessions" the same sessions come back and the ones left out stay out. Do not search one word at a time.`;
+const guide = () => (opt.guide ? GUIDE : '') + (opt.multi ? MULTI : '');
 
 const ALC_SYSTEM = (date) => `You are a personal assistant with long-term memory of your past chat sessions with the user.
 Your memory is available ONLY through the context_recall tool (lexical search over raw past messages; each hit shows its id, date and session) and context_read (expand hits by id to the full message plus neighbouring turns).
@@ -216,6 +221,7 @@ async function runOne(q) {
     mode: opt.mode,
     session_id_scheme: sessionIdScheme,
     guide: opt.guide,
+    multi: opt.multi,
     effort: opt.effort ?? null,
     auto_budget: opt.mode === 'auto' ? Number(opt['auto-budget']) : opt.mode === 'later' ? Number(opt['later-budget']) : null,
     later_min_weight: opt.mode === 'later' ? Number(opt['later-min-weight']) : undefined,
@@ -252,7 +258,7 @@ fs.mkdirSync(CLEAN_CWD, { recursive: true });
 const resultsFile = path.join(opt.out, 'results.jsonl');
 const done = completedQuestions(resultsFile, { mode: opt.mode, session_id_scheme: sessionIdScheme });
 const todoCount = [...picked].filter((id) => !done.has(id)).length;
-console.log(`${picked.size} picked, ${picked.size - todoCount} already done, ${todoCount} to run (mode=${opt.mode}, model=${opt.model}, guide=${opt.guide}, effort=${opt.effort ?? 'default'})`);
+console.log(`${picked.size} picked, ${picked.size - todoCount} already done, ${todoCount} to run (mode=${opt.mode}, model=${opt.model}, guide=${opt.guide}, multi=${opt.multi}, effort=${opt.effort ?? 'default'})`);
 
 function* todoQuestions() {
   if (todoCount === 0) return;

@@ -19,7 +19,7 @@ description: 장기 맥락 저장소(agent-longterm-context MCP) 사용 규칙. 
 | 내용이 바뀜·정정 | `context_apply` UPDATE | 새 버전이 생기고 이전 버전은 superseded |
 | 대안을 따로 검토 | BRANCH → (분기 안에서 ADD/UPDATE) → MERGE 또는 REJECT branch | |
 | 원인·의존 관계 | LINK (`causes`, `depends_on`, `supports`, `contradicts`, `related`) | |
-| 상태만으로 답할 수 없음 | `context_recall` | 질문 문장 그대로 가능. 못 찾으면 낱말을 바꿔 다시 |
+| 상태만으로 답할 수 없음 | `context_recall` | 질문 문장 그대로 가능. 못 찾으면 `queries` 에 다른 낱말 묶음을 넣어 다시 |
 | 발췌가 잘림·앞뒤 맥락 필요 | `context_read` | 원문 id 로 전문과 앞뒤 발화 |
 | 왜 바뀌었나, 전엔 뭐였나 | `context_history` | |
 | 지난주 이후 무엇이 바뀌었나 | `context_diff` | |
@@ -44,3 +44,4 @@ description: 장기 맥락 저장소(agent-longterm-context MCP) 사용 규칙. 
 - 시간 질문은 세션 날짜로 계산한다. 세션 안의 상대 표현("지난달", "2주 전")은 오늘이 아니라 그 세션 날짜가 기준이다.
 - 값이 바뀐 사실은 가장 최근 세션이 현재 값이다.
 - 필요한 대목이 잘렸거나(`[N자 중 일부]`) 미표시 묶음이 있으면 사용자에게 묻지 말고 `context_read`·`context_recall` 을 바로 부른다.
+- 미표시 묶음이 있거나 질문이 가리키는 대상이 결과에 안 보이면 `context_recall` 을 한 번 더 부른다. 같은 것을 다르게 부르는 낱말 묶음(동의어·상위어·관련 고유명사) 3~5개를 `queries` 에, 이미 본 세션 이름을 `skip_sessions` 에, `budget` 은 8000 으로 넣는다. `skip_sessions` 없이 다시 부르면 같은 세션이 다시 나오고 빠졌던 세션은 계속 빠진다. 낱말 하나씩 여러 번 부르지 않는다.

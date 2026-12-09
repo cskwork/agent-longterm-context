@@ -241,3 +241,86 @@ test('recall excludeRoles·hits 원장: 도구 줄을 후보에서 빼고, 걸�
   assert.match(hits, /응 고마워/);
   assert.doesNotMatch(hits, /무관한 첫 질문|다음 작업은 내일/);
 });
+
+const dogBank = (t) => {
+  const s = memStore(t, () => '2026-12-07T00:00:00.000Z');
+  const ts = (d) => `2026-12-0${d}T00:00:00Z`;
+  s.importEvents([
+    { role: 'user', text: 'I adopted a puppy named Biscuit last week', ts: ts(1), session: 'a' },
+    { role: 'user', text: 'The vet said my dog needs a dental cleaning', ts: ts(2), session: 'b' },
+    { role: 'user', text: 'Unrelated note about taxes', ts: ts(3), session: 'c' },
+    { role: 'user', text: 'My puppy and the older dog get along now', ts: ts(4), session: 'd' },
+  ]);
+  return s;
+};
+
+test('recall queries: 낱말이 다른 묶음으로 찾은 세션을 합치고, 여러 묶음에 걸린 원문이 앞선다', (t) => {
+  const s = dogBank(t);
+  const one = s.recall({ query: 'puppy', limit: 30 });
+  assert.deepEqual(one.sessions.map((g) => g.session).sort(), ['a', 'd']);
+  assert.deepEqual(s.recall({ query: 'puppy', limit: 30, queries: [] }), one);
+
+  const r = s.recall({ query: 'puppy', limit: 30, queries: ['dog vet', 'canine'] });
+  assert.deepEqual(r.sessions.map((g) => g.session).sort(), ['a', 'b', 'd']);
+  assert.equal(r.sessions[0].session, 'd');
+  assert.deepEqual(r.terms, ['puppy', 'dog', 'vet', 'canine']);
+  assert.deepEqual(r.events.map((e) => e.rank), [0, 1, 2]);
+  const text = renderRecall(r, 'raw', 4000, s);
+  assert.match(text, /▶ ev#\d+ user: The vet said my dog/);
+  assert.match(text, /▶ ev#\d+ user: I adopted a puppy/);
+  assert.doesNotMatch(text, /taxes/);
+});
+
+test('recall queries: 한글 묶음, 낱말 없는 묶음은 건너뛰고, 잘못된 입력은 거절한다', (t) => {
+  const s = memStore(t, () => '2026-12-07T00:00:00.000Z');
+  s.importEvents([
+    { role: 'user', text: '강아지 이름을 보리로 지었어', ts: '2026-12-01T00:00:00Z', session: 'a' },
+    { role: 'user', text: '반려견 등록은 동물병원에서 했어', ts: '2026-12-02T00:00:00Z', session: 'b' },
+  ]);
+  assert.deepEqual(s.recall({ query: '강아지' }).sessions.map((g) => g.session), ['a']);
+  assert.deepEqual(s.recall({ query: '강아지', queries: ['반려견 병원', 'the'] }).sessions.map((g) => g.session).sort(), ['a', 'b']);
+  assert.throws(() => s.recall({ query: '강아지', queries: 'x' }), /queries/);
+  assert.throws(() => s.recall({ query: '강아지', queries: [''] }), /queries/);
+  assert.throws(() => s.recall({ query: '강아지', queries: Array(7).fill('반려견') }), /queries/);
+  assert.throws(() => s.recall({ query: '강아지', skipSessions: Array(51).fill('a') }), /skipSessions/);
+});
+
+test('recall skipSessions: 이미 본 세션은 빼고, 뺀 수를 원장 끝에 적는다', (t) => {
+  const s = dogBank(t);
+  const r = s.recall({ query: 'puppy', limit: 30, queries: ['dog'], skipSessions: ['a', 'd', 'zzz'] });
+  assert.deepEqual(r.sessions.map((g) => g.session), ['b']);
+  assert.ok(r.events.every((e) => e.session === 'b'));
+  assert.equal(r.skipped, 2);
+  const text = renderRecall(r, 'raw', 4000, s);
+  assert.match(text, /이미 본 세션 2개는 뺐다/);
+  assert.doesNotMatch(text, /Biscuit/);
+  assert.ok(estimateTokens(text) <= 4000);
+
+  const none = s.recall({ query: 'puppy', skipSessions: ['a', 'd'] });
+  assert.equal(none.sessions.length, 0);
+  assert.match(renderRecall(none, 'raw', 4000, s), /이미 본 세션 2개는 뺐다/);
+  assert.doesNotMatch(renderRecall(s.recall({ query: 'puppy' }), 'raw', 4000, s), /이미 본 세션/);
+});
+
+test('recall skipSessions: 뺀 세션이 후보를 다 차지해도 다른 세션이 나온다', (t) => {
+  const s = memStore(t, () => '2026-12-07T00:00:00.000Z');
+  const ts = '2026-12-01T00:00:00Z';
+  const rows = [];
+  for (const k of [0, 1, 2]) for (let i = 0; i < 180; i++) rows.push({ role: 'user', text: `deploy step ${k} ${i}`, ts, session: `long${k}` });
+  rows.push({ role: 'user', text: 'one more deploy note', ts: '2026-12-02T00:00:00Z', session: 'other' });
+  s.importEvents(rows);
+  const r = s.recall({ query: 'deploy', limit: 30, skipSessions: ['long0', 'long1', 'long2'] });
+  assert.deepEqual(r.sessions.map((g) => g.session), ['other']);
+  assert.equal(r.skipped, 3);
+});
+
+test('recall queries: 검색어가 상한을 넘어도 각 묶음의 낱말이 강조에 남고, 패시지 원장도 묶음을 쓴다', (t) => {
+  const s = dogBank(t);
+  const long = Array.from({ length: 31 }, (_, i) => `word${i}`).join(' ');
+  const r = s.recall({ query: `puppy ${long}`, queries: ['dog vet'] });
+  assert.ok(r.terms.includes('dog') && r.terms.includes('vet'), r.terms.join(' '));
+  assert.ok(r.terms.length <= 32);
+  const p = s.recall({ query: 'puppy', queries: ['dog vet'], passages: true, skipSessions: ['a'] });
+  assert.deepEqual(p.sessions.map((g) => g.session).sort(), ['b', 'd']);
+  assert.match(renderRecall(p, 'raw', 4000, s, { ledger: 'focus' }), /The vet said my dog/);
+});

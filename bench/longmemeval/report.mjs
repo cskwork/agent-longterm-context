@@ -30,7 +30,7 @@ const rows = files.map((f) => {
   const score = (sel) => pct(sel.filter((r) => r.correct).length, sel.length);
   const has = (key) => rs.some((r) => r[key] !== undefined);
   return {
-    name: `${rs[0].mode}${rs[0].auto_budget ? ` ${rs[0].auto_budget / 1000}k` : ''}${rs[0].guide ? ' + guide' : ''} / ${rs[0].model}`,
+    name: `${rs[0].mode}${rs[0].auto_budget ? ` ${rs[0].auto_budget / 1000}k` : ''}${rs[0].guide ? ' + guide' : ''}${rs[0].multi ? ' + multi' : ''} / ${rs[0].model}`,
     n: rs.length,
     ci: wilson(rs.filter((r) => r.correct).length, rs.length),
     overall: score(rs),
