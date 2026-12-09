@@ -17,6 +17,7 @@ import path from 'node:path';
 import { AlcError } from './errors.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 import { projectKey, sessionKind } from './project.mjs';
+import { extractErrorSignature, sanitizeText } from './sanitize.mjs';
 import { LIMITS } from './store.mjs';
 
 /** 도구 실행 요약에서 대상(명령·경로 등)을 보여 주는 글자 수 */
@@ -363,10 +364,12 @@ function writeCursor(f, v) {
   fs.renameSync(tmp, f);
 }
 
-/** 세션 도구 호출에서 수정 파일 경로와 핵심 명령(테스트·빌드·마이그레이션 등)을 추출한다 @param {any[]} recs @param {'claude'|'codex'} fmt */
+/** 세션 도구 호출에서 수정 파일 경로, 핵심 명령, 실패 에러 시그니처를 추출한다 @param {any[]} recs @param {'claude'|'codex'} fmt */
 export function extractArtifacts(recs, fmt) {
   const files = new Set();
   const commands = new Set();
+  const errors = new Set();
+  const toolNames = new Map();
   const trivialCmd = /^(?:ls|pwd|echo|cat|head|tail|git\s+(?:status|diff|log|branch))\b/i;
   const pushCmd = (c) => {
     const first = String(c ?? '').trim().split('\n')[0].trim();
@@ -377,7 +380,9 @@ export function extractArtifacts(recs, fmt) {
     if (!r || r.isSidechain === true || r.isMeta === true) continue;
     if (fmt === 'claude' && r.type === 'assistant' && Array.isArray(r.message?.content)) {
       for (const b of r.message.content) {
-        if (b?.type !== 'tool_use' || !b.input || typeof b.input !== 'object') continue;
+        if (b?.type !== 'tool_use') continue;
+        if (typeof b.id === 'string' && typeof b.name === 'string') toolNames.set(b.id, b.name);
+        if (!b.input || typeof b.input !== 'object') continue;
         if (/^(?:Edit|Write|MultiEdit|NotebookEdit)$/.test(b.name)) {
           const fp = b.input.file_path ?? b.input.path;
           if (typeof fp === 'string' && fp.trim()) files.add(fp.trim());
@@ -385,8 +390,20 @@ export function extractArtifacts(recs, fmt) {
           pushCmd(b.input.command);
         }
       }
+    } else if (fmt === 'claude' && r.type === 'user' && Array.isArray(r.message?.content)) {
+      for (const b of r.message.content) {
+        if (b?.type !== 'tool_result') continue;
+        const isErr = b.is_error === true || r.toolUseResult?.is_error === true;
+        if (!isErr) continue;
+        const name = toolNames.get(b.tool_use_id) ?? '';
+        if (name === 'AskUserQuestion' || name === 'ExitPlanMode') continue;
+        const res = textOf(b.content, ['text']) || (typeof r.toolUseResult?.stderr === 'string' ? r.toolUseResult.stderr : '');
+        const sig = extractErrorSignature(res, name);
+        if (sig) errors.add(sig);
+      }
     } else if (fmt === 'codex' && r.type === 'response_item' && r.payload) {
       const p = r.payload;
+      if (typeof p.call_id === 'string' && typeof p.name === 'string') toolNames.set(p.call_id, p.name);
       if (p.type === 'custom_tool_call' && p.name === 'exec' && typeof p.input === 'string') {
         for (const m of p.input.matchAll(/\*\*\* (?:Update|Add|Delete) File: ([^\n\\"]+)/g)) files.add(m[1].trim());
         for (const m of p.input.matchAll(/\bcmd\s*:\s*"((?:[^"\\]|\\.)*)"/g)) pushCmd(m[1]);
@@ -394,10 +411,16 @@ export function extractArtifacts(recs, fmt) {
         let inp = p.type === 'function_call' ? p.arguments : p.input;
         if (typeof inp === 'string') { try { inp = JSON.parse(inp); } catch { /* ignore */ } }
         if (inp && typeof inp === 'object' && typeof (inp.cmd ?? inp.command) === 'string') pushCmd(inp.cmd ?? inp.command);
+      } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
+        const outStr = typeof p.output === 'string' ? p.output : textOf(p.output, ['text', 'output_text']);
+        if (/Process exited with code [1-9]\d*|Command exited with code [1-9]\d*|Exit code:\s*[1-9]\d*/i.test(outStr)) {
+          const sig = extractErrorSignature(outStr, toolNames.get(p.call_id) ?? 'exec');
+          if (sig) errors.add(sig);
+        }
       }
     }
   }
-  return { files: [...files].slice(0, 50), commands: [...commands].slice(0, 30) };
+  return { files: [...files].slice(0, 50), commands: [...commands].slice(0, 30), errors: [...errors].slice(0, 15) };
 }
 
 /**
@@ -443,7 +466,7 @@ export function importTranscript(store, { home, file, format, sessionId, cwd, au
       bad++;
       continue;
     }
-    if (logged && t.role === 'user' && (logged.has(t.text.trim()) || logged.has(t.text.slice(0, LOGGED_PROMPT_CHARS).trim()))) {
+    if (logged && t.role === 'user' && (logged.has(t.text.trim()) || logged.has(sanitizeText(t.text).trim()) || logged.has(t.text.slice(0, LOGGED_PROMPT_CHARS).trim()) || logged.has(sanitizeText(t.text.slice(0, LOGGED_PROMPT_CHARS)).trim()))) {
       alreadyLogged++;
       continue;
     }
@@ -461,7 +484,7 @@ export function importTranscript(store, { home, file, format, sessionId, cwd, au
   const artifacts = extractArtifacts(all, fmt);
   if (session && project && lastTs) {
     // 종류는 기계 프롬프트를 걸러 내기 전의 첫 글로 정한다(걸러 낸 뒤에는 작업자 지시문이 사라진다)
-    store.noteSession({ session, project, kind: sessionKind(whole.firstUser ?? fresh.firstUser ?? undefined), lastTs, cwd: effCwd ?? null, files: artifacts.files, commands: artifacts.commands });
+    store.noteSession({ session, project, kind: sessionKind(whole.firstUser ?? fresh.firstUser ?? undefined), lastTs, cwd: effCwd ?? null, files: artifacts.files, commands: artifacts.commands, errors: artifacts.errors });
   }
   // 대화 압축 요약(role=note)이 새로 들어오면 이 세션의 회상 마커를 초기화해 압축 뒤 핵심 결정을 다시 붙일 수 있게 한다
   if (session && fresh.turns.some((t) => t.role === 'note')) {
