@@ -146,7 +146,7 @@ https://github.com/cskwork/agent-longterm-context 를 clone 하고 AGENTS.md 의
 }
 ```
 
-- **일상 코딩 기본 모델**: Codex CLI 에서는 `gpt-6-luna` (`model_reasoning_effort = "medium"`)를 권장합니다(`focus @6k` 88.0%, `multi-session` 84.6%). Claude Code 가 주력 환경이면 `claude-haiku-5-5` 를 기본 모델로 권장합니다(`focus @6k` 86.0%, 응답 중앙값 4.2~4.4초, `temporal-reasoning` 92.9%).
+- **일상 코딩 기본 모델**: Codex CLI 에서는 벤치마크 실측 기준인 `gpt-6-luna` (`model_reasoning_effort = "low"`)를 권장합니다(`focus @6k` 88.0%, `multi-session` 84.6%). Claude Code 가 주력 환경이면 `claude-haiku-5-5` (CLI 기본 effort)를 기본 모델로 권장합니다(`focus @6k` 86.0%, 응답 중앙값 4.2~4.4초, `temporal-reasoning` 92.9%).
 - **수동 승격**: 대규모 아키텍처 설계나 고난도 버그 분석일 때만 `gpt-6.2-sol` 또는 `claude-opus-5-5`(필요 시 `session @16k`)로 올립니다.
 
 ### 직접 설치할 때

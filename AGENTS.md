@@ -65,7 +65,7 @@
    ```toml
    # 일상 코딩 권장 모델 (대규모 아키텍처·고난도 버그만 gpt-6.2-sol 로 수동 승격)
    model = "gpt-6-luna"
-   model_reasoning_effort = "medium"
+   model_reasoning_effort = "low"
 
    [mcp_servers.agent-longterm-context]
    command = "node"

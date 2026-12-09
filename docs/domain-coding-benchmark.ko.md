@@ -107,7 +107,7 @@
 
 - **원장 및 예산**: 코딩 작업은 **`focus` + `budget: 8000`**을 권장합니다. 470문항 기준 `@8k` 증거 완전성(90.2%)이 안정적이며, Claude Code의 `maxChars: 9500` 제한이 작동하는 `4k~6k` 구간에서도 `v0.8.0`의 4단계 축소가 성능을 방어합니다. 토큰 절감이 최우선이면 `budget: 6000`으로 낮춰도 Haiku 5.5(86.0%)·`gpt-6-luna`(88.0%) 모두 실사용에 무리가 없습니다.
 - **모델 선택 가이드**:
-  - **저비용·반복 코딩·빠른 스팟 E2E**: `gpt-6-luna` (`low`~`medium`) 또는 `claude-haiku-5-5` (시간 추론·다중 세션 안정성은 Haiku 5.5가 우세: `temporal-reasoning` 92.9% vs `gpt-6-luna` 57~71%).
+  - **저비용·반복 코딩·빠른 스팟 E2E**: `gpt-6-luna` (`low`, 벤치마크 실측 기준) 또는 `claude-haiku-5-5` (CLI 기본 effort; 시간 추론·다중 세션 안정성은 Haiku 5.5가 우세: `temporal-reasoning` 92.9% vs `gpt-6-luna` 57~71%).
   - **복잡한 백엔드·다중 세션 종합·공식 500문항 검증**: `gpt-6.2-sol` (`low`~`high`, 공식 S500 93.6~94.0%) 또는 `claude-haiku-5-5` + `claude-sonnet-5-5` 채점(공식 S500 92.0~92.6%).
   - **설계·난해한 디버깅·UI/프론트·문서**: `claude-opus-5-5` (`medium`) 또는 `gemini-4-neon-medium`.
 - **의도적 비채택 (가벼움 유지)**: 벡터 DB·임베딩(`sqlite-vec` 등)과 RTK의 100여 종 CLI 전용 파서는 설치 복잡도·지연·유지보수 비용 대비 이득이 작아 배제했습니다.

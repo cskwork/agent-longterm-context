@@ -146,7 +146,7 @@ Copy [examples/config.json](examples/config.json) to `~/.agent-longterm-context/
 }
 ```
 
-- **Default daily coding model**: `gpt-6-luna` (`model_reasoning_effort = "medium"`) on Codex CLI (best under tight coding budgets and multi-session synthesis: `focus @6k` 88.0%, `multi-session` 84.6%), or `claude-haiku-5-5` if Claude Code is your primary environment (`focus @6k` 86.0%, p50 4.2–4.4 s, `temporal-reasoning` 92.9%).
+- **Default daily coding model**: `gpt-6-luna` (`model_reasoning_effort = "low"`, the measured benchmark setting) on Codex CLI (`focus @6k` 88.0%, `multi-session` 84.6%), or `claude-haiku-5-5` (Claude CLI default effort) if Claude Code is your primary environment (`focus @6k` 86.0%, p50 4.2–4.4 s, `temporal-reasoning` 92.9%).
 - **Manual escalation**: switch to `gpt-6.2-sol` or `claude-opus-5-5` (and `session @16k` if needed) only for large architectural design or difficult bugs.
 
 ### Install it yourself

@@ -110,12 +110,12 @@ claude -p "context_state 를 불러 보라" \
 
 ## Codex CLI
 
-`~/.codex/config.toml` 예 ([examples/codex-config.toml](../examples/codex-config.toml)). 일상 코딩 기본 모델은 `gpt-6-luna` (`model_reasoning_effort = "medium"`)를 권장하며, 대규모 아키텍처 설계나 고난도 버그만 `gpt-6.2-sol` 로 수동 승격한다.
+`~/.codex/config.toml` 예 ([examples/codex-config.toml](../examples/codex-config.toml)). 일상 코딩 기본 모델은 벤치마크 실측 기준인 `gpt-6-luna` (`model_reasoning_effort = "low"`)를 권장하며, 대규모 아키텍처 설계나 고난도 버그만 `gpt-6.2-sol` 로 수동 승격한다.
 
 ```toml
 # 일상 코딩 권장 모델
 model = "gpt-6-luna"
-model_reasoning_effort = "medium"
+model_reasoning_effort = "low"
 
 [mcp_servers.agent-longterm-context]
 command = "node"
