@@ -2,8 +2,8 @@
 //
 // {
 //   "banks":  { "/abs/project/path": "my-project" },   // 작업 폴더 → 뱅크. 하위 폴더(워크트리 포함)도 같은 뱅크. 가장 긴 경로가 이긴다.
-//   "recall": { "budget": 8000, "ledger": "hits", "excludeRoles": ["tool"], "minWeight": 10 }  // 자동 회상·context_recall 기본값
-//   ledger: session(세션의 사용자 발화 전부) | hits(걸린 발화와 앞뒤) | focus(스키마 3 패시지 검색 + 걸린 대목·에이전트 답. 도구 줄은 색인에 없어 excludeRoles 와 무관)
+//   "recall": { "ledger": "focus", "budget": 8000, "laterBudget": 8000, "maxChars": 9500, "projectScope": "prefer", "injectConfirmed": true, "laterMode": "pointers" }  // v0.8.0 코딩 환경 고정 권장 기본값
+//   ledger: focus(기본, 스키마 3 패시지 검색 + 걸린 대목·에이전트 답. 도구 줄은 색인에 없어 excludeRoles 와 무관) | session(세션의 사용자 발화 전부) | hits(걸린 발화와 앞뒤)
 //   firstPromptOnly: 자동 회상 전용. 기본 true. 세션(훅 JSON 의 session_id)마다 회상 결과를 처음 붙인 한 번만 붙인다. false 면 매 프롬프트 회상.
 //   laterMinWeight, laterBudget: 자동 회상 전용. 기본 10, 8000. firstPromptOnly 일 때 이후 프롬프트도 다시 검색해, 이 대화에 없고
 //     아직 붙이지 않은 기억의 가중치가 laterMinWeight 이상이면 laterBudget 으로 붙인다. laterBudget 0 이면 다시 검색하지 않는다.

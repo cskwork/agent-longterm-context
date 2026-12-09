@@ -1,6 +1,6 @@
 {
   "name": "agent-longterm-context",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Long-term memory for AI agents in one SQLite file: ranked lexical recall of raw history plus an explicit, versioned understanding state. No LLM calls to store, no embeddings, zero dependencies (MCP server + CLI).",
   "type": "module",
   "license": "MIT",

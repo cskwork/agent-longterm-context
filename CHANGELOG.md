@@ -2,9 +2,33 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
-## [Unreleased]
+## [0.8.0] — 2026-12-09
 
-### Changed
+Domain-specific coding memory overhaul, lightweight noise/error/security hygiene, and empirical LongMemEval-S verification (zero external dependencies, zero LLM calls on write, schema v3 preserved). Full benchmark report: [docs/domain-coding-benchmark.ko.md](docs/domain-coding-benchmark.ko.md).
+
+### Added (Domain-Coding Memory & Hygiene)
+
+- **Identifier, Korean-English compound, and dev alias search (`src/search.mjs`, `src/store.mjs`)**: `expandIndexText()` splits `camelCase`/`PascalCase` identifiers and normalizes symbol terms (`C++` → `cpp`, `C#` → `csharp`, `.env` → `dotenv`); `passageTerms()` preserves Korean-English compounds (`S3버킷`, `Stripe웹훅`, `v2마이그레이션`, `A안`); built-in bilingual coding aliases (`recall.aliases`, extensible via `<ALC_HOME>/aliases.json`). Domain coding recall on 30 queries: 80% → **100%**.
+- **Global-bank project scope isolation (`src/store.mjs`, `src/config.mjs`, `bin/alc.mjs`)**: `item_meta.project` and `recall.projectScope` (`"prefer"` default, `"only"`, `"all"`). Cross-project session pollution in a shared global bank dropped **60.5% → 0%**.
+- **Automatic confirmed-constraint injection & explicit human decision capture (`bin/alc.mjs`, `src/transcript.mjs`)**: Turn 1 injects active confirmed constraints/decisions (`recall.injectConfirmed`, capped at 400 tokens) regardless of prompt wording; Turn 2+ surfaces matching unseen confirmed items; `import-transcript` idempotently captures `AskUserQuestion` answers, `ExitPlanMode` approvals, and tool-rejection instructions as `confirmed` state items.
+- **Session artifact & failed `tool_result` error signatures (`src/transcript.mjs`, `src/store.mjs`, `src/tools.mjs`)**: Edited file paths, key commands, and concise 1–2 line error signatures (<=200 chars, failed tool calls only; passing outputs and user rejections ignored) are stored in `session_meta` and indexed in `session_artifacts_fts`.
+- **Universal log/terminal noise sanitizer (`src/sanitize.mjs`)**: Pure-JS pre-ingest cleanup stripping ANSI escape codes, `\r` spinner/progress lines, large Base64/data-URI blobs, and 3+ consecutive identical log lines (`×N`), leaving clean prose and short code lines untouched.
+- **Untrusted memory framing & `inferred` staleness badges (`bin/alc.mjs`, `src/store.mjs`, `src/tools.mjs`)**: `<memory hits>` / `<previous session>` and MCP tool descriptions mark recalled text as untrusted historical data rather than new instructions. Active `inferred` items unverified for 30+ days or followed by newer project sessions display `[재확인 필요(...)]` without auto-deleting or touching `confirmed` items.
+- **Adaptive later-prompt gate & one-line pointers (`src/store.mjs`, `bin/alc.mjs`)**: `adaptiveLaterMinWeight()` scales the later-prompt threshold by bank size; below-threshold prompts append `Possible matches` pointers inside `<memory reminder>` (`recall.laterMode: "pointers"`).
+- **Out-of-the-box coding defaults & GitHub quickstart (`bin/alc.mjs`, `examples/config.json`, `AGENTS.md`, `README.md`, `README.ko.md`, `docs/clients.md`)**: `auto-recall` now defaults `ledger` to `"focus"` (`budget: 8000`, `laterBudget: 8000`, `maxChars: 9500`, `projectScope: "prefer"`, `injectConfirmed: true`, `laterMode: "pointers"`) even without `config.json`, and ships `examples/config.json` plus model recommendations (`gpt-6-luna medium` on Codex CLI / `claude-haiku-5-5` on Claude Code).
+- **Empirical benchmark report ([docs/domain-coding-benchmark.ko.md](docs/domain-coding-benchmark.ko.md))**:
+  - Official LongMemEval-S 470-question retrieval (`33a47e9` vs `v0.8.0`, no LLM): `session` `@4k/6k/8k/16k` identical (**0 regressions**, `@16k 98.1%`); `focus` `@4k` **66.0% → 80.0% (+14.0 pp, McNemar p = 1.3×10⁻¹⁶)**, `@6k` **82.3% → 87.0% (+4.7 pp, p = 4.8×10⁻⁷)**, `@8k` **89.1% → 90.2% (+1.1 pp)**.
+  - Official LongMemEval-S 50-question stratified E2E: `focus @6k` improved **80.0% → 86.0%** (Haiku 5.5 + Sonnet 5.5 judge, `0 vs 3`) and **78.0% → 88.0%** (`gpt-6-luna low`, `2 vs 7`); `session @16k` **92.0%** (Haiku 5.5, `anonymous-v1`, p = 0.50 vs official rerun) and **86.0%** (`gpt-6-luna low`, p = 0.73).
+
+### Fixed (Domain-Coding Memory)
+
+- **`packFocus` 4-level shrink fallback (`src/ledger.mjs`)**: Prevents the top-ranked session from being dropped completely under tight budgets (`maxChars=9500` / `4k–6k`).
+- **`renderRead` requested-ID priority (`src/tools.mjs`)**: Always preserves requested `asked=true` events before allocating budget to oversized neighbor turns.
+- **Pre-`POOL` `since`/`until` filtering (`src/store.mjs`)**: Applies date bounds before candidate cap so recent passages are not crowded out by older high-scoring passages.
+- **Incremental cursor tool-state & compaction recovery (`src/transcript.mjs`)**: Restores `toolNames`/`plansShown` across cursor boundaries (`claudeToolState`) and resets session recall markers when a compaction summary (`isCompactSummary`) is imported.
+- **Pi/Hermes `--prompt --session` continuation & worktree priority (`bin/alc.mjs`, `src/store.mjs`, `integrations/`)**: Attaches continuation using `cwd` fallback and prefers the current worktree `cwd` among concurrent sessions.
+
+### Changed (Upstream Post-0.7.0 Sync Included in 0.8.0)
 
 - **Later prompts do not search with lines quoted from this session's answers.** When a person pastes part of the agent's earlier answer into a new prompt, those words matched past sessions and passed the later-prompt gate, attaching unrelated memory for text already in the conversation. Lines whose text (markdown marks, link targets and spacing removed; at least 20 characters) appears in one of this session's last 20 agent answers are dropped from the later-prompt query. Agent answers come from the Stop hook (`import-transcript`); without it nothing changes. In the case that showed it (a 1,195-character prompt quoting five lines of the previous answer, author's bank), the gate weight fell from 30.5 to 5.6 (threshold 10): about 15,000 characters of unrelated recall became the one-line reminder. Telemetry records `quoted_lines`.
 

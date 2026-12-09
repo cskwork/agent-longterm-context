@@ -8,7 +8,7 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
-> **New in 0.2.0:** ranked search, the user ledger, an auto-recall hook, and answer rules took Haiku 5.5 from 68.0% to 92.6% on LongMemEval-S. See the [changelog](CHANGELOG.md).
+> **New in 0.8.0:** domain-specific coding memory overhaul (`camelCase`/Korean-English compounds, global-bank project isolation `60.5% → 0%`, confirmed-constraint auto-injection, universal log noise sanitizer, failed `tool_result` error signatures, `inferred` staleness badges, and `focus @8k` out-of-the-box defaults). Full benchmark report (LongMemEval-S 470q + Haiku 5.5 + `gpt-6-luna` + domain coding EXP-1..10): [docs/domain-coding-benchmark.ko.md](docs/domain-coding-benchmark.ko.md) · [changelog](CHANGELOG.md).
 
 ## Why use it
 
@@ -122,15 +122,37 @@ Requires **Node.js 22.13+**. No npm packages (`npm install` is not needed).
 Tell your coding agent:
 
 ```
-Clone https://github.com/kimseungdae/agent-longterm-context and install it by following AGENTS.md. Use the bank name my-project.
+Clone https://github.com/cskwork/agent-longterm-context and install it by following AGENTS.md. Use the bank name my-project.
 ```
 
 The agent-facing steps are in [AGENTS.md](AGENTS.md): numbered commands, how to verify each one, and the rules for using the tools.
 
+### Recommended coding setup (v0.8.0)
+
+Copy [examples/config.json](examples/config.json) to `~/.agent-longterm-context/config.json` and replace the path with your home or project folder (`auto-recall` also uses these defaults out of the box):
+
+```json
+{
+  "banks": { "/ABSOLUTE/PATH/TO/YOUR/HOME": "agents" },
+  "recall": {
+    "ledger": "focus",
+    "budget": 8000,
+    "laterBudget": 8000,
+    "maxChars": 9500,
+    "projectScope": "prefer",
+    "injectConfirmed": true,
+    "laterMode": "pointers"
+  }
+}
+```
+
+- **Default daily coding model**: `gpt-6-luna` (`model_reasoning_effort = "medium"`) on Codex CLI (best under tight coding budgets and multi-session synthesis: `focus @6k` 88.0%, `multi-session` 84.6%), or `claude-haiku-5-5` if Claude Code is your primary environment (`focus @6k` 86.0%, p50 4.2–4.4 s, `temporal-reasoning` 92.9%).
+- **Manual escalation**: switch to `gpt-6.2-sol` or `claude-opus-5-5` (and `session @16k` if needed) only for large architectural design or difficult bugs.
+
 ### Install it yourself
 
 ```sh
-git clone https://github.com/kimseungdae/agent-longterm-context.git
+git clone https://github.com/cskwork/agent-longterm-context.git
 cd agent-longterm-context
 node bin/alc.mjs doctor          # last line: 모두 통과 (all checks passed)
 npm test                         # optional

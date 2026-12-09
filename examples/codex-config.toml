@@ -1,5 +1,7 @@
 # Codex CLI 설정(~/.codex/config.toml)에 추가하는 예.
-# 형식은 Codex 문서에서 다시 확인할 것 (이 저장소에서 Codex 로 직접 시험하지 않았다).
+# v0.8.0 코딩 환경 고정 권장 모델 (대규모 아키텍처·고난도 버그만 gpt-6.2-sol 로 수동 승격):
+# model = "gpt-6-luna"
+# model_reasoning_effort = "medium"
 
 [mcp_servers.agent-longterm-context]
 command = "node"

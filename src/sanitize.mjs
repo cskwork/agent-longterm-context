@@ -6,7 +6,7 @@
 // 4. 8자 이상 동일 로그 줄이 3회 이상 연속 반복되면 "(×N)"으로 축약
 
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
-const DATA_URI_B64_RE = /data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{120,}/gi;
+const DATA_URI_B64_RE = /data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]{120,}/gi;
 const B64_BLOB_RE = /(?<=^|[\s"'=:,({\[])[A-Za-z0-9+/]{200,}={0,2}(?=$|[\s"',;)}\]])/g;
 const PURE_PROGRESS_RE = /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\\-=\[\]>#█▓▒░·.\s\d%()]+$/u;
 const NOISE_FAST_RE = /[\x1b\r]|;base64,|[A-Za-z0-9+/]{200}/i;

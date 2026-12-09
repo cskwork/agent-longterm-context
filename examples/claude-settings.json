@@ -1,21 +1,23 @@
 {
   "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"/ABSOLUTE/PATH/agent-longterm-context/bin/alc.mjs\" state --bank my-project --budget 1500"
-          }
-        ]
-      }
-    ],
     "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "node \"/ABSOLUTE/PATH/agent-longterm-context/bin/alc.mjs\" auto-recall --bank my-project --log --budget 8000"
+            "timeout": 15,
+            "command": "node \"/ABSOLUTE/PATH/agent-longterm-context/bin/alc.mjs\" auto-recall --bank my-project --budget 8000"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 60,
+            "command": "node \"/ABSOLUTE/PATH/agent-longterm-context/bin/alc.mjs\" import-transcript --bank my-project"
           }
         ]
       }

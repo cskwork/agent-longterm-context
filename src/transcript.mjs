@@ -133,6 +133,8 @@ function textOf(content, types) {
 export function claudeToolState(recs) {
   const toolNames = new Map();
   const plansShown = new Set();
+  const askTexts = new Map();
+  const planTexts = new Map();
   for (const r of recs) {
     if (!r || r.isSidechain === true || r.isMeta === true || r.type !== 'assistant') continue;
     const content = r.message?.content;
@@ -140,10 +142,14 @@ export function claudeToolState(recs) {
     for (const b of content) {
       if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
       toolNames.set(b.id, b.name);
-      if (b.name === 'ExitPlanMode' && typeof b.input?.plan === 'string' && b.input.plan.trim()) plansShown.add(b.id);
+      if (b.name === 'AskUserQuestion' && questionText(b.input)) askTexts.set(b.id, questionText(b.input));
+      if (b.name === 'ExitPlanMode' && typeof b.input?.plan === 'string' && b.input.plan.trim()) {
+        plansShown.add(b.id);
+        planTexts.set(b.id, b.input.plan.trim());
+      }
     }
   }
-  return { toolNames, plansShown };
+  return { toolNames, plansShown, askTexts, planTexts };
 }
 
 /**
@@ -164,8 +170,8 @@ export function parseClaude(recs, prior) {
   /** 도구 입력에 계획 본문이 있던 ExitPlanMode 호출 */
   const plansShown = new Set(prior?.plansShown ?? []);
   /** tool_use id → 질문/계획 텍스트(자동 상태 포착용) */
-  const askTexts = new Map();
-  const planTexts = new Map();
+  const askTexts = new Map(prior?.askTexts ?? []);
+  const planTexts = new Map(prior?.planTexts ?? []);
   for (const r of recs) {
     if (!r || r.isSidechain === true || r.isMeta === true) continue;
     // 에이전트가 일하는 중에 보낸 사용자 메시지는 user 줄이 아니라 queued_command 첨부로 남는다
@@ -200,7 +206,8 @@ export function parseClaude(recs, prior) {
           if (a) {
             turns.push({ role: 'user', text: a, ts });
             const qFirst = Object.keys(r.toolUseResult?.answers ?? {})[0] ?? askTexts.get(b.tool_use_id) ?? '사용자 선택 결정';
-            decisions.push({ kind: 'ask', subject: String(qFirst).replace(/\s+/g, ' ').trim().slice(0, 180), body: a.slice(0, 3000) });
+            const subj = String(qFirst).replace(/\s+/g, ' ').trim().slice(0, 180) || '사용자 선택 결정';
+            decisions.push({ kind: 'ask', subject: subj, body: a.slice(0, 3000) });
           }
         } else if (name === 'ExitPlanMode' && /^User has approved/.test(res)) {
           // 계획을 파일로 넘겨 도구 입력이 비었으면 결과에 실린 계획 본문을 앞 맥락으로 넣는다

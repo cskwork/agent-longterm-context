@@ -342,29 +342,31 @@ export class Store {
 
   /** 스키마 버전을 올리지 않고 보조 표·열·색인을 멱등하게 맞춘다 */
   #initAux() {
-    this.db.exec(SESSION_META_DDL);
-    const cols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_meta)').all()).map((r) => r.name));
-    for (const col of ['cwd', 'files', 'commands', 'errors']) {
-      if (!cols.has(col)) this.db.exec(`ALTER TABLE session_meta ADD COLUMN ${col} TEXT`);
-    }
-    const artCols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_artifacts_fts)').all()).map((r) => r.name));
-    if (!artCols.has('errors')) {
-      this.db.exec("DROP TABLE session_artifacts_fts; CREATE VIRTUAL TABLE session_artifacts_fts USING fts5(session UNINDEXED, files, commands, errors, tokenize = 'porter unicode61 remove_diacritics 2');");
-      const prevArts = /** @type {any[]} */ (this.db.prepare('SELECT session, files, commands, errors FROM session_meta WHERE files IS NOT NULL OR commands IS NOT NULL OR errors IS NOT NULL').all());
-      const ins = this.db.prepare('INSERT INTO session_artifacts_fts (session, files, commands, errors) VALUES (?, ?, ?, ?)');
-      const parse = (raw) => { try { const a = JSON.parse(raw ?? '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
-      for (const a of prevArts) {
-        ins.run(a.session, expandIndexText(parse(a.files).join(' ')), expandIndexText(parse(a.commands).join(' ')), expandIndexText(parse(a.errors).join(' ')));
+    this.tx(() => {
+      this.db.exec(SESSION_META_DDL);
+      const cols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_meta)').all()).map((r) => r.name));
+      for (const col of ['cwd', 'files', 'commands', 'errors']) {
+        if (!cols.has(col)) this.db.exec(`ALTER TABLE session_meta ADD COLUMN ${col} TEXT`);
       }
-    }
-    // 기존 뱅크에 상태 항목이 이미 있으면 items_words·items_ko 색인을 채운다
-    const missing = /** @type {any[]} */ (this.db.prepare('SELECT id, subject, body FROM items WHERE id NOT IN (SELECT rowid FROM items_words)').all());
-    for (const it of missing) {
-      this.db.prepare('INSERT INTO items_words (rowid, subject, body) VALUES (?, ?, ?)').run(it.id, expandIndexText(it.subject), expandIndexText(it.body));
-      const ks = koBigrams(it.subject);
-      const kb = koBigrams(it.body);
-      if (ks || kb) this.db.prepare('INSERT INTO items_ko (rowid, subject, body) VALUES (?, ?, ?)').run(it.id, ks, kb);
-    }
+      const artCols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_artifacts_fts)').all()).map((r) => r.name));
+      if (!artCols.has('errors')) {
+        this.db.exec("DROP TABLE IF EXISTS session_artifacts_fts; CREATE VIRTUAL TABLE IF NOT EXISTS session_artifacts_fts USING fts5(session UNINDEXED, files, commands, errors, tokenize = 'porter unicode61 remove_diacritics 2');");
+        const prevArts = /** @type {any[]} */ (this.db.prepare('SELECT session, files, commands, errors FROM session_meta WHERE files IS NOT NULL OR commands IS NOT NULL OR errors IS NOT NULL').all());
+        const ins = this.db.prepare('INSERT INTO session_artifacts_fts (session, files, commands, errors) VALUES (?, ?, ?, ?)');
+        const parse = (raw) => { try { const a = JSON.parse(raw ?? '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+        for (const a of prevArts) {
+          ins.run(a.session, expandIndexText(parse(a.files).join(' ')), expandIndexText(parse(a.commands).join(' ')), expandIndexText(parse(a.errors).join(' ')));
+        }
+      }
+      // 기존 뱅크에 상태 항목이 이미 있으면 items_words·items_ko 색인을 채운다
+      const missing = /** @type {any[]} */ (this.db.prepare('SELECT id, subject, body FROM items WHERE id NOT IN (SELECT rowid FROM items_words)').all());
+      for (const it of missing) {
+        this.db.prepare('INSERT OR IGNORE INTO items_words (rowid, subject, body) VALUES (?, ?, ?)').run(it.id, expandIndexText(it.subject), expandIndexText(it.body));
+        const ks = koBigrams(it.subject);
+        const kb = koBigrams(it.body);
+        if (ks || kb) this.db.prepare('INSERT OR IGNORE INTO items_ko (rowid, subject, body) VALUES (?, ?, ?)').run(it.id, ks, kb);
+      }
+    });
   }
 
   /** @param {{home: string, bank: string, now?: () => string}} o */
@@ -497,8 +499,9 @@ export class Store {
       let added = 0;
       for (const [i, e] of list.entries()) {
         if (e.ts === undefined) throw new AlcError('INVALID_INPUT', `events[${i}].ts 가 없음 (가져오기는 원래 시각이 필요함)`);
+        const isoTs = isoTime('ts', e.ts);
         const clean = typeof e.text === 'string' ? sanitizeText(e.text) : e.text;
-        if (has.get(e.session ?? null, isoTime('ts', e.ts), e.role, clean)) continue;
+        if (has.get(e.session ?? null, isoTs, e.role, clean) || (clean !== e.text && has.get(e.session ?? null, isoTs, e.role, e.text))) continue;
         this.#insertEvent({ ...e, text: clean });
         added++;
       }
@@ -810,6 +813,8 @@ export class Store {
         superseded.push(base.id);
       }
       const newId = this.#insertItem({ kind: it.kind, subject: it.subject, body: it.body, certainty: it.certainty, branch: MAIN, prevId: it.id, ts: ctx.ts });
+      const inheritedProj = /** @type {any} */ (this.db.prepare('SELECT project FROM item_meta WHERE item_id = ?').get(it.id))?.project ?? null;
+      if (inheritedProj) this.db.prepare('INSERT OR REPLACE INTO item_meta (item_id, project) VALUES (?, ?)').run(newId, inheritedProj);
       this.#setCreatedOp(newId, opId);
       this.#change(it, 'status', 'merged', opId, ctx.ts);
       mapping.push([it.id, newId]);
@@ -1414,11 +1419,21 @@ export class Store {
     // 세션 아티팩트(수정 파일·명령·에러) 검색
     const artifacts = [];
     if (pOwn.length) {
-      const artRows = /** @type {any[]} */ (this.db
-        .prepare('SELECT f.session, m.project, m.last_ts, m.files, m.commands, m.errors FROM session_artifacts_fts f JOIN session_meta m ON m.session = f.session WHERE session_artifacts_fts MATCH ? ORDER BY bm25(session_artifacts_fts) LIMIT 5')
-        .all(pOwn.map(ftsPhrase).join(' OR ')));
+      const matchExpr = pOwn.map(ftsPhrase).join(' OR ');
+      const artRows = /** @type {any[]} */ (
+        project && projectScope === 'only'
+          ? this.db
+            .prepare('SELECT f.session, m.project, m.last_ts, m.files, m.commands, m.errors FROM session_artifacts_fts f JOIN session_meta m ON m.session = f.session WHERE session_artifacts_fts MATCH ? AND m.project = ? ORDER BY bm25(session_artifacts_fts) LIMIT 5')
+            .all(matchExpr, project)
+          : project && projectScope === 'prefer'
+            ? this.db
+              .prepare('SELECT f.session, m.project, m.last_ts, m.files, m.commands, m.errors FROM session_artifacts_fts f JOIN session_meta m ON m.session = f.session WHERE session_artifacts_fts MATCH ? ORDER BY (m.project = ?) DESC, bm25(session_artifacts_fts) LIMIT 5')
+              .all(matchExpr, project)
+            : this.db
+              .prepare('SELECT f.session, m.project, m.last_ts, m.files, m.commands, m.errors FROM session_artifacts_fts f JOIN session_meta m ON m.session = f.session WHERE session_artifacts_fts MATCH ? ORDER BY bm25(session_artifacts_fts) LIMIT 5')
+              .all(matchExpr)
+      );
       for (const a of artRows) {
-        if (project && projectScope === 'only' && a.project !== project) continue;
         artifacts.push({
           session: a.session,
           project: a.project,
@@ -1443,7 +1458,7 @@ export class Store {
     const find = (/** @type {string} */ q, { projectOnly = false } = {}) => {
       const r = passages
         ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip, project: projectOnly ? project : null, projectOnly })
-        : this.search({ query: q, since, until, limit: SESSION_POOL, excludeRoles, skipSessions: skip });
+        : this.search({ query: q, since, until, limit: SESSION_POOL, excludeRoles, skipSessions: skip, project: projectOnly ? project : null, projectOnly });
       for (const x of r.skipped) skippedSeen.add(x);
       return r;
     };
@@ -1510,7 +1525,13 @@ export class Store {
       queryWeight: res.queryWeight,
     };
 
-    const events = passages ? [...new Map(found.map((e) => [e.id, e])).values()] : found;
+    const scopedFound = project && (projectScope === 'only' || (multiProject && projectScope === 'prefer'))
+      ? (() => {
+        const keptSess = new Set(sessions.map((g) => g.session));
+        return found.filter((e) => keptSess.has(e.session));
+      })()
+      : found;
+    const events = passages ? [...new Map(scopedFound.map((e) => [e.id, e])).values()] : scopedFound;
     return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, artifacts, events: events.slice(0, limit), sessions, skipped, signal, searchTerms, termWeights };
   }
 
@@ -1657,10 +1678,11 @@ export class Store {
    * 검색어 하나의 후보 id(3자 이상 trigram, 2자 이하 LIKE). 최근 것부터 CANDIDATES_PER_TERM 개까지.
    * skip: 뺄 세션 이름의 JSON 배열(events 표 전용) @returns {number[]}
    */
-  #findIds({ table, fts, cols, term: t, skip = null, since = null, until = null }) {
+  #findIds({ table, fts, cols, term: t, skip = null, since = null, until = null, project = null, projectOnly = false }) {
     const timeCol = table === 'events' ? 'ts' : null;
+    const useProj = Boolean(table === 'events' && projectOnly && project);
     if (usesTrigram(t)) {
-      const needJoin = Boolean(skip || (timeCol && (since !== null || until !== null)));
+      const needJoin = Boolean(skip || useProj || (timeCol && (since !== null || until !== null)));
       if (!needJoin) {
         return /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ? ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(ftsPhrase(t))).map((r) => r.id);
       }
@@ -1669,6 +1691,7 @@ export class Store {
       if (timeCol && since !== null) { conds.push(`t.${timeCol} >= ?`); args.push(since); }
       if (timeCol && until !== null) { conds.push(`t.${timeCol} <= ?`); args.push(until); }
       if (skip) { conds.push('(t.session IS NULL OR t.session NOT IN (SELECT value FROM json_each(?)))'); args.push(skip); }
+      if (useProj) { conds.push('t.session IN (SELECT session FROM session_meta WHERE project = ?)'); args.push(project); }
       return /** @type {any[]} */ (this.db.prepare(`SELECT ${fts}.rowid AS id FROM ${fts} JOIN ${table} t ON t.id = ${fts}.rowid WHERE ${conds.join(' AND ')} ORDER BY ${fts}.rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(...args)).map((r) => r.id);
     }
     const conds = [`(${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')})`];
@@ -1676,6 +1699,7 @@ export class Store {
     if (timeCol && since !== null) { conds.push(`${timeCol} >= ?`); args.push(since); }
     if (timeCol && until !== null) { conds.push(`${timeCol} <= ?`); args.push(until); }
     if (skip) { conds.push('(session IS NULL OR session NOT IN (SELECT value FROM json_each(?)))'); args.push(skip); }
+    if (useProj) { conds.push('session IN (SELECT session FROM session_meta WHERE project = ?)'); args.push(project); }
     return /** @type {any[]} */ (this.db.prepare(`SELECT id FROM ${table} WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`).all(...args)).map((r) => r.id);
   }
 
@@ -1692,7 +1716,7 @@ export class Store {
    * excludeRoles: 후보에서 뺄 역할(예: 도구 실행 한 줄 요약 'tool'). 사용자 발화는 뺄 수 없다.
    * @param {{query: string, since?: string, until?: string, limit?: number, excludeRoles?: string[]}} o
    */
-  search({ query, since, until, limit = 20, excludeRoles = [], skipSessions = new Set() }) {
+  search({ query, since, until, limit = 20, excludeRoles = [], skipSessions = new Set(), project = null, projectOnly = false }) {
     for (const r of excludeRoles) if (!ROLES.includes(r) || r === 'user') throw new AlcError('INVALID_INPUT', `excludeRoles 에는 ${ROLES.filter((x) => x !== 'user').join('|')} 만 쓸 수 있음: ${r}`);
     const skip = new Set(excludeRoles);
     /** @type {Set<string>} */
@@ -1711,7 +1735,8 @@ export class Store {
     const words = terms.filter((t) => !hasHangul(t));
     // 건너뛸 세션이 있으면 후보 상한 안에서 그 세션을 뺀다(상한을 그 세션이 채우면 다른 세션 후보가 밀려나지 않게). 건너뛴 세션 목록은 따로 센다.
     const sk = skipSessions.size ? JSON.stringify([...skipSessions]) : null;
-    const needEvJoin = Boolean(sk || s !== null || u !== null);
+    const useProj = Boolean(projectOnly && project);
+    const needEvJoin = Boolean(sk || useProj || s !== null || u !== null);
     let bm = [];
     if (words.length) {
       const m = words.map(ftsPhrase).join(' OR ');
@@ -1723,6 +1748,7 @@ export class Store {
         if (s !== null) { conds.push('e.ts >= ?'); args.push(s); }
         if (u !== null) { conds.push('e.ts <= ?'); args.push(u); }
         if (sk) { conds.push('(e.session IS NULL OR e.session NOT IN (SELECT value FROM json_each(?)))'); args.push(sk); }
+        if (useProj) { conds.push('e.session IN (SELECT session FROM session_meta WHERE project = ?)'); args.push(project); }
         bm = this.db.prepare(`SELECT events_words.rowid AS id FROM events_words JOIN events e ON e.id = events_words.rowid WHERE ${conds.join(' AND ')} ORDER BY bm25(events_words) LIMIT ${POOL}`).all(...args).map((r) => r.id);
       }
     }
@@ -1737,8 +1763,8 @@ export class Store {
     for (const t of hangul) {
       const list = this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t });
       hangulIds.set(t, list);
-      // df 는 전체 후보(list)로 세고, 후보에는 건너뛸 세션·기간을 반영한 목록을 쓴다
-      const filteredList = (sk || s !== null || u !== null) ? this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t, skip: sk, since: s, until: u }) : list;
+      // df 는 전체 후보(list)로 세고, 후보에는 건너뛸 세션·기간·프로젝트를 반영한 목록을 쓴다
+      const filteredList = (sk || useProj || s !== null || u !== null) ? this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t, skip: sk, since: s, until: u, project, projectOnly }) : list;
       for (const id of filteredList) ids.add(id);
       if (sk) for (const r of this.db.prepare('SELECT DISTINCT session FROM events WHERE id IN (SELECT value FROM json_each(?)) AND session IN (SELECT value FROM json_each(?))').all(JSON.stringify(list), sk)) skipped.add(r.session);
     }

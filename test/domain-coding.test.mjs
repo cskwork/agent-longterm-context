@@ -341,3 +341,140 @@ test('inferred 노후화 배지: 30일+ 미확인 또는 후속 프로젝트 세
   const past = s.state({ project: '/repo/a', at: '2026-10-01T12:00:00.000Z' });
   assert.equal(past.items.find((i) => i.subject === '캐시 TTL 추정')?.stale, false, '과거 시점(at) 기준 노후 판정 정확성');
 });
+
+test('리뷰 회귀: DATA_URI_B64 개행 보존, 레거시 원문 importEventsOnce 멱등성, MERGE 프로젝트 보존', (t) => {
+  // 1. DATA_URI_B64_RE 는 개행 뒤 일반 문장을 삼키지 않는다
+  const b64Line = `img=data:image/png;base64,${'A'.repeat(140)}\n다음 줄 핵심 설명은 유지되어야 한다.`;
+  const cleaned = sanitizeText(b64Line);
+  assert.ok(cleaned.includes('<DATA_URI_BASE64>'), 'data-URI base64 치환');
+  assert.ok(cleaned.includes('다음 줄 핵심 설명은 유지되어야 한다.'), '개행 이후 후속 문장 보존');
+
+  // 2. pre-0.8.0 미정제 원문이 이미 저장된 DB에서도 importEventsOnce 가 중복 삽입하지 않는다
+  const s = memStore(t);
+  const raw = '\x1b[31mERROR:\x1b[0m build failed';
+  s.db.prepare('INSERT INTO events (ts, role, session, text) VALUES (?, ?, ?, ?)').run('2026-11-01T00:00:00.000Z', 'user', 'legacy-s1', raw);
+  assert.deepEqual(
+    s.importEventsOnce([{ ts: '2026-11-01T00:00:00Z', role: 'user', session: 'legacy-s1', text: raw }]),
+    { added: 0, skipped: 1 },
+    '레거시 원문과 정제본 모두 중복으로 인식',
+  );
+
+  // 3. 브랜치 MERGE 시 item_meta.project 가 main 으로 복사된다
+  s.apply({ ops: [{ op: 'BRANCH', branch: 'feat-x' }] });
+  s.apply({
+    ops: [{ op: 'ADD', branch: 'feat-x', kind: 'decision', subject: '브랜치 결정', body: 'feat-x 전용 프로젝트 결정', certainty: 'confirmed', project: '/repo/x' }],
+  });
+  s.apply({ ops: [{ op: 'MERGE', branch: 'feat-x' }] });
+  const stX = s.state({ project: '/repo/x' });
+  const stY = s.state({ project: '/repo/y' });
+  assert.ok(stX.items.some((i) => i.subject === '브랜치 결정'), 'MERGE 후 대상 프로젝트에서 조회');
+  assert.ok(!stY.items.some((i) => i.subject === '브랜치 결정'), 'MERGE 후 타 프로젝트에는 미노출');
+});
+
+test('리뷰 회귀: projectScope=only SQL 필터(passages=false, 아티팩트 LIMIT 전 필터, events 일치)', (t) => {
+  const s = memStore(t);
+  const evs = [];
+  for (let i = 0; i < 6; i++) {
+    const sess = `other-${i}`;
+    evs.push({ ts: `2026-12-01T0${i}:00:00Z`, role: 'user', session: sess, text: `shared_deploy_token check ${i}` });
+    s.noteSession({ session: sess, project: '/repo/other', kind: 'main', lastTs: `2026-12-01T0${i}:00:00Z`, files: ['src/shared_config.ts'], commands: ['pnpm test'] });
+  }
+  evs.push({ ts: '2026-12-01T09:00:00Z', role: 'user', session: 'target-1', text: 'shared_deploy_token target ok' });
+  s.importEvents(evs);
+  s.noteSession({ session: 'target-1', project: '/repo/target', kind: 'main', lastTs: '2026-12-01T09:00:00Z', files: ['src/shared_config.ts'], commands: ['pnpm test'] });
+
+  const rArt = s.recall({ query: 'shared_config.ts', passages: true, project: '/repo/target', projectScope: 'only' });
+  assert.equal(rArt.artifacts.length, 1);
+  assert.equal(rArt.artifacts[0].session, 'target-1', 'LIMIT 5 이전 프로젝트 필터로 타 프로젝트에 밀리지 않음');
+
+  const rNoPass = s.recall({ query: 'shared_deploy_token', passages: false, project: '/repo/target', projectScope: 'only' });
+  assert.ok(rNoPass.events.length >= 1);
+  assert.ok(rNoPass.events.every((e) => e.session === 'target-1'), 'passages=false 에서도 타 프로젝트 이벤트 제외');
+  assert.ok(rNoPass.sessions.every((sess) => sess.session === 'target-1'), 'sessions 와 events 세션 일치');
+});
+
+test('리뷰 회귀: 커서 분할 ExitPlanMode planTexts 복원 + 공백 질문 키 기본 제목 + 1턴 미노출 항목 2턴 포인터 전달', (t) => {
+  const home = tmpHome(t);
+  const repo = path.join(home, 'plan-repo');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const file = path.join(home, 'plan-split.jsonl');
+  const store = Store.open({ home, bank: 'b-plan', now: () => '2026-12-09T10:00:00.000Z' });
+
+  const chunk1 = [
+    { type: 'user', sessionId: 's-plan', cwd: repo, timestamp: '2026-12-01T00:00:00Z', message: { content: '배포 계획 세워줘' } },
+    {
+      type: 'assistant', sessionId: 's-plan', cwd: repo, timestamp: '2026-12-01T00:01:00Z',
+      message: {
+        content: [
+          { type: 'tool_use', id: 'tu-plan', name: 'ExitPlanMode', input: { plan: 'STEP_PLAN_BLUE_GREEN: 무중단 배포 전환' } },
+          { type: 'tool_use', id: 'tu-blank', name: 'AskUserQuestion', input: { questions: [{ question: '   ' }] } },
+        ],
+      },
+    },
+  ];
+  const chunk2 = [
+    {
+      type: 'user', sessionId: 's-plan', cwd: repo, timestamp: '2026-12-01T00:02:00Z',
+      toolUseResult: { answers: { '   ': 'Redis 캐시 채택' } },
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 'tu-plan', is_error: false, content: 'User has approved your plan.' },
+          { type: 'tool_result', tool_use_id: 'tu-blank', is_error: false, content: 'answered' },
+        ],
+      },
+    },
+  ];
+  fs.writeFileSync(file, `${chunk1.map((x) => JSON.stringify(x)).join('\n')}\n`);
+  importTranscript(store, { home, file, cwd: repo });
+  fs.appendFileSync(file, `${chunk2.map((x) => JSON.stringify(x)).join('\n')}\n`);
+  importTranscript(store, { home, file, cwd: repo });
+
+  const evs = store.db.prepare('SELECT text FROM events').all();
+  assert.ok(evs.some((e) => e.text.includes('STEP_PLAN_BLUE_GREEN')), '커서 분할 후에도 ExitPlanMode 계획 본문 복원');
+  const blankDecision = store.state().items.find((i) => i.body.includes('Redis 캐시 채택'));
+  assert.ok(blankDecision, '공백 질문 키 결정도 저장됨');
+  assert.equal(blankDecision.subject, '사용자 선택 결정', '공백 질문 키는 기본 제목으로 대체');
+
+  // 1턴에서 maxChars 로 잘려 미노출된 항목은 마커에 기록되지 않고 2턴 pointers 에 포함되어야 한다
+  store.apply({
+    ops: [
+      { op: 'ADD', kind: 'constraint', subject: '첫 번째 매우 긴 제약 규칙', body: 'ALPHA_FIRST_RULE '.repeat(30), certainty: 'confirmed', project: repo },
+      { op: 'ADD', kind: 'constraint', subject: '두 번째 숨겨진 제약 규칙', body: 'BETA_SECOND_RULE 반드시 보존', certainty: 'confirmed', project: repo },
+    ],
+  });
+  store.close();
+
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
+    banks: { [home]: 'b-plan' },
+    recall: { budget: 4000, laterBudget: 4000, maxChars: 220, laterMode: 'pointers', ledger: 'focus', injectConfirmed: true },
+  }));
+  const t1 = alc(home, ['auto-recall', '--bank', 'b-plan', '--session', 'pi:ptr', '--prompt', '작업 시작'], undefined, repo);
+  assert.equal(t1.code, 0, t1.err);
+  assert.ok(!t1.out.includes('BETA_SECOND_RULE'), '1턴에서 maxChars 제한으로 두 번째 항목 미노출');
+
+  // 2턴에서는 maxChars 를 넉넉히 늘려 pointers 로 미노출 활성 항목이 전달되는지 확인
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
+    banks: { [home]: 'b-plan' },
+    recall: { budget: 4000, laterBudget: 4000, maxChars: 4000, laterMode: 'pointers', ledger: 'focus', injectConfirmed: true },
+  }));
+  const t2 = alc(home, ['auto-recall', '--bank', 'b-plan', '--session', 'pi:ptr', '--prompt', '두 번째 숨겨진 제약 규칙 확인'], undefined, repo);
+  assert.equal(t2.code, 0, t2.err);
+  assert.match(t2.out, /두 번째 숨겨진 제약 규칙|BETA_SECOND_RULE/, '1턴 미노출 항목이 2턴 pointers 에서 노출');
+});
+
+test('v0.8.0 기본값: config.json 과 --ledger 없이도 auto-recall 이 focus @8k (maxChars 9500) 로 동작한다', (t) => {
+  const home = tmpHome(t);
+  assert.equal(alc(home, ['log', '--bank', 'd', '--role', 'tool', '--text', 'Bash rg redis_sentinel_port']).code, 0);
+  assert.equal(alc(home, ['log', '--bank', 'd', '--role', 'agent', '--text', 'redis_sentinel_port 는 26379 로 고정']).code, 0);
+  const env = { ...process.env, ALC_HOME: home, ALC_TELEMETRY: 'on' };
+  delete env.ALC_BANK;
+  delete env.ALC_AUTO_RECALL;
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'alc.mjs'), 'auto-recall', '--bank', 'd', '--prompt', 'redis_sentinel_port'], { env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /26379/, '패시지 색인으로 에이전트 답 회상');
+  assert.doesNotMatch(r.stdout, /Bash rg/, 'focus 기본값은 도구 줄을 싣지 않음');
+  const logs = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(logs[0].ledger, 'focus');
+  assert.equal(logs[0].budget, 8000);
+  assert.equal(logs[0].max_chars, 9500);
+});

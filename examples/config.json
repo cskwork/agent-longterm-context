@@ -1,0 +1,14 @@
+{
+  "banks": {
+    "/ABSOLUTE/PATH/TO/YOUR/HOME_OR_PROJECT": "agents"
+  },
+  "recall": {
+    "ledger": "focus",
+    "budget": 8000,
+    "laterBudget": 8000,
+    "maxChars": 9500,
+    "projectScope": "prefer",
+    "injectConfirmed": true,
+    "laterMode": "pointers"
+  }
+}

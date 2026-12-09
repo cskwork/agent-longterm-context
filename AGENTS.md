@@ -16,7 +16,7 @@
 
 1. 저장소 받기 (사용자 프로그램 폴더 예: `~/.agents/tools`)
    ```sh
-   git clone https://github.com/kimseungdae/agent-longterm-context.git agent-longterm-context
+   git clone https://github.com/cskwork/agent-longterm-context.git agent-longterm-context
    cd agent-longterm-context
    ```
 2. 절대 경로 확인 — 이후 명령의 `<REPO>` 에 넣는다.
@@ -32,11 +32,19 @@
    npm test
    ```
 5. **이후 단계는 사용자 설정을 바꾼다. 사용자에게 먼저 확인한다.** 바꾸는 파일은 단계마다 먼저 백업한다.
-6. 폴더 연결 — `<ALC_HOME>/config.json` 을 만든다. 홈 아래 모든 폴더가 `<BANK>` 를 쓴다. 특정 프로젝트만 따로 두려면 그 경로를 더 넣는다(가장 긴 경로가 이긴다).
+6. 폴더 연결 — `<ALC_HOME>/config.json` 을 만든다(예시: [examples/config.json](examples/config.json)). 홈 아래 모든 폴더가 `<BANK>` 를 쓴다. 특정 프로젝트만 따로 두려면 그 경로를 더 넣는다(가장 긴 경로가 이긴다).
    ```json
    {
      "banks": { "<HOME>": "<BANK>" },
-     "recall": { "budget": 8000, "ledger": "focus" }
+     "recall": {
+       "ledger": "focus",
+       "budget": 8000,
+       "laterBudget": 8000,
+       "maxChars": 9500,
+       "projectScope": "prefer",
+       "injectConfirmed": true,
+       "laterMode": "pointers"
+     }
    }
    ```
    자동 회상은 세션마다 첫 프롬프트에서 한 번 크게 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 이 대화에 없는 새 기억이 강하게 맞거나(뱅크 크기에 맞춰 자동 정규화, `laterMinWeight` 로 고정 가능) 확정된 상태 제약·결정이 맞을 때 `laterBudget`(기본 8000)으로 붙인다. 붙일 것이 없으면 후보 제목(`Possible matches`, `laterMode: "pointers"`)과 함께 한 줄 안내만 붙인다(`reminder`). 첫 프롬프트에는 질의와 상관없이 같은 프로젝트(git 저장소, 워크트리 우선)의 직전 사람 세션 끝부분·수정 파일/명령 요약(`continuation`, `continuationBudget` 1400)과 현재 프로젝트·전역의 확정 제약(`injectConfirmed`, 최대 400토큰)을 `budget` 안에서 먼저 붙인다. 전역 단일 뱅크에서는 `projectScope`(기본 `"prefer"`)로 현재 프로젝트 세션을 우선한다. 도메인 코딩 약어·한영 교차 별칭(`aliases`, 기본 켬, `<ALC_HOME>/aliases.json` 확장 가능)이 자동 적용된다. 동작과 측정: [bench/session-recall/README.md](bench/session-recall/README.md).
@@ -52,9 +60,13 @@
      "Stop": [ { "hooks": [ { "type": "command", "timeout": 60,
        "command": "node \"<REPO>/bin/alc.mjs\" import-transcript" } ] } ] } }
    ```
-   `import-transcript` 가 사용자 발화도 넣으므로 `auto-recall` 에는 `--log` 를 빼도 된다. 이미 `--log` 로 쌓인 뱅크에 넣으면 가져오기가 그 세션 이름을 이어 쓰고 이미 남은 사용자 발화는 다시 넣지 않는다.
+   `import-transcript` 가 사용자 발화도 넣으므로 `auto-recall` 에는 `--log` 를 빼도 된다. 이미 `--log` 로 쌓인 뱅크에 넣으면 가져오기가 그 세션 이름을 이어 쓰고 이미 남은 사용자 발화는 다시 넣지 않는다. Claude Code 가 주력 환경이면 일상 코딩 기본 모델로 `claude-haiku-5-5` 를 권장하며, 대규모 아키텍처 설계나 고난도 버그만 `claude-opus-5-5` 로 수동 승격한다.
 8. Codex (설치되어 있으면) — `~/.codex/config.toml`:
    ```toml
+   # 일상 코딩 권장 모델 (대규모 아키텍처·고난도 버그만 gpt-6.2-sol 로 수동 승격)
+   model = "gpt-6-luna"
+   model_reasoning_effort = "medium"
+
    [mcp_servers.agent-longterm-context]
    command = "node"
    args = ["<REPO>/src/mcp.mjs"]
