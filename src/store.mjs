@@ -502,7 +502,12 @@ export class Store {
     for (const i of [...pick].sort((a, b) => b - a)) {
       const l = line(i);
       if (estimateTokens([head, l, ...kept, tail].join('\n')) > budget) {
-        if (kept.length === 0) kept.push(l.slice(0, Math.max(0, budget * 2)));
+        // 가장 최근 한 줄도 안 들어가면 들어갈 때까지 줄인다(칸이 budget 을 넘지 않게)
+        if (kept.length === 0) {
+          let cut = l;
+          while (cut && estimateTokens([head, cut, tail].join('\n')) > budget) cut = cut.slice(0, Math.floor(cut.length * 0.8));
+          if (cut) kept.push(cut);
+        }
         break;
       }
       kept.unshift(l);
@@ -1266,8 +1271,16 @@ export class Store {
     const total = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
     const words = terms.filter((t) => !hasHangul(t));
     const kos = terms.filter(hasHangul).map(koPhrase).filter(Boolean);
-    const bmEn = words.length ? this.db.prepare(`SELECT rowid AS id FROM pass_words WHERE pass_words MATCH ? ORDER BY bm25(pass_words) LIMIT ${POOL}`).all(words.map(ftsPhrase).join(' OR ')).map((r) => r.id) : [];
-    const bmKo = kos.length ? this.db.prepare(`SELECT rowid AS id FROM pass_ko WHERE pass_ko MATCH ? ORDER BY bm25(pass_ko) LIMIT ${POOL}`).all(kos.join(' OR ')).map((r) => r.id) : [];
+    // 건너뛸 세션이 있으면 후보 상한 안에서 그 세션을 뺀다(상한을 그 세션이 채우면 다른 세션 후보가 밀려나지 않게)
+    const sk = skipSessions.size ? JSON.stringify([...skipSessions]) : null;
+    const notSkipped = sk ? ' AND rowid NOT IN (SELECT id FROM passages WHERE session IN (SELECT value FROM json_each(?)))' : '';
+    const bm = (tbl, match) => this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ?${notSkipped} ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(...(sk ? [match, sk] : [match])).map((r) => r.id);
+    const bmEn = words.length ? bm('pass_words', words.map(ftsPhrase).join(' OR ')) : [];
+    const bmKo = kos.length ? bm('pass_ko', kos.join(' OR ')) : [];
+    if (sk) {
+      const hit = (tbl, match) => this.db.prepare(`SELECT DISTINCT p.session AS session FROM ${tbl} JOIN passages p ON p.id = ${tbl}.rowid WHERE ${tbl} MATCH ? AND p.session IN (SELECT value FROM json_each(?))`).all(match, sk);
+      for (const r of [...(words.length ? hit('pass_words', words.map(ftsPhrase).join(' OR ')) : []), ...(kos.length ? hit('pass_ko', kos.join(' OR ')) : [])]) skipped.add(r.session);
+    }
     const candIds = [...new Set([...bmEn, ...bmKo])];
     if (candIds.length === 0) return none;
     const cand = JSON.stringify(candIds);
@@ -1327,13 +1340,16 @@ export class Store {
     return [...want].sort((a, b) => a - b).map((id) => ({ ...this.event(id), asked: ids.includes(id) }));
   }
 
-  /** 검색어 하나의 후보 id(3자 이상 trigram, 2자 이하 LIKE). 최근 것부터 CANDIDATES_PER_TERM 개까지 @returns {number[]} */
-  #findIds({ table, fts, cols, term: t }) {
+  /**
+   * 검색어 하나의 후보 id(3자 이상 trigram, 2자 이하 LIKE). 최근 것부터 CANDIDATES_PER_TERM 개까지.
+   * skip: 뺄 세션 이름의 JSON 배열(events 표 전용) @returns {number[]}
+   */
+  #findIds({ table, fts, cols, term: t, skip = null }) {
     const rows = usesTrigram(t)
-      ? this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ? ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(ftsPhrase(t))
+      ? this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ?${skip ? ' AND rowid NOT IN (SELECT id FROM events WHERE session IN (SELECT value FROM json_each(?)))' : ''} ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(...(skip ? [ftsPhrase(t), skip] : [ftsPhrase(t)]))
       : this.db
-          .prepare(`SELECT id FROM ${table} WHERE ${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`)
-          .all(...cols.map(() => likePattern(t)));
+          .prepare(`SELECT id FROM ${table} WHERE (${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')})${skip ? ' AND (session IS NULL OR session NOT IN (SELECT value FROM json_each(?)))' : ''} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`)
+          .all(...cols.map(() => likePattern(t)), ...(skip ? [skip] : []));
     return /** @type {any[]} */ (rows).map((r) => r.id);
   }
 
@@ -1367,9 +1383,15 @@ export class Store {
     // 역할·기간 조건은 후보를 모은 뒤 건다. 상한 전에 거는 부분 질의(rowid IN ...)는 13.5만 건 뱅크에서 회상 CPU 를 0.2초 → 5~7초로 늘리고
     // 실무 기록 평가의 정답 근거 포함률도 올리지 못했다(확인 분할 20 → 18, 2026-12-07).
     const words = terms.filter((t) => !hasHangul(t));
+    // 건너뛸 세션이 있으면 후보 상한 안에서 그 세션을 뺀다(상한을 그 세션이 채우면 다른 세션 후보가 밀려나지 않게). 건너뛴 세션 목록은 따로 센다.
+    const sk = skipSessions.size ? JSON.stringify([...skipSessions]) : null;
+    const notSkipped = sk ? ' AND rowid NOT IN (SELECT id FROM events WHERE session IN (SELECT value FROM json_each(?)))' : '';
     const bm = words.length
-      ? this.db.prepare(`SELECT rowid AS id FROM events_words WHERE events_words MATCH ? ORDER BY bm25(events_words) LIMIT ${POOL}`).all(words.map(ftsPhrase).join(' OR ')).map((r) => r.id)
+      ? this.db.prepare(`SELECT rowid AS id FROM events_words WHERE events_words MATCH ?${notSkipped} ORDER BY bm25(events_words) LIMIT ${POOL}`).all(...(sk ? [words.map(ftsPhrase).join(' OR '), sk] : [words.map(ftsPhrase).join(' OR ')])).map((r) => r.id)
       : [];
+    if (sk && words.length) {
+      for (const r of this.db.prepare('SELECT DISTINCT e.session AS session FROM events_words JOIN events e ON e.id = events_words.rowid WHERE events_words MATCH ? AND e.session IN (SELECT value FROM json_each(?))').all(words.map(ftsPhrase).join(' OR '), sk)) skipped.add(r.session);
+    }
     const hangul = terms.filter(hasHangul);
     const ids = new Set(bm);
     // 한글 검색어별 후보 id. 아래 df 계산에 다시 쓴다(같은 질의를 두 번 돌리고 행 전체를 읽던 것을 없앰)
@@ -1378,7 +1400,9 @@ export class Store {
     for (const t of hangul) {
       const list = this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t });
       hangulIds.set(t, list);
-      for (const id of list) ids.add(id);
+      // df 는 전체 후보(list)로 세고, 후보에는 건너뛸 세션을 뺀 목록을 쓴다
+      for (const id of sk ? this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t, skip: sk }) : list) ids.add(id);
+      if (sk) for (const r of this.db.prepare('SELECT DISTINCT session FROM events WHERE id IN (SELECT value FROM json_each(?)) AND session IN (SELECT value FROM json_each(?))').all(JSON.stringify(list), sk)) skipped.add(r.session);
     }
     if (ids.size === 0) return { terms, events: [], queryWeight: 0, skipped };
 

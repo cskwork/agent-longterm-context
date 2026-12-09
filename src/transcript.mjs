@@ -70,6 +70,16 @@ export function essentials(turns) {
   return out;
 }
 
+/**
+ * 세션 종류를 정할 첫 글 후보: 시스템 알림을 걷어 낸 글. 주입 블록(AGENTS.md 지시, 환경 정보 등 Codex 가 첫 사용자 메시지로 보내는 것)과
+ * 빈 글은 후보가 아니다(null). 기계 프롬프트는 후보다(작업자 지시문으로 작업자 세션을 알아본다).
+ * @param {string} text @returns {string|null}
+ */
+function kindText(text) {
+  const t = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+  return t && !INJECTED_PREFIXES.some((p) => t.startsWith(p)) ? t : null;
+}
+
 /** 사용자 글에서 주입된 블록을 걷어 낸다. 남는 것이 없으면 '' @param {string} text */
 export function cleanUserText(text) {
   let t = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '');
@@ -114,12 +124,14 @@ function textOf(content, types) {
 
 /**
  * Claude Code 대화 기록 줄들 → 발화. 하위 에이전트(isSidechain)와 메타 줄(isMeta)은 뺀다.
- * @param {any[]} recs @returns {{session: string|null, turns: Turn[]}}
+ * @param {any[]} recs @returns {{session: string|null, turns: Turn[], firstUser: string|null}}
  */
 export function parseClaude(recs) {
   /** @type {Turn[]} */
   const turns = [];
   let session = null;
+  /** 첫 사용자 글(기계 프롬프트를 걸러 내기 전). 세션 종류를 정한다. @type {string|null} */
+  let firstUser = null;
   /** tool_use id → 도구 이름(사람의 답이 들어오는 도구 결과를 알아보려고) */
   const toolNames = new Map();
   /** 도구 입력에 계획 본문이 있던 ExitPlanMode 호출 */
@@ -129,6 +141,7 @@ export function parseClaude(recs) {
     // 에이전트가 일하는 중에 보낸 사용자 메시지는 user 줄이 아니라 queued_command 첨부로 남는다
     const queued = r.type === 'attachment' && r.attachment?.type === 'queued_command' && r.attachment.origin?.kind === 'human' && typeof r.attachment.prompt === 'string';
     if (queued) {
+      firstUser ??= kindText(r.attachment.prompt);
       const t = cleanUserText(r.attachment.prompt);
       if (t) turns.push({ role: 'user', text: t, ts: r.attachment.timestamp ?? r.timestamp });
       continue;
@@ -144,6 +157,7 @@ export function parseClaude(recs) {
         if (raw) turns.push({ role: 'note', text: raw, ts });
         continue;
       }
+      firstUser ??= kindText(raw);
       const t = cleanUserText(raw);
       if (t) turns.push({ role: 'user', text: t, ts });
       // 선택지 질문의 답·계획 승인·도구 거절 때 남긴 말은 도구 결과로 온다
@@ -184,7 +198,7 @@ export function parseClaude(recs) {
       } else turns.push({ role: 'tool', text: actionLine(b.name, b.input), ts });
     }
   }
-  return { session, turns };
+  return { session, turns, firstUser };
 }
 
 /**
@@ -222,12 +236,14 @@ export function codexItemUsers(recs) {
  * 완료 이벤트(event_msg item_completed)는 같은 일을 다른 시각·모양으로 한 번 더 남기므로 쓰지 않는다. 예외로 사용자 발화
  * 이벤트(UserMessage)는 같은 본문의 response_item 이 파일 어디에도 없을 때만 넣는다(실측 55건 중 1건, codex review 요청).
  * @param {any[]} recs @param {Set<string>} [itemUsers] 파일 전체의 response_item 사용자 발화(새 줄만 넘길 때 필요)
- * @returns {{session: string|null, turns: Turn[]}}
+ * @returns {{session: string|null, turns: Turn[], firstUser: string|null}}
  */
 export function parseCodex(recs, itemUsers = codexItemUsers(recs)) {
   /** @type {Turn[]} */
   const turns = [];
   let session = null;
+  /** @type {string|null} */
+  let firstUser = null;
   for (const r of recs) {
     const p = r?.payload;
     if (!p || typeof p !== 'object') continue;
@@ -237,7 +253,9 @@ export function parseCodex(recs, itemUsers = codexItemUsers(recs)) {
       continue;
     }
     if (r.type === 'event_msg' && p.type === 'item_completed' && p.item?.type === 'UserMessage') {
-      const t = cleanUserText(textOf(p.item.content, ['text', 'Text', 'input_text']));
+      const raw = textOf(p.item.content, ['text', 'Text', 'input_text']);
+      firstUser ??= kindText(raw);
+      const t = cleanUserText(raw);
       if (t && !itemUsers.has(t)) turns.push({ role: 'user', text: t, ts });
       continue;
     }
@@ -246,7 +264,9 @@ export function parseCodex(recs, itemUsers = codexItemUsers(recs)) {
       const t = textOf(p.content, ['output_text', 'text']).trim();
       if (t) turns.push({ role: 'agent', text: t, ts });
     } else if (p.type === 'message' && p.role === 'user') {
-      const t = cleanUserText(textOf(p.content, ['input_text', 'text']));
+      const raw = textOf(p.content, ['input_text', 'text']);
+      firstUser ??= kindText(raw);
+      const t = cleanUserText(raw);
       if (t) turns.push({ role: 'user', text: t, ts });
     } else if (p.type === 'custom_tool_call' && p.name === 'exec' && typeof p.input === 'string') {
       turns.push({ role: 'tool', text: codexExecLine(p.input), ts });
@@ -268,7 +288,7 @@ export function parseCodex(recs, itemUsers = codexItemUsers(recs)) {
       turns.push({ role: 'tool', text: actionLine(label, input), ts });
     }
   }
-  return { session, turns };
+  return { session, turns, firstUser };
 }
 
 /** 첫 줄로 형식을 고른다 @param {any[]} recs @returns {'claude'|'codex'} */
@@ -348,8 +368,8 @@ export function importTranscript(store, { home, file, format, sessionId, cwd }) 
   const project = projectKey(typeof recCwd === 'string' ? recCwd : cwd);
   const lastTs = all.reduce((m, x) => (typeof x?.timestamp === 'string' && !Number.isNaN(Date.parse(x.timestamp)) && x.timestamp > m ? x.timestamp : m), '');
   if (session && project && lastTs) {
-    const first = [...whole.turns, ...fresh.turns].find((x) => x.role === 'user');
-    store.noteSession({ session, project, kind: sessionKind(first?.text), lastTs });
+    // 종류는 기계 프롬프트를 걸러 내기 전의 첫 글로 정한다(걸러 낸 뒤에는 작업자 지시문이 사라진다)
+    store.noteSession({ session, project, kind: sessionKind(whole.firstUser ?? fresh.firstUser ?? undefined), lastTs });
   }
   writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, prefix: prefixHash(complete), session, format: fmt });
   return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad };

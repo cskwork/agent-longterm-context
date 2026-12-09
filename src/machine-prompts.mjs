@@ -1,21 +1,33 @@
 /**
- * 사용자 발화로 취급하지 않는 확인된 기계 프롬프트 접두사.
+ * 사용자 발화로 취급하지 않는 확인된 기계 프롬프트.
  * Orca 는 대화 제목·브랜치 이름을 짓거나, 재시작 뒤 작업을 잇거나, 작업자에게 지시를 보내거나, 작업자 보고를 코디네이터에게
  * 전할 때 사람 대신 프롬프트를 보낸다.
  * 실측(2026-12-08, 사용자 발화 450개): 이 글들이 사용자 발화 글자의 약 27%였다.
+ * kind 는 그 프롬프트로 시작한 세션의 종류(이어하기가 사람 세션만 고르게 한다). null 은 세션 종류를 정하지 않는 것.
+ * @type {{kind: 'worker'|'automation'|null, test: (t: string) => boolean}[]}
  */
-const MACHINE_PROMPT_PREFIXES = [
-  '<task-notification>',
-  "Name this chat from the user's first request",
-  'Generate a short git branch name',
-  'Orca restarted.',
-  'You are working inside Orca',
+const MACHINE_PROMPTS = [
+  { kind: null, test: (t) => t.startsWith('<task-notification>') },
+  { kind: 'automation', test: (t) => t.startsWith("Name this chat from the user's first request") },
+  // Orca 가 만드는 글 그대로(첫 줄과 둘째 줄). 사람이 "Generate a short git branch name …" 으로 묻는 글은 사용자 발화로 남긴다.
+  { kind: 'automation', test: (t) => /^Generate a short git branch name that summarizes the (?:coding task|code changes) described below\.\r?\nOutput ONLY the branch name on a single line, nothing else\./.test(t) },
+  { kind: null, test: (t) => t.startsWith('Orca restarted.') },
+  { kind: 'worker', test: (t) => t.startsWith('You are working inside Orca') },
   // 작업자가 코디네이터에게 보낸 보고·질문(코디네이터 세션에 사용자 줄로 들어온다)
-  '──── From:',
+  { kind: null, test: (t) => t.startsWith('──── From:') },
 ];
 
 /** @param {string} text */
 export function isMachinePrompt(text) {
   const t = text.trim();
-  return MACHINE_PROMPT_PREFIXES.some((p) => t.startsWith(p));
+  return MACHINE_PROMPTS.some((p) => p.test(t));
+}
+
+/**
+ * 기계 프롬프트가 정하는 세션 종류. 기계 프롬프트가 아니거나 종류를 정하지 않으면 null.
+ * @param {string} text @returns {'worker'|'automation'|null}
+ */
+export function machinePromptKind(text) {
+  const t = text.trim();
+  return MACHINE_PROMPTS.find((p) => p.test(t))?.kind ?? null;
 }

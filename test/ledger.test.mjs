@@ -324,3 +324,16 @@ test('recall queries: 검색어가 상한을 넘어도 각 묶음의 낱말이 �
   assert.deepEqual(p.sessions.map((g) => g.session).sort(), ['b', 'd']);
   assert.match(renderRecall(p, 'raw', 4000, s, { ledger: 'focus' }), /The vet said my dog/);
 });
+
+test('recall skipSessions: 뺀 세션 후보가 검색 상한(영어 bm25·한글 trigram)을 넘어도 다른 세션이 나온다(리뷰 #16)', (t) => {
+  const s = memStore(t, () => '2026-12-07T00:00:00.000Z');
+  const rows = [{ role: 'user', text: 'one deploy note 배포 기록', ts: '2026-12-01T00:00:00Z', session: 'other' }];
+  // 뺄 세션이 더 잘 맞고(낱말 반복) 더 최근이라 상한(영어 1000, 한글 1000)을 모두 차지한다
+  for (let i = 0; i < 1100; i++) rows.push({ role: 'user', text: `deploy deploy ${i} 배포 배포`, ts: '2026-12-02T00:00:00Z', session: 'busy' });
+  s.importEvents(rows);
+  for (const query of ['deploy', '배포']) {
+    const r = s.recall({ query, limit: 30, skipSessions: ['busy'] });
+    assert.deepEqual(r.sessions.map((g) => g.session), ['other'], query);
+    assert.equal(r.skipped, 1, query);
+  }
+});

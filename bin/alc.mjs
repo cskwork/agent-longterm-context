@@ -264,7 +264,8 @@ async function autoRecall(args) {
     if (!repeat && cwd && (d.continuation ?? true)) {
       const { projectKey } = await import('../src/project.mjs');
       const project = projectKey(cwd);
-      if (project) cont = store.continuation({ project, exclude: session ? [session, `conversation:${session}`] : [], budget: d.continuationBudget ?? 1400 });
+      // 이어하기 칸과 검색 결과를 합쳐 budget 을 넘지 않게 한다: 칸은 budget 안에서, 검색은 남은 몫으로
+      if (project) cont = store.continuation({ project, exclude: session ? [session, `conversation:${session}`] : [], budget: Math.min(d.continuationBudget ?? 1400, budget) });
     }
     if (!repeat && searchable) {
       const r = store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
@@ -273,9 +274,10 @@ async function autoRecall(args) {
       // 이어하기 칸에 실린 원문은 빼고, 남은 예산으로 싣는다
       const shown = new Set(cont?.ids ?? []);
       const events = r.events.filter((e) => !shown.has(e.id));
-      const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0);
-      if (!gated && r.items.length + r.probes.length + events.length > 0) {
-        const rest = cont ? Math.max(MIN_BUDGET, budget - estimateTokens(cont.text)) : budget;
+      // 세션 묶음은 펼칠 발화(turns)에서도 칸에 실린 원문을 뺀다(같은 발화를 두 번 싣지 않게)
+      const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter((e) => !shown.has(e.id)), turns: g.turns.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0);
+      const rest = cont ? budget - estimateTokens(cont.text) : budget;
+      if (!gated && rest >= MIN_BUDGET && r.items.length + r.probes.length + events.length > 0) {
         out = `<memory hits: past context found for this message; expand with context_read>
 ${(body = renderRecall(cont ? { ...r, events, sessions } : r, 'raw', rest, store, { ledger }))}
 </memory hits>

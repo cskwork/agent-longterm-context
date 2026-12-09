@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { projectKey, sessionKind } from '../src/project.mjs';
 import { Store } from '../src/store.mjs';
+import { estimateTokens } from '../src/tokens.mjs';
 import { ROOT, tmpHome } from './helpers.mjs';
 
 const norm = (p) => {
@@ -128,4 +130,103 @@ test('import-transcript 가 세션 메타를 남기고, auto-recall 첫 프롬�
   const elsewhere = path.join(home, 'elsewhere');
   fs.mkdirSync(elsewhere);
   assert.doesNotMatch(hook('계속', 'third', elsewhere).out, /previous session/);
+});
+
+test('projectKey: 이미 지운 형제 워크트리(<저장소>-<이름>)는 그 저장소로 묶고, 맞는 저장소가 없으면 폴더 그대로', (t) => {
+  // 저장소 밖 임시 폴더(저장소 안이면 상위 저장소로 먼저 묶인다)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'alc-pk-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, 'app', '.git'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'app-web', '.git'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'notrepo'), { recursive: true });
+  assert.equal(projectKey(path.join(home, 'app-1234')), norm(path.join(home, 'app')));
+  // 가장 긴 이름이 이긴다
+  assert.equal(projectKey(path.join(home, 'app-web-1234')), norm(path.join(home, 'app-web')));
+  // 저장소가 아닌 형제, 지우지 않은 폴더는 묶지 않는다
+  assert.equal(projectKey(path.join(home, 'notrepo-x')), norm(path.join(home, 'notrepo-x')));
+  fs.mkdirSync(path.join(home, 'app-live'));
+  assert.equal(projectKey(path.join(home, 'app-live')), norm(path.join(home, 'app-live')));
+});
+
+test('continuation: 한 줄도 예산보다 길면 예산 안으로 줄인다', (t) => {
+  const s = new Store({ file: ':memory:', bank: 'c' });
+  t.after(() => s.close());
+  put(s, 'a', [['user', '요청'], ['agent', '가'.repeat(5000)]], '2026-12-02T00:00:00Z');
+  s.noteSession({ session: 'a', project: 'p', kind: 'main', lastTs: '2026-12-02T00:01:00Z' });
+  const c = s.continuation({ project: 'p', budget: 150 });
+  assert.ok(c);
+  assert.ok(estimateTokens(c.text) <= 150, String(estimateTokens(c.text)));
+});
+
+test('import-transcript: 작업자 지시문으로 시작한 세션은 걸러 낸 뒤에도 worker 라 이어하기가 고르지 않는다(리뷰: #23+#24 합친 뒤)', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'proj');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const write = (name, recs) => {
+    const file = path.join(home, name);
+    fs.writeFileSync(file, `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', file]).code, 0);
+  };
+  write('human.jsonl', [
+    { type: 'user', sessionId: 'human', cwd: repo, timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '로그인 고쳐줘' } },
+    { type: 'assistant', sessionId: 'human', cwd: repo, timestamp: '2026-12-01T00:01:00Z', message: { content: [{ type: 'text', text: '사람 세션의 마지막 답' }] } },
+  ]);
+  write('worker.jsonl', [
+    { type: 'user', sessionId: 'worker', cwd: repo, timestamp: '2026-12-02T00:00:00Z', message: { role: 'user', content: '<system-reminder>x</system-reminder>You are working inside Orca, a multi-agent IDE. Task: 테스트' } },
+    { type: 'assistant', sessionId: 'worker', cwd: repo, timestamp: '2026-12-02T00:01:00Z', message: { content: [{ type: 'text', text: '작업자 보고' }] } },
+  ]);
+  const out = alc(home, ['auto-recall', '--bank', 'h'], JSON.stringify({ prompt: '계속', session_id: 'next', cwd: repo })).out;
+  assert.match(out, /사람 세션의 마지막 답/);
+  assert.doesNotMatch(out, /작업자 보고/);
+});
+
+test('auto-recall: 이어하기 칸과 검색 결과를 합쳐 budget 을 넘지 않고, 칸에 실린 발화를 검색 원장에 다시 싣지 않는다(리뷰 #24)', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'proj');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const file = path.join(home, 'prev.jsonl');
+  const recs = [
+    { type: 'user', sessionId: 'prev', cwd: repo, timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '결제 모듈 리팩터링 시작' } },
+    { type: 'assistant', sessionId: 'prev', cwd: repo, timestamp: '2026-12-01T00:01:00Z', message: { content: [{ type: 'text', text: '결제 모듈 첫 단계 완료' }] } },
+    { type: 'user', sessionId: 'prev', cwd: repo, timestamp: '2026-12-01T00:02:00Z', message: { role: 'user', content: '결제 모듈 다음 단계 진행' } },
+    { type: 'assistant', sessionId: 'prev', cwd: repo, timestamp: '2026-12-01T00:03:00Z', message: { content: [{ type: 'text', text: `결제 모듈 마무리 ${'나'.repeat(400)}` }] } },
+  ];
+  fs.writeFileSync(file, `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`);
+  assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', file]).code, 0);
+  const hook = (session, budget) => alc(home, ['auto-recall', '--bank', 'h', '--budget', String(budget)], JSON.stringify({ prompt: '결제 모듈', session_id: session, cwd: repo }));
+  const big = hook('n1', 8000);
+  assert.equal(big.code, 0, big.err);
+  assert.match(big.out, /<previous session/);
+  for (const line of ['결제 모듈 다음 단계 진행', '결제 모듈 첫 단계 완료']) assert.equal(big.out.split(line).length - 1, 1, line);
+  const small = hook('n2', 200);
+  assert.equal(small.code, 0, small.err);
+  assert.ok(estimateTokens(small.out) <= 200 + 20, String(estimateTokens(small.out)));
+});
+
+test('import-transcript: Codex 작업자 세션은 AGENTS.md·환경 정보 주입 뒤에 오는 작업자 지시문으로 worker 가 된다', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'proj');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const msg = (ts, text) => ({ timestamp: ts, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
+  const write = (name, recs) => {
+    const file = path.join(home, name);
+    fs.writeFileSync(file, `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', file]).code, 0);
+  };
+  write('human.jsonl', [
+    { timestamp: '2026-12-01T00:00:00Z', type: 'session_meta', payload: { id: 'ch', cwd: repo } },
+    msg('2026-12-01T00:00:01Z', '# AGENTS.md instructions\n<INSTRUCTIONS>x</INSTRUCTIONS>'),
+    msg('2026-12-01T00:00:02Z', '로그인 고쳐줘'),
+    { timestamp: '2026-12-01T00:01:00Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '사람 세션의 Codex 답' }] } },
+  ]);
+  write('worker.jsonl', [
+    { timestamp: '2026-12-02T00:00:00Z', type: 'session_meta', payload: { id: 'cw', cwd: repo } },
+    msg('2026-12-02T00:00:01Z', '# AGENTS.md instructions\n<INSTRUCTIONS>x</INSTRUCTIONS>'),
+    msg('2026-12-02T00:00:02Z', '<environment_context>\n<cwd>x</cwd>\n</environment_context>'),
+    msg('2026-12-02T00:00:03Z', 'You are working inside Orca, a multi-agent IDE. You are a dispatched worker.'),
+    { timestamp: '2026-12-02T00:01:00Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Codex 작업자 보고' }] } },
+  ]);
+  const out = alc(home, ['auto-recall', '--bank', 'h'], JSON.stringify({ prompt: '계속', session_id: 'next', cwd: repo })).out;
+  assert.match(out, /사람 세션의 Codex 답/);
+  assert.doesNotMatch(out, /Codex 작업자 보고/);
 });
