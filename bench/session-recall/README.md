@@ -162,6 +162,29 @@ Later turns by what was attached:
 | later2k, reminder only | 169 | 61.5% (the model searched in 40) | 75.1% |
 | hindsight, nothing attached | 270 | 65.2% (the model searched in 97) | 79.6% |
 
+## 5. Continuation block: replay of real transcripts
+
+**Question.** A new coding session usually continues earlier work in the same project, but its first prompt seldom says so ("계속", "다음 단계 진행해"). Does the first-prompt search bring back where the work left off, and does a block chosen by structure (the end of the most recent human session of the same project) do better?
+
+**Setup.** The author's Claude Code and Codex transcripts: 71 sessions in 15 projects (git repositories, worktrees merged), of which 34 were started by a person, 8 were Orca worker sessions and 29 were chat-title or branch-name prompts. Every event was imported in time order. Each user prompt of a human session was answered from the banks exactly as they were at that moment (no later event visible). First prompt as in the hook (focus ledger); later prompts only when the weight is at least 10. The continuation block is the shipped `Store.continuation()`. No LLM. The transcripts are private; only these counts are published.
+
+| Condition | First-prompt tokens p50 / p95 | Empty first prompt | Tokens attached, all sessions | First-prompt units from other projects | Picked the continued session (9) | Mentioned a file the session then touched (21) |
+|---|---|---|---|---|---|---|
+| One bank, current import, 8k | 6,822 / 7,828 | 35% | 669,101 | 82% | 0 | 0 |
+| One bank, final answers only (PR #23), 8k | 2,952 / 7,872 | 35% | 476,430 | 84% | 0 | 0 |
+| Per-project banks, 8k | 0 / 5,028 | 59% | 105,769 | 0% | 0 | 0 |
+| Per-project banks, 4k | 0 / 3,159 | 59% | 78,613 | 0% | 0 | 0 |
+| Per-project + continuation block, 4k total | 940 / 3,293 | 29% | 75,207 | 0% | 8 | 9 |
+| **Continuation block only (1,400)** | 781 / 1,304 | 29% | 33,183 | 0% | 8 | 9 |
+| One bank + continuation block, 8k | 3,628 / 7,871 | 6% | 488,563 | 80% | 8 | 9 |
+
+- "Continued session": among earlier human sessions of the same project, the one(s) sharing the most edited or read files (directory/name) with the new session. 9 sessions had such evidence. This truth does not use the rule that picks the block.
+- "Mentioned a file": the first-prompt context names a file (directory/name) that the session later reads or edits. 21 sessions touched files after their first prompt.
+- Empty first prompts of the continuation block are the 10 sessions that were the first in their project.
+- In 14 of 24 sessions, another session of the same project had been active within 30 minutes of the chosen one (parallel worktrees and agents). The block says so in one line instead of guessing between them.
+
+**Reading.** Search on the first prompt did not bring back the work being continued in any condition; scoping the search to the project removed the cross-project text but not this gap. The continuation block alone carried the measured benefit at 1,400 tokens. Samples are small (8 of 9 has a 95% interval of 56–98%), and the file measures are proxies for usefulness, not answer accuracy.
+
 ## Live observation
 
 In the session that built this, the gate attached new context on 4 later prompts (budget 2000), and all 4 were unrelated. Words such as "release", "test", "single", and "근데" matched other projects. This is anecdotal (n = 4). It fits the 47.5% `irrelevant` rate of strong matches in section 1.

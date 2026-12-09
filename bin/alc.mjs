@@ -220,7 +220,7 @@ async function autoRecall(args) {
   if (isMachinePrompt(prompt)) return 0;
   const { rankTerms } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
-  const { checkBudget } = await import('../src/tokens.mjs');
+  const { checkBudget, estimateTokens, MIN_BUDGET } = await import('../src/tokens.mjs');
   const { LEDGER_MODES } = await import('../src/config.mjs');
   const ctx = createContext({ cwd });
   try {
@@ -258,16 +258,33 @@ async function autoRecall(args) {
     let laterWeight = null;
     /** @type {any} */
     let signal = null;
+    // 이어하기: 첫 프롬프트에 같은 프로젝트의 직전 사람 세션 끝부분을 질의와 상관없이 붙인다("계속" 같은 프롬프트에도).
+    /** @type {{text: string, ids: number[], session: string} | null} */
+    let cont = null;
+    if (!repeat && cwd && (d.continuation ?? true)) {
+      const { projectKey } = await import('../src/project.mjs');
+      const project = projectKey(cwd);
+      if (project) cont = store.continuation({ project, exclude: session ? [session, `conversation:${session}`] : [], budget: d.continuationBudget ?? 1400 });
+    }
     if (!repeat && searchable) {
       const r = store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
       signal = r.signal;
       gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
-      if (!gated && r.items.length + r.probes.length + r.events.length > 0) {
+      // 이어하기 칸에 실린 원문은 빼고, 남은 예산으로 싣는다
+      const shown = new Set(cont?.ids ?? []);
+      const events = r.events.filter((e) => !shown.has(e.id));
+      const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0);
+      if (!gated && r.items.length + r.probes.length + events.length > 0) {
+        const rest = cont ? Math.max(MIN_BUDGET, budget - estimateTokens(cont.text)) : budget;
         out = `<memory hits: past context found for this message; expand with context_read>
-${(body = renderRecall(r, 'raw', budget, store, { ledger }))}
+${(body = renderRecall(cont ? { ...r, events, sessions } : r, 'raw', rest, store, { ledger }))}
 </memory hits>
 `;
       }
+    }
+    if (cont) {
+      out = `${cont.text}${out}`;
+      body = `${cont.text}${body}`;
     } else if (repeat && searchable && laterBudget > 0) {
       const attached = new Set(fs.readFileSync(/** @type {string} */ (marker), 'utf8').split('\n').filter(Boolean).map(Number));
       const own = new Set([session, `conversation:${session}`]);
@@ -297,7 +314,7 @@ ${body}
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }
@@ -330,7 +347,7 @@ async function importTranscriptCmd(args) {
   try {
     const bank = await hookBank(v, ctx.config, cwd);
     if (bank === null) return 0;
-    const r = importTranscript(ctx.store(bank), { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId });
+    const r = importTranscript(ctx.store(bank), { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId, cwd });
     const cpu = process.cpuUsage(c0);
     telemetry(ctx, 'import', { bank, file, ...r, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
     if (v.verbose) process.stdout.write(`${JSON.stringify({ bank, ...r })}\n`);

@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AlcError } from './errors.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
+import { projectKey, sessionKind } from './project.mjs';
 import { LIMITS } from './store.mjs';
 
 /** 도구 실행 요약에서 대상(명령·경로 등)을 보여 주는 글자 수 */
@@ -301,10 +302,11 @@ function writeCursor(f, v) {
 /**
  * 대화 기록 파일의 새 줄을 뱅크에 넣는다.
  * @param {import('./store.mjs').Store} store
- * @param {{home: string, file: string, format?: 'claude'|'codex', sessionId?: string}} o
+ * 세션 메타(프로젝트·종류·마지막 활동)도 남긴다. 작업 폴더는 기록 안의 cwd, 없으면 훅이 준 cwd.
+ * @param {{home: string, file: string, format?: 'claude'|'codex', sessionId?: string, cwd?: string}} o
  * @returns {{added: number, lines: number, session: string|null, skipped: number}}
  */
-export function importTranscript(store, { home, file, format, sessionId }) {
+export function importTranscript(store, { home, file, format, sessionId, cwd }) {
   if (!fs.existsSync(file)) throw new AlcError('INVALID_INPUT', `대화 기록 파일이 없음: ${file}`);
   const cfile = cursorFile(home, store.bank, file);
   const raw = fs.readFileSync(file, 'utf8');
@@ -342,6 +344,13 @@ export function importTranscript(store, { home, file, format, sessionId }) {
     }
   }
   const r = store.importEventsOnce(rows);
+  const recCwd = fmt === 'codex' ? all.find((x) => x?.type === 'session_meta')?.payload?.cwd : all.find((x) => typeof x?.cwd === 'string')?.cwd;
+  const project = projectKey(typeof recCwd === 'string' ? recCwd : cwd);
+  const lastTs = all.reduce((m, x) => (typeof x?.timestamp === 'string' && !Number.isNaN(Date.parse(x.timestamp)) && x.timestamp > m ? x.timestamp : m), '');
+  if (session && project && lastTs) {
+    const first = [...whole.turns, ...fresh.turns].find((x) => x.role === 'user');
+    store.noteSession({ session, project, kind: sessionKind(first?.text), lastTs });
+  }
   writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, prefix: prefixHash(complete), session, format: fmt });
   return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad };
 }

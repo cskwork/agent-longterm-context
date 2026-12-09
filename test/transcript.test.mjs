@@ -212,7 +212,7 @@ test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로
   assert.equal(bankForCwd(c, '/w/shop/worktrees/x'), 'shop');
   assert.equal(bankForCwd(c, '/w/shop/sub'), 'sub');
   assert.equal(bankForCwd(c, '/w/shop-other'), null);
-  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, laterMinWeight: undefined, laterBudget: undefined, recency: undefined });
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, laterMinWeight: undefined, laterBudget: undefined, recency: undefined, continuation: undefined, continuationBudget: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
   for (const recall of [{ budget: 0 }, { recency: { halfLifeDays: 30, weight: null } }, { minWeight: 'x' }]) {
@@ -279,7 +279,8 @@ test('auto-recall firstPromptOnly: 세션마다 처음 붙인 한 번만 회상�
   const home = tmpHome(t);
   const proj = path.join(home, 'proj');
   fs.mkdirSync(proj);
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, firstPromptOnly: true } }));
+  // 이어하기(continuation)는 일치가 없어도 붙으므로 여기서는 끄고 검색 회상의 표식만 본다(이어하기는 test/continuation.test.mjs)
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [proj]: 'proj' }, recall: { budget: 2000, firstPromptOnly: true, continuation: false } }));
   const env = { ...process.env, ALC_HOME: home };
   delete env.ALC_BANK;
   delete env.ALC_AUTO_RECALL;

@@ -24,6 +24,7 @@ import { isMachinePrompt } from './machine-prompts.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { countMatches, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
 import { chunkText, passageHash } from './passages.mjs';
+import { estimateTokens } from './tokens.mjs';
 
 export const KINDS = ['constraint', 'goal', 'decision', 'preference', 'fact', 'intent', 'question'];
 export const CERTAINTIES = ['confirmed', 'inferred'];
@@ -121,6 +122,26 @@ CREATE INDEX passages_event ON passages(event_id);
 CREATE VIRTUAL TABLE pass_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE pass_ko USING fts5(text, tokenize = 'unicode61');
 `;
+
+// 세션 메타(대화 기록 가져오기가 채운다): 프로젝트·종류·마지막 활동 시각. 원문과 따로 두는 보조 표라 스키마 버전을 올리지 않는다
+// (이전 버전은 이 표를 모른 채 그대로 읽는다).
+const SESSION_META_DDL = `
+CREATE TABLE IF NOT EXISTS session_meta (
+  session TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  last_ts TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_meta_project ON session_meta(project, last_ts);
+`;
+
+/** 이어하기에서 "같이 돌던 다른 세션"으로 알려 줄 활동 간격 */
+const CONCURRENT_MS = 30 * 60 * 1000;
+/** 응답할 것이 없을 때 에이전트가 남기는 자리표시 글: 결과가 아니다 */
+const NO_RESPONSE = /^No response requested\.?$/i;
+const NOTE_SECTIONS =/(?:^|\n)[ \t]*(?:\d+\.[ \t]*)?(?:Pending Tasks|Current Work|Optional Next Step)[ \t]*:?/i;
+/** @param {string} s @param {number} n 앞과 끝을 남기고 가운데를 줄인다 */
+const clipMiddle = (s, n) => (s.length <= n ? s : `${s.slice(0, Math.floor(n * 0.4))} … ${s.slice(s.length - Math.ceil(n * 0.6))}`);
 
 const DDL = `
 CREATE TABLE events (
@@ -286,6 +307,7 @@ export class Store {
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL;');
     this.#migrate();
+    this.db.exec(SESSION_META_DDL);
   }
 
   /** @param {{home: string, bank: string, now?: () => string}} o */
@@ -423,6 +445,70 @@ export class Store {
       }
       return { added, skipped: list.length - added };
     });
+  }
+
+  /**
+   * 세션 메타를 남긴다. 마지막 활동 시각은 더 늦은 쪽을 남긴다.
+   * @param {{session: string, project: string, kind: 'main'|'worker'|'automation', lastTs: string}} o
+   */
+  noteSession({ session, project, kind, lastTs }) {
+    this.db
+      .prepare('INSERT INTO session_meta (session, project, kind, last_ts) VALUES (?, ?, ?, ?) ON CONFLICT(session) DO UPDATE SET project = excluded.project, kind = excluded.kind, last_ts = max(last_ts, excluded.last_ts)')
+      .run(session, project, kind, isoTime('lastTs', lastTs));
+  }
+
+  /**
+   * 이어하기: 같은 프로젝트에서 가장 최근에 활동한 사람 세션(main)의 끝부분 — 마지막 사용자 발화 2개와 그 직전 에이전트 최종 답,
+   * 마지막 최종 답, 최근 압축 요약의 남은 일·다음 단계 절. 검색이 아니라 구조로 고른다(첫 프롬프트는 직전 작업을 가리키지 않는
+   * 경우가 많다). 30분 안에 같이 활동한 다른 세션이 있으면 한 줄로 알린다.
+   * @param {{project: string, exclude?: string[], budget?: number}} o
+   * @returns {{text: string, ids: number[], session: string} | null}
+   */
+  continuation({ project, exclude = [], budget = 1400 }) {
+    const rows = /** @type {{session: string, last_ts: string}[]} */ (this.db
+      .prepare("SELECT session, last_ts FROM session_meta WHERE project = ? AND kind = 'main' ORDER BY last_ts DESC LIMIT ?")
+      .all(project, exclude.length + 4)).filter((r) => !exclude.includes(r.session));
+    const [pred, ...rest] = rows;
+    if (!pred) return null;
+    const evs = /** @type {{id: number, ts: string, role: string, text: string}[]} */ (this.db
+      .prepare("SELECT id, ts, role, text FROM events WHERE session = ? AND role IN ('user', 'agent', 'note') ORDER BY ts DESC, id DESC LIMIT 400")
+      .all(pred.session)).reverse().filter((e) => !(e.role === 'agent' && NO_RESPONSE.test(e.text.trim())));
+    if (!evs.length) return null;
+    // 최종 답 = 다음 (도구 아닌) 발화가 사용자이거나 마지막인 에이전트 발화
+    const final = (i) => evs[i]?.role === 'agent' && (i === evs.length - 1 || evs[i + 1].role !== 'agent');
+    const pick = new Set();
+    const users = evs.map((e, i) => (e.role === 'user' ? i : -1)).filter((i) => i >= 0).slice(-2);
+    for (const i of users) {
+      pick.add(i);
+      if (final(i - 1)) pick.add(i - 1);
+    }
+    for (let i = evs.length - 1; i >= 0; i--) if (final(i)) { pick.add(i); break; }
+    const note = evs.findLastIndex((e) => e.role === 'note');
+    if (note >= 0) pick.add(note);
+    const line = (i) => {
+      const e = evs[i];
+      let body = e.text;
+      if (e.role === 'note') {
+        const m = NOTE_SECTIONS.exec(body);
+        body = clipMiddle(m ? body.slice(m.index).trim() : body, 2400);
+      } else body = clipMiddle(body.trim(), e.role === 'user' ? 800 : 1500);
+      return `ev#${e.id} [${e.role} ${e.ts.slice(0, 16).replace('T', ' ')}] ${body}`;
+    };
+    const others = rest.filter((r) => Date.parse(pred.last_ts) - Date.parse(r.last_ts) < CONCURRENT_MS).slice(0, 3);
+    const head = `<previous session in this project: last active ${pred.last_ts.slice(0, 16).replace('T', ' ')}; where the last work left off>`;
+    const tail = `${others.length ? `other sessions of this project were active within 30 min of it (${others.map((r) => r.last_ts.slice(0, 16).replace('T', ' ')).join(', ')}); this may not be the work being continued\n` : ''}</previous session>\n`;
+    // 예산 안에서 최근 것부터 남긴다
+    const kept = [];
+    for (const i of [...pick].sort((a, b) => b - a)) {
+      const l = line(i);
+      if (estimateTokens([head, l, ...kept, tail].join('\n')) > budget) {
+        if (kept.length === 0) kept.push(l.slice(0, Math.max(0, budget * 2)));
+        break;
+      }
+      kept.unshift(l);
+    }
+    const text = `${head}\n${kept.join('\n')}\n${tail}`;
+    return { text, ids: [...text.matchAll(/ev#(\d+)/g)].map((m) => Number(m[1])), session: pred.session };
   }
 
   /** @param {number} id */
