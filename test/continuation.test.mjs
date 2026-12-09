@@ -230,3 +230,32 @@ test('import-transcript: Codex 작업자 세션은 AGENTS.md·환경 정보 주�
   assert.match(out, /사람 세션의 Codex 답/);
   assert.doesNotMatch(out, /Codex 작업자 보고/);
 });
+
+test('auto-recall --max-chars: 붙일 글 전체를 글자 상한 안에 맞추고(기본 9500, Claude Code 미리보기 한도 10,000자), 구조는 유지한다', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'proj');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const file = path.join(home, 'prev.jsonl');
+  const recs = [];
+  for (let i = 0; i < 40; i++) {
+    recs.push({ type: 'user', sessionId: `s${i}`, cwd: repo, timestamp: `2026-12-01T00:${String(i).padStart(2, '0')}:00Z`, message: { role: 'user', content: `결제 모듈 배포 점검 ${i} ${'가'.repeat(300)}` } });
+    recs.push({ type: 'assistant', sessionId: `s${i}`, cwd: repo, timestamp: `2026-12-01T00:${String(i).padStart(2, '0')}:30Z`, message: { content: [{ type: 'text', text: `결제 모듈 배포 결과 ${i} ${'나'.repeat(600)}` }] } });
+  }
+  fs.writeFileSync(file, `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`);
+  for (let i = 0; i < 40; i++) {
+    const one = path.join(home, `s${i}.jsonl`);
+    fs.writeFileSync(one, `${recs.slice(i * 2, i * 2 + 2).map((r) => JSON.stringify(r)).join('\n')}\n`);
+    assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', one]).code, 0);
+  }
+  const hook = (session, extra) => alc(home, ['auto-recall', '--bank', 'h', '--budget', '16000', ...extra], JSON.stringify({ prompt: '배포 결과 모듈', session_id: session, cwd: repo }));
+  const free = hook('a', ['--max-chars', '0']);
+  assert.equal(free.code, 0, free.err);
+  assert.ok(free.out.length > 9500, String(free.out.length));
+  const def = hook('b', []);
+  assert.equal(def.code, 0, def.err);
+  assert.ok(def.out.length <= 9500 && def.out.length > 4000, String(def.out.length));
+  assert.match(def.out, /<previous session/);
+  assert.match(def.out, /<\/memory hits>\n$/);
+  const small = hook('c', ['--max-chars', '3000']);
+  assert.ok(small.out.length <= 3000, String(small.out.length));
+});

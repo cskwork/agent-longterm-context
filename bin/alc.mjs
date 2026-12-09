@@ -41,6 +41,8 @@ const HELP = `alc — agent-longterm-context CLI
         예산 laterBudget(기본 8000)으로 붙인다. 아니면 기억 도구를 쓰라는 한 줄 안내만 붙인다(reminder). 세션 이름이 없으면 매번 회상한다.
         가중치 = 원문 한 조각이 담은 프롬프트 낱말의 드묾 점수 ln(1 + 조각 수 / 그 낱말이 든 조각 수) 의 합.
         [--every-prompt]: 매 프롬프트 회상(firstPromptOnly 끄기). [--first-prompt-only]: 설정과 관계없이 켜기. [--no-reminder]: 한 줄 안내 끄기.
+        [--max-chars n]: 붙일 글 전체의 글자 상한(기본 9500, 0 이면 없음). 넘으면 예산을 줄여 다시 조립한다.
+          Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼고 앞 2KB 만 보여 준다.
         [--later-min-weight n] [--later-budget n]: 이후 프롬프트의 기준·예산(--later-budget 0 이면 이후 프롬프트는 다시 검색하지 않음).
         뱅크·예산·원장·firstPromptOnly·reminder·laterMinWeight·laterBudget 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
@@ -82,7 +84,7 @@ const SPECS = {
   recall: { also: { type: 'string', multiple: true }, skip: { type: 'string', multiple: true }, since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' }, 'max-chars': { type: 'string' } },
   'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   migrate: { apply: { type: 'boolean' }, 'include-automated': { type: 'boolean' }, map: { type: 'string', multiple: true }, 'hindsight-url': { type: 'string' }, 'hindsight-file': { type: 'string' }, 'claude-dir': { type: 'string' }, 'codex-dir': { type: 'string' } },
@@ -191,6 +193,8 @@ function telemetry({ home, config }, name, rec) {
 /** 자동 회상 (UserPromptSubmit 훅). 출력이 그대로 모델 맥락에 붙는다. @param {string[]} args */
 // The reminder must make the model search when the answer is not in the conversation: with the old wording, models
 // answered from the first-prompt ledger and searched in 23 of 197 LoCoMo later turns (Hindsight's bare tool: 97 of 270).
+/** 훅 출력 글자 상한 기본값. Claude Code 는 10,000자(UTF-16 길이, 바이트 아님)를 넘는 훅 출력을 파일로 빼고 앞 2KB만 보여 준다. */
+const DEFAULT_MAX_CHARS = 9500;
 const REMINDER = (bank) => `Memory (bank=${bank}) was searched only for this session's first prompt. If this message needs facts, decisions, or past work that are not in this conversation, search memory before answering: call context_recall with 2-5 distinctive keywords, then context_read on the hits. For lists or facts spread over several sessions, search again with related words and in the other language (Korean/English). (Hermes: alc_recall, alc_read)`;
 
 async function autoRecall(args) {
@@ -261,33 +265,56 @@ async function autoRecall(args) {
     // 이어하기: 첫 프롬프트에 같은 프로젝트의 직전 사람 세션 끝부분을 질의와 상관없이 붙인다("계속" 같은 프롬프트에도).
     /** @type {{text: string, ids: number[], session: string} | null} */
     let cont = null;
-    if (!repeat && cwd && (d.continuation ?? true)) {
+    /** 붙일 글 전체의 글자 상한. Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼고 앞 2KB 미리보기만 대화에 넣는다(2026-12-09 실측). */
+    const maxChars = int('max-chars', v['max-chars']) ?? d.maxChars ?? DEFAULT_MAX_CHARS;
+    /**
+     * 예산 → {out, body} 조립 함수를 글자 상한 안에 맞춘다. 넘으면 검색은 다시 하지 않고 예산만 비율대로 줄여 다시 조립한다
+     * (뒤를 잘라 내면 원장 구조가 깨진다). @param {(scale: number) => {out: string, body: string}} compose
+     */
+    const fit = (compose) => {
+      let res = compose(1);
+      let scale = 1;
+      for (let i = 0; maxChars > 0 && res.out.length > maxChars && i < 8; i++) {
+        scale *= (maxChars / res.out.length) * 0.95;
+        res = compose(scale);
+      }
+      if (maxChars > 0 && res.out.length > maxChars) throw new Error(`auto-recall: 최소 예산으로도 ${maxChars}자를 넘음 (${res.out.length}자)`);
+      return res;
+    };
+    /** @param {number} b @param {number} scale */
+    const scaled = (b, scale) => Math.max(MIN_BUDGET, Math.floor(b * scale));
+    if (!repeat) {
       const { projectKey } = await import('../src/project.mjs');
-      const project = projectKey(cwd);
-      // 이어하기 칸과 검색 결과를 합쳐 budget 을 넘지 않게 한다: 칸은 budget 안에서, 검색은 남은 몫으로
-      if (project) cont = store.continuation({ project, exclude: session ? [session, `conversation:${session}`] : [], budget: Math.min(d.continuationBudget ?? 1400, budget) });
-    }
-    if (!repeat && searchable) {
-      const r = store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
-      signal = r.signal;
-      gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
-      // 이어하기 칸에 실린 원문은 빼고, 남은 예산으로 싣는다
-      const shown = new Set(cont?.ids ?? []);
-      const events = r.events.filter((e) => !shown.has(e.id));
-      // 세션 묶음은 펼칠 발화(turns)에서도 칸에 실린 원문을 뺀다(같은 발화를 두 번 싣지 않게)
-      const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter((e) => !shown.has(e.id)), turns: g.turns.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0);
-      const rest = cont ? budget - estimateTokens(cont.text) : budget;
-      if (!gated && rest >= MIN_BUDGET && r.items.length + r.probes.length + events.length > 0) {
-        out = `<memory hits: past context found for this message; expand with context_read>
-${(body = renderRecall(cont ? { ...r, events, sessions } : r, 'raw', rest, store, { ledger }))}
+      const project = cwd && (d.continuation ?? true) ? projectKey(cwd) : null;
+      const r = searchable ? store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' }) : null;
+      if (r) {
+        signal = r.signal;
+        gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
+      }
+      ({ out, body } = fit((scale) => {
+        const b = scaled(budget, scale);
+        // 이어하기 칸과 검색 결과를 합쳐 budget 을 넘지 않게 한다: 칸은 budget 안에서, 검색은 남은 몫으로
+        cont = project ? store.continuation({ project, exclude: session ? [session, `conversation:${session}`] : [], budget: Math.min(scaled(d.continuationBudget ?? 1400, scale), b) }) : null;
+        let o = '';
+        let bd = '';
+        if (r) {
+          // 이어하기 칸에 실린 원문은 빼고, 남은 예산으로 싣는다
+          const shown = new Set(cont?.ids ?? []);
+          const events = r.events.filter((e) => !shown.has(e.id));
+          // 세션 묶음은 펼칠 발화(turns)에서도 칸에 실린 원문을 뺀다(같은 발화를 두 번 싣지 않게)
+          const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter((e) => !shown.has(e.id)), turns: g.turns.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0);
+          const rest = cont ? b - estimateTokens(cont.text) : b;
+          if (!gated && rest >= MIN_BUDGET && r.items.length + r.probes.length + events.length > 0) {
+            bd = renderRecall(cont ? { ...r, events, sessions } : r, 'raw', rest, store, { ledger });
+            o = `<memory hits: past context found for this message; expand with context_read>
+${bd}
 </memory hits>
 `;
-      }
-    }
-    if (cont) {
-      out = `${cont.text}${out}`;
-      body = `${cont.text}${body}`;
-    } else if (repeat && searchable && laterBudget > 0) {
+          }
+        }
+        return cont ? { out: `${cont.text}${o}`, body: `${cont.text}${bd}` } : { out: o, body: bd };
+      }));
+    } else if (searchable && laterBudget > 0) {
       const attached = new Set(fs.readFileSync(/** @type {string} */ (marker), 'utf8').split('\n').filter(Boolean).map(Number));
       const own = new Set([session, `conversation:${session}`]);
       /** @param {any} e */
@@ -299,11 +326,13 @@ ${(body = renderRecall(cont ? { ...r, events, sessions } : r, 'raw', rest, store
       laterWeight = Math.max(0, ...freshEvents.map((e) => e.coverage * qw));
       if (laterWeight > 0 && laterWeight >= laterMinWeight) {
         const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0);
-        body = renderRecall({ ...r, items: [], probes: [], events: freshEvents, sessions }, 'raw', laterBudget, store, { ledger });
-        out = `<memory hits: new past context for this message, not in this conversation; expand with context_read>
-${body}
+        ({ out, body } = fit((scale) => {
+          const bd = renderRecall({ ...r, items: [], probes: [], events: freshEvents, sessions }, 'raw', scaled(laterBudget, scale), store, { ledger });
+          return { body: bd, out: `<memory hits: new past context for this message, not in this conversation; expand with context_read>
+${bd}
 </memory hits>
-`;
+` };
+        }));
       }
     }
     if (repeat && !out && reminder) out = `<memory reminder>${REMINDER(bank)}</memory reminder>\n`;
@@ -316,7 +345,7 @@ ${body}
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, max_chars: maxChars, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }

@@ -215,7 +215,7 @@ test('config: 작업 폴더 → 뱅크는 하위 폴더까지, 가장 긴 경로
   assert.equal(bankForCwd(c, '/w/shop/worktrees/x'), 'shop');
   assert.equal(bankForCwd(c, '/w/shop/sub'), 'sub');
   assert.equal(bankForCwd(c, '/w/shop-other'), null);
-  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, laterMinWeight: undefined, laterBudget: undefined, recency: undefined, continuation: undefined, continuationBudget: undefined });
+  assert.deepEqual(c.recall, { budget: 8000, ledger: 'hits', excludeRoles: ['tool'], minWeight: undefined, firstPromptOnly: undefined, reminder: undefined, laterMinWeight: undefined, laterBudget: undefined, recency: undefined, continuation: undefined, continuationBudget: undefined, maxChars: undefined });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { excludeRoles: ['user'] } }));
   assert.throws(() => loadConfig(home), /excludeRoles/);
   for (const recall of [{ budget: 0 }, { recency: { halfLifeDays: 30, weight: null } }, { minWeight: 'x' }]) {

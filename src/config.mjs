@@ -9,6 +9,8 @@
 //     아직 붙이지 않은 기억의 가중치가 laterMinWeight 이상이면 laterBudget 으로 붙인다. laterBudget 0 이면 다시 검색하지 않는다.
 //   reminder: 자동 회상 전용. 기본 true. 이후 프롬프트에 붙일 기억이 없으면 기억 도구를 쓰라는 한 줄 안내를 붙인다.
 //   minWeight: 자동 회상 전용. 가장 잘 맞은 원문의 드문 낱말 가중치 합(signal.bestWeight)이 이보다 낮으면 아무것도 붙이지 않는다.
+//   maxChars: 자동 회상 전용. 기본 9500, 0 이면 없음. 붙일 글 전체의 글자 상한. Claude Code 는 훅 출력이 10,000자를 넘으면
+//     파일로 빼고 앞 2KB 미리보기만 대화에 넣는다(2026-12-09 실측). 넘으면 예산을 줄여 다시 조립한다.
 //   continuation, continuationBudget: 자동 회상 전용. 기본 true, 1400. 첫 프롬프트에 같은 프로젝트(git 저장소, 워크트리 포함)의
 //     직전 사람 세션 끝부분(마지막 요청·최종 답·압축 요약의 남은 일)을 질의와 상관없이 먼저 붙인다. 이 토큰은 budget 안에서 쓴다.
 // }
@@ -26,7 +28,7 @@ import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 export const LEDGER_MODES = ['session', 'hits', 'focus'];
 
 /**
- * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number}} RecallDefaults
+ * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number, maxChars?: number}} RecallDefaults
  * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
  */
 
@@ -74,9 +76,10 @@ function checkRecall(r, file) {
   if (r.laterBudget !== undefined && !(Number.isInteger(r.laterBudget) && r.laterBudget >= 0)) throw new AlcError('CONFIG', `${file}: recall.laterBudget 는 0 이상 정수`);
   const num = (x) => typeof x === 'number' && Number.isFinite(x);
   if (r.recency !== undefined && !(r.recency && num(r.recency.halfLifeDays) && num(r.recency.weight) && r.recency.halfLifeDays > 0 && r.recency.weight >= 0)) throw new AlcError('CONFIG', `${file}: recall.recency 는 {halfLifeDays > 0, weight >= 0}`);
+  if (r.maxChars !== undefined && !(Number.isInteger(r.maxChars) && r.maxChars >= 0)) throw new AlcError('CONFIG', `${file}: recall.maxChars 는 0 이상 정수`);
   if (r.continuation !== undefined && typeof r.continuation !== 'boolean') throw new AlcError('CONFIG', `${file}: recall.continuation 은 true/false`);
   if (r.continuationBudget !== undefined && !(Number.isInteger(r.continuationBudget) && r.continuationBudget >= MIN_BUDGET && r.continuationBudget <= MAX_BUDGET)) throw new AlcError('CONFIG', `${file}: recall.continuationBudget 은 ${MIN_BUDGET}~${MAX_BUDGET} 정수여야 함`);
-  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, firstPromptOnly: r.firstPromptOnly, reminder: r.reminder, laterMinWeight: r.laterMinWeight, laterBudget: r.laterBudget, recency: r.recency, continuation: r.continuation, continuationBudget: r.continuationBudget };
+  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, firstPromptOnly: r.firstPromptOnly, reminder: r.reminder, laterMinWeight: r.laterMinWeight, laterBudget: r.laterBudget, recency: r.recency, continuation: r.continuation, continuationBudget: r.continuationBudget, maxChars: r.maxChars };
 }
 
 /**
