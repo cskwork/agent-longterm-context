@@ -44,7 +44,7 @@
    ```sh
    claude mcp add --scope user agent-longterm-context -- node <REPO>/src/mcp.mjs
    ```
-   `~/.claude/settings.json` 의 `hooks` 에 두 훅을 더한다. `auto-recall` 은 프롬프트로 기억을 찾아 붙이고, `import-transcript` 는 턴이 끝날 때 대화 기록의 새 줄(사용자·에이전트 발화, 도구 한 줄 요약)을 저장한다. 두 훅 모두 연결 안 된 폴더에서는 아무것도 하지 않는다.
+   `~/.claude/settings.json` 의 `hooks` 에 두 훅을 더한다. `auto-recall` 은 프롬프트로 기억을 찾아 붙이고, `import-transcript` 는 턴이 끝날 때 대화 기록의 새 줄에서 사람이 쓴 글, 그 바로 앞의 에이전트 최종 답, 대화 압축 요약만 저장한다(도구 실행·중간 발화·Orca 같은 도구가 보낸 프롬프트는 넣지 않는다). 두 훅 모두 연결 안 된 폴더에서는 아무것도 하지 않는다.
    ```json
    { "hooks": {
      "UserPromptSubmit": [ { "hooks": [ { "type": "command", "timeout": 15,

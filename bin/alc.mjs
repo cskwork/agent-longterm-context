@@ -44,7 +44,7 @@ const HELP = `alc — agent-longterm-context CLI
         [--later-min-weight n] [--later-budget n]: 이후 프롬프트의 기준·예산(--later-budget 0 이면 이후 프롬프트는 다시 검색하지 않음).
         뱅크·예산·원장·firstPromptOnly·reminder·laterMinWeight·laterBudget 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
-        대화 기록(JSONL)의 새 줄을 원문으로 넣는다. --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
+        대화 기록(JSONL)의 새 줄에서 사람이 쓴 글, 그 앞의 에이전트 최종 답, 대화 압축 요약만 원문으로 넣는다(도구 실행·중간 발화는 넣지 않음). --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
         사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
   migrate <claude-memory|hindsight|transcripts|all> [--apply] [--include-automated]
         [--map <hindsight 뱅크 또는 태그>=<뱅크>]... [--hindsight-url u(기본 ALC_HINDSIGHT_URL 또는 http://127.0.0.1:8888)] [--hindsight-file f] [--claude-dir d] [--codex-dir d]

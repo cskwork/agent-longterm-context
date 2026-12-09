@@ -1,7 +1,11 @@
 // 코딩 에이전트 대화 기록(Claude Code·Codex JSONL)을 원문 사건으로 바꿔 넣는다.
 //
 // 자동 회상 훅의 --log 는 사용자 프롬프트만 남긴다. 그러면 에이전트가 보고한 결과·원인·결정이 기억에 없다.
-// 이 모듈은 Stop 훅에서 대화 기록 파일을 읽어 사용자·에이전트 발화와 도구 실행 한 줄 요약을 넣는다.
+// 이 모듈은 Stop 훅에서 대화 기록 파일을 읽어 기억할 가치가 있는 것만 넣는다(essentials).
+//   - 사람이 쓴 글: 프롬프트, 선택지 질문의 답, 계획 승인, 도구 거절 때 남긴 말
+//   - 그 글의 앞 맥락: 사람 글 바로 앞의 에이전트 최종 답(선택지 질문·계획 본문 포함). 사람 글은 이것 없이는 뜻을 모른다
+//   - 대화 압축 요약(role note)
+//   도구 실행·에이전트 중간 발화·기계가 보낸 프롬프트는 넣지 않는다(실측: 대화 기록 글자의 70% 이상).
 //   - 뱅크·파일별 진행 위치(줄 수)를 <home>/cursors/ 에 남겨 다음 Stop 에서는 새 줄만 읽는다(속도용).
 //   - 겹침 방지는 진행 위치가 아니라 저장소가 맡는다: 세션·시각·역할·본문이 같은 원문은 넣지 않는다(Store.importEventsOnce).
 //     그래서 진행 위치가 깨지거나 없어도, 두 훅이 동시에 돌아도, 다른 경로로 먼저 들어간 기록이 있어도 겹치지 않는다.
@@ -22,8 +26,48 @@ const TARGET_KEYS = ['command', 'cmd', 'file_path', 'path', 'pattern', 'url', 'q
 const INJECTED_PREFIXES = ['<local-command-caveat>', '<local-command-stdout>', '# AGENTS.md instructions', '<environment_context>', '<user_instructions>', '<turn_aborted>', '[Request interrupted'];
 
 /**
- * @typedef {{role: 'user'|'agent'|'tool', text: string, ts: string}} Turn
+ * @typedef {{role: 'user'|'agent'|'tool'|'note', text: string, ts: string}} Turn
  */
+
+/** Claude Code 가 대화를 압축한 뒤 이어 가는 세션의 첫 글(요약) */
+const CONTINUATION_PREFIX = 'This session is being continued from a previous conversation';
+/** 응답할 것이 없을 때 에이전트가 남기는 자리표시 글 */
+const NO_RESPONSE = /^No response requested\.?$/i;
+/** 도구 거절 때 사용자가 남긴 말 */
+const USER_SAID = /the user said:\s*([\s\S]+)$/i;
+
+/** 선택지 질문 → 에이전트 발화 한 덩어리 @param {any} input */
+function questionText(input) {
+  const qs = Array.isArray(input?.questions) ? input.questions : [];
+  return qs.map((q) => {
+    const opts = Array.isArray(q?.options) ? q.options.map((o) => (typeof o === 'string' ? o : o?.label)).filter(Boolean) : [];
+    return `${q?.question ?? q?.title ?? ''}${opts.length ? ` (선택지: ${opts.join(' / ')})` : ''}`.trim();
+  }).filter(Boolean).join('\n');
+}
+
+/** 선택지 질문의 답 @param {any} answers @param {string} fallback */
+function answerText(answers, fallback) {
+  const list = answers && typeof answers === 'object' ? Object.entries(answers).filter(([, a]) => typeof a === 'string' && a.trim()) : [];
+  if (list.length === 1) return list[0][1].trim();
+  if (list.length > 1) return list.map(([q, a]) => `${q.slice(0, 80)} → ${a.trim()}`).join('\n');
+  return fallback.replace(/^.*?have been answered:\s*/s, '').trim();
+}
+
+/**
+ * 기억할 것만 남긴다: 사람 글, 압축 요약, 그리고 사람 글(또는 끝) 바로 앞의 에이전트 최종 답.
+ * 도구 실행 한 줄과, 뒤에 같은 차례의 에이전트 발화가 또 있는 중간 발화는 뺀다.
+ * @param {Turn[]} turns @returns {Turn[]}
+ */
+export function essentials(turns) {
+  const out = [];
+  turns.forEach((t, i) => {
+    if (t.role === 'user' || t.role === 'note') return out.push(t);
+    if (t.role !== 'agent') return;
+    const next = turns.slice(i + 1).find((x) => x.role !== 'tool');
+    if (!next || next.role !== 'agent') out.push(t);
+  });
+  return out;
+}
 
 /** 사용자 글에서 주입된 블록을 걷어 낸다. 남는 것이 없으면 '' @param {string} text */
 export function cleanUserText(text) {
@@ -75,6 +119,10 @@ export function parseClaude(recs) {
   /** @type {Turn[]} */
   const turns = [];
   let session = null;
+  /** tool_use id → 도구 이름(사람의 답이 들어오는 도구 결과를 알아보려고) */
+  const toolNames = new Map();
+  /** 도구 입력에 계획 본문이 있던 ExitPlanMode 호출 */
+  const plansShown = new Set();
   for (const r of recs) {
     if (!r || r.isSidechain === true || r.isMeta === true) continue;
     // 에이전트가 일하는 중에 보낸 사용자 메시지는 user 줄이 아니라 queued_command 첨부로 남는다
@@ -84,19 +132,56 @@ export function parseClaude(recs) {
       if (t) turns.push({ role: 'user', text: t, ts: r.attachment.timestamp ?? r.timestamp });
       continue;
     }
-    // 대화 압축 요약은 사용자 발화가 아니다
-    if ((r.type !== 'user' && r.type !== 'assistant') || r.isCompactSummary === true) continue;
+    if (r.type !== 'user' && r.type !== 'assistant') continue;
     session ??= typeof r.sessionId === 'string' ? r.sessionId : null;
     const ts = r.timestamp;
     const content = r.message?.content;
     if (r.type === 'user') {
-      const t = cleanUserText(textOf(content, ['text']));
+      const raw = textOf(content, ['text']).trim();
+      // 대화 압축 요약은 사용자 발화가 아니라 앞 대화의 요약이다
+      if (r.isCompactSummary === true || raw.startsWith(CONTINUATION_PREFIX)) {
+        if (raw) turns.push({ role: 'note', text: raw, ts });
+        continue;
+      }
+      const t = cleanUserText(raw);
       if (t) turns.push({ role: 'user', text: t, ts });
+      // 선택지 질문의 답·계획 승인·도구 거절 때 남긴 말은 도구 결과로 온다
+      if (Array.isArray(content)) for (const b of content) {
+        if (b?.type !== 'tool_result') continue;
+        const name = toolNames.get(b.tool_use_id);
+        const res = textOf(b.content, ['text']);
+        if (name === 'AskUserQuestion') {
+          const a = answerText(r.toolUseResult?.answers, res);
+          if (a) turns.push({ role: 'user', text: a, ts });
+        } else if (name === 'ExitPlanMode' && /^User has approved/.test(res)) {
+          // 계획을 파일로 넘겨 도구 입력이 비었으면 결과에 실린 계획 본문을 앞 맥락으로 넣는다
+          const plan = r.toolUseResult?.plan;
+          if (!plansShown.has(b.tool_use_id) && typeof plan === 'string' && plan.trim()) turns.push({ role: 'agent', text: plan.trim(), ts });
+          turns.push({ role: 'user', text: '계획 승인', ts });
+        } else {
+          const said = USER_SAID.exec(res)?.[1];
+          const u = said ? cleanUserText(said) : '';
+          if (u) turns.push({ role: 'user', text: u, ts });
+        }
+      }
       continue;
     }
     const said = textOf(content, ['text']).trim();
-    if (said) turns.push({ role: 'agent', text: said, ts });
-    if (Array.isArray(content)) for (const b of content) if (b?.type === 'tool_use' && typeof b.name === 'string') turns.push({ role: 'tool', text: actionLine(b.name, b.input), ts });
+    // 응답할 것이 없을 때 남는 자리표시 글은 결과가 아니다
+    if (said && !NO_RESPONSE.test(said)) turns.push({ role: 'agent', text: said, ts });
+    if (Array.isArray(content)) for (const b of content) {
+      if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
+      toolNames.set(b.id, b.name);
+      // 사람에게 묻는 질문과 승인받을 계획은 사람 답의 앞 맥락이다
+      if (b.name === 'AskUserQuestion' && questionText(b.input)) turns.push({ role: 'agent', text: questionText(b.input), ts });
+      else if (b.name === 'ExitPlanMode') {
+        // 계획 본문이 입력에 없으면(파일로 넘김) 승인 결과에 실린 본문을 쓴다
+        if (typeof b.input?.plan === 'string' && b.input.plan.trim()) {
+          plansShown.add(b.id);
+          turns.push({ role: 'agent', text: b.input.plan.trim(), ts });
+        }
+      } else turns.push({ role: 'tool', text: actionLine(b.name, b.input), ts });
+    }
   }
   return { session, turns };
 }
@@ -173,6 +258,11 @@ export function parseCodex(recs, itemUsers = codexItemUsers(recs)) {
           // 인자가 JSON 이 아니면 글 그대로 요약한다
         }
       }
+      // 사람에게 묻는 질문은 사람 답의 앞 맥락이다
+      if (/request_user_input/.test(p.name) && questionText(input)) {
+        turns.push({ role: 'agent', text: questionText(input), ts });
+        continue;
+      }
       const label = p.name === 'exec_command' || p.name === 'shell' || p.name === 'local_shell' ? 'exec' : p.name;
       turns.push({ role: 'tool', text: actionLine(label, input), ts });
     }
@@ -240,7 +330,7 @@ export function importTranscript(store, { home, file, format, sessionId }) {
   const session = id ? `conversation:${id}`.slice(0, LIMITS.session) : null;
   const rows = [];
   let bad = 0;
-  for (const t of fresh.turns) {
+  for (const t of essentials(fresh.turns)) {
     if (typeof t.ts !== 'string' || Number.isNaN(Date.parse(t.ts))) {
       bad++;
       continue;

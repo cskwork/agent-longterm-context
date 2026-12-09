@@ -8,7 +8,8 @@ import { bankForCwd, loadConfig } from '../src/config.mjs';
 import { bankFile } from '../src/paths.mjs';
 import { Store } from '../src/store.mjs';
 import { renderRecall } from '../src/tools.mjs';
-import { actionLine, cleanUserText, importTranscript, parseClaude, parseCodex } from '../src/transcript.mjs';
+import { actionLine, cleanUserText, essentials, importTranscript, parseClaude, parseCodex } from '../src/transcript.mjs';
+import { isMachinePrompt } from '../src/machine-prompts.mjs';
 import { ROOT, tmpHome } from './helpers.mjs';
 
 const jsonl = (recs) => `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`;
@@ -26,7 +27,7 @@ const claudeLines = [
   { type: 'user', sessionId: 's1', timestamp: '2026-12-01T00:00:09Z', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued...' } },
 ];
 
-test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메타·하위 에이전트·도구 결과는 뺀다', () => {
+test('parseClaude: 사용자·에이전트 글, 도구 한 줄 요약, 압축 요약(note). 메타·하위 에이전트·도구 결과는 뺀다', () => {
   const { session, turns } = parseClaude(claudeLines);
   assert.equal(session, 's1');
   assert.deepEqual(turns.map((t) => [t.role, t.text]), [
@@ -35,6 +36,7 @@ test('parseClaude: 사용자·에이전트 글과 도구 한 줄 요약만, 메�
     ['tool', 'Bash git log --oneline'],
     ['user', '/model opus'],
     ['user', '작업 중에 보낸 질문'],
+    ['note', 'This session is being continued...'],
   ]);
 });
 
@@ -71,13 +73,14 @@ test('importTranscript: 새 줄만 넣고, 쓰는 중인 마지막 줄은 다음
   fs.writeFileSync(file, jsonl(claudeLines.slice(0, 3)));
   const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
   t.after(() => store.close());
-  assert.deepEqual(importTranscript(store, { home, file }), { added: 3, lines: 3, session: 'conversation:s1', skipped: 0 });
+  // 사용자 글과 최종 답만, 도구 한 줄은 넣지 않는다
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 2, lines: 3, session: 'conversation:s1', skipped: 0 });
   // 다음 줄 하나와, 줄바꿈 없는 반쪽 줄
   fs.appendFileSync(file, `${JSON.stringify(claudeLines[5])}\n{"type":"user","sess`);
   assert.equal(importTranscript(store, { home, file }).added, 1);
   assert.equal(importTranscript(store, { home, file }).added, 0);
   const n = /** @type {any} */ (store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE session = 'conversation:s1'").get()).n;
-  assert.equal(n, 4);
+  assert.equal(n, 3);
 });
 
 test('importTranscript: 이미 있는 원문만 건너뛰고 그 앞의 빠진 원문은 넣는다', (t) => {
@@ -112,7 +115,7 @@ test('importTranscript: 진행 위치가 깨지거나 없어져도, 뱅크가 �
   assert.equal(n, 5);
 });
 
-test('importTranscript: Codex 는 완료 이벤트가 다른 시각·모양으로 와도 한 번만 넣고, 이벤트 없는 발화·도구 호출도 남긴다', (t) => {
+test('importTranscript: Codex 는 완료 이벤트가 다른 시각·모양으로 와도 한 번만 넣고, 이벤트 없는 발화는 남기며 도구 호출은 넣지 않는다', (t) => {
   const home = tmpHome(t);
   const file = path.join(home, 'rollout.jsonl');
   const first = [
@@ -133,16 +136,57 @@ test('importTranscript: Codex 는 완료 이벤트가 다른 시각·모양으�
   fs.appendFileSync(file, jsonl(second));
   importTranscript(store, { home, file });
   const rows = store.db.prepare('SELECT role, text FROM events ORDER BY id').all().map((r) => `${r.role}:${r.text}`);
-  assert.deepEqual(rows, ['user:로그 확인해 줘', 'tool:exec tail app.log', 'tool:send_message', 'user:이벤트 없이 남은 질문']);
+  assert.deepEqual(rows, ['user:로그 확인해 줘', 'user:이벤트 없이 남은 질문']);
 });
 
-test('parseCodex: response_item 에 없는 사용자 이벤트와 질문 도구의 질문 제목은 남긴다', () => {
+test('parseCodex: response_item 에 없는 사용자 이벤트는 남기고, 질문 도구의 질문은 선택지와 함께 에이전트 발화로', () => {
   const ts = '2026-12-01T00:00:01Z';
   const { turns } = parseCodex([
     { type: 'event_msg', timestamp: ts, payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: 'Review the current code changes' }] } } },
     { type: 'response_item', timestamp: ts, payload: { type: 'function_call', name: 'request_user_input_async', arguments: '{"questions":[{"title":"테스트 단언을 고칠까요?","options":["예","아니요"]}]}' } },
   ]);
-  assert.deepEqual(turns.map((t) => [t.role, t.text]), [['user', 'Review the current code changes'], ['tool', 'request_user_input_async 테스트 단언을 고칠까요?']]);
+  assert.deepEqual(turns.map((t) => [t.role, t.text]), [['user', 'Review the current code changes'], ['agent', '테스트 단언을 고칠까요? (선택지: 예 / 아니요)']]);
+});
+
+test('essentials: 사람 글·압축 요약과, 사람 글(또는 끝) 바로 앞의 에이전트 최종 답만 남긴다', () => {
+  const ts = '2026-12-01T00:00:00Z';
+  const turns = [
+    { role: 'user', text: '4k 기준선부터 재 줘', ts },
+    { role: 'agent', text: '먼저 5문항으로 비용을 재겠습니다.', ts },
+    { role: 'tool', text: 'Bash node run.mjs --n 5', ts },
+    { role: 'agent', text: '4k 정확도는 88.0% 입니다. 8k 로 갈까요?', ts },
+    { role: 'tool', text: 'Bash git status', ts },
+    { role: 'user', text: '그러면 8k 로 가자', ts },
+    { role: 'note', text: 'This session is being continued...', ts },
+    { role: 'agent', text: '중간 보고', ts },
+    { role: 'agent', text: '기본 예산을 8000 으로 바꿨습니다.', ts },
+  ];
+  assert.deepEqual(essentials(turns).map((t) => t.text), ['4k 기준선부터 재 줘', '4k 정확도는 88.0% 입니다. 8k 로 갈까요?', '그러면 8k 로 가자', 'This session is being continued...', '기본 예산을 8000 으로 바꿨습니다.']);
+});
+
+test('parseClaude: 선택지 질문과 답, 계획과 승인, 도구 거절 때 남긴 말을 질문·답 쌍으로 남긴다', () => {
+  const s = { sessionId: 's1' };
+  const { turns } = parseClaude([
+    { ...s, type: 'assistant', timestamp: '2026-12-01T00:00:01Z', message: { content: [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: '어떻게 진행할까요?', options: [{ label: '기준선만 먼저' }, { label: '전부' }] }] } }] } },
+    { ...s, type: 'user', timestamp: '2026-12-01T00:00:02Z', toolUseResult: { answers: { '어떻게 진행할까요?': '기준선만 먼저' } }, message: { content: [{ type: 'tool_result', tool_use_id: 'q1', content: 'Your questions have been answered: ...' }] } },
+    { ...s, type: 'assistant', timestamp: '2026-12-01T00:00:03Z', message: { content: [{ type: 'tool_use', id: 'p1', name: 'ExitPlanMode', input: {} }] } },
+    { ...s, type: 'user', timestamp: '2026-12-01T00:00:04Z', toolUseResult: { plan: '# 계획: 4k 기준선' }, message: { content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'User has approved your plan.' }] } },
+    { ...s, type: 'assistant', timestamp: '2026-12-01T00:00:05Z', message: { content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'git push -f' } }] } },
+    { ...s, type: 'user', timestamp: '2026-12-01T00:00:06Z', message: { content: [{ type: 'tool_result', tool_use_id: 'b1', is_error: true, content: "The user doesn't want to proceed with this tool use. the user said:\n강제 푸시는 하지 마" }] } },
+  ]);
+  assert.deepEqual(turns.map((t) => [t.role, t.text]), [
+    ['agent', '어떻게 진행할까요? (선택지: 기준선만 먼저 / 전부)'],
+    ['user', '기준선만 먼저'],
+    ['agent', '# 계획: 4k 기준선'],
+    ['user', '계획 승인'],
+    ['tool', 'Bash git push -f'],
+    ['user', '강제 푸시는 하지 마'],
+  ]);
+});
+
+test('isMachinePrompt: Orca 가 사람 대신 보낸 프롬프트는 사용자 발화가 아니다', () => {
+  for (const p of ["Name this chat from the user's first request. Write a short title", 'Generate a short git branch name that summarizes', 'Orca restarted. Resume the original unfinished user task', 'You are working inside Orca, a multi-agent IDE.', '──── From: WORKER_1 (worker_done) ──── Subject: 완료', '<task-notification>x']) assert.equal(isMachinePrompt(p), true, p);
+  assert.equal(isMachinePrompt('Orca 가 자꾸 튕기는데 왜 그래?'), false);
 });
 
 test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면 처음부터 다시 읽는다', (t) => {
@@ -151,10 +195,10 @@ test('importTranscript: 같은 경로의 파일이 다른 내용으로 바뀌면
   const store = new Store({ file: bankFile(home, 'p'), bank: 'p' });
   t.after(() => store.close());
   fs.writeFileSync(file, jsonl(claudeLines.slice(0, 3)));
-  assert.equal(importTranscript(store, { home, file }).added, 3);
+  assert.equal(importTranscript(store, { home, file }).added, 2);
   const other = claudeLines.slice(0, 3).map((r, i) => ({ ...r, sessionId: 's9', timestamp: `2026-12-02T00:00:0${i}Z` }));
   fs.writeFileSync(file, jsonl(other));
-  assert.equal(importTranscript(store, { home, file }).added, 3);
+  assert.equal(importTranscript(store, { home, file }).added, 2);
   // 첫 줄과 줄 수가 같아도 읽은 구간이 바뀌면 다시 읽는다
   const edited = [other[0], other[1], { ...other[2], message: { content: [{ type: 'text', text: '바뀐 답' }] } }];
   fs.writeFileSync(file, jsonl(edited));
