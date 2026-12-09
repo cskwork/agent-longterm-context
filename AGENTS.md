@@ -52,7 +52,7 @@
      "Stop": [ { "hooks": [ { "type": "command", "timeout": 60,
        "command": "node \"<REPO>/bin/alc.mjs\" import-transcript" } ] } ] } }
    ```
-   `import-transcript` 가 사용자 발화도 넣으므로 `auto-recall --log` 와 같이 쓰지 않는다.
+   `import-transcript` 가 사용자 발화도 넣으므로 `auto-recall` 에는 `--log` 를 빼도 된다. 이미 `--log` 로 쌓인 뱅크에 넣으면 가져오기가 그 세션 이름을 이어 쓰고 이미 남은 사용자 발화는 다시 넣지 않는다.
 8. Codex (설치되어 있으면) — `~/.codex/config.toml`:
    ```toml
    [mcp_servers.agent-longterm-context]

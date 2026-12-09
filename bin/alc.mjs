@@ -222,6 +222,7 @@ async function autoRecall(args) {
   if (v.session !== undefined) session = v.session;
   const { isMachinePrompt } = await import('../src/machine-prompts.mjs');
   if (isMachinePrompt(prompt)) return 0;
+  const { LOGGED_PROMPT_CHARS } = await import('../src/transcript.mjs');
   const { rankTerms } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget, estimateTokens, MIN_BUDGET } = await import('../src/tokens.mjs');
@@ -343,7 +344,7 @@ ${bd}
       fs.writeFileSync(marker, shownIds);
     } else if (marker && repeat && shownIds) fs.appendFileSync(marker, shownIds);
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
-    if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, 20000), session });
+    if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, LOGGED_PROMPT_CHARS), session });
     const cpu = process.cpuUsage(c0);
     telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, max_chars: maxChars, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {

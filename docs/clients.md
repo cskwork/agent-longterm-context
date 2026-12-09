@@ -102,7 +102,7 @@ claude -p "context_state 를 불러 보라" \
 }
 ```
 
-이때 `auto-recall` 에는 `--log` 를 빼야 한다(사용자 글이 두 세션 이름으로 두 번 남는다). 지난 기록 파일을 한꺼번에 넣으려면 `alc import-transcript --bank <BANK> --file <경로>` 를 파일마다 부른다.
+이때 `auto-recall` 의 `--log` 는 필요 없다(Stop 훅이 사용자 글도 넣는다). `--log` 로 이미 쌓인 뱅크에 넣어도 가져오기가 훅이 쓴 세션 이름을 이어 쓰고 이미 남은 사용자 글은 다시 넣지 않으므로, 옮기는 중에 두 훅이 같이 돌아도 겹치지 않는다. 지난 기록 파일을 한꺼번에 넣으려면 `alc import-transcript --bank <BANK> --file <경로>` 를 파일마다 부른다.
 
 ### skill (선택)
 

@@ -448,6 +448,16 @@ export class Store {
   }
 
   /**
+   * 세션의 사용자 발화 글(앞뒤 공백 제거). 그 세션 이름의 원문이 하나도 없으면 null.
+   * @param {string} session @returns {Set<string>|null}
+   */
+  userTexts(session) {
+    const rows = /** @type {{role: string, text: string}[]} */ (this.db.prepare('SELECT role, text FROM events WHERE session = ?').all(session));
+    if (rows.length === 0) return null;
+    return new Set(rows.filter((r) => r.role === 'user').map((r) => String(r.text).trim()));
+  }
+
+  /**
    * 세션 메타를 남긴다. 마지막 활동 시각은 더 늦은 쪽을 남긴다.
    * @param {{session: string, project: string, kind: 'main'|'worker'|'automation', lastTs: string}} o
    */

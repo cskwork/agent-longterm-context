@@ -30,6 +30,9 @@ const INJECTED_PREFIXES = ['<local-command-caveat>', '<local-command-stdout>', '
  * @typedef {{role: 'user'|'agent'|'tool'|'note', text: string, ts: string}} Turn
  */
 
+/** auto-recall --log 가 남기는 사용자 발화 길이 상한(bin/alc.mjs 와 같아야 한다) */
+export const LOGGED_PROMPT_CHARS = 20000;
+
 /** Claude Code 가 대화를 압축한 뒤 이어 가는 세션의 첫 글(요약) */
 const CONTINUATION_PREFIX = 'This session is being continued from a previous conversation';
 /** 응답할 것이 없을 때 에이전트가 남기는 자리표시 글 */
@@ -349,12 +352,20 @@ export function importTranscript(store, { home, file, format, sessionId, cwd }) 
   const whole = fmt === 'codex' ? parseCodex(all.slice(0, 50)) : parseClaude(all);
   const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)], codexItemUsers(all)) : parseClaude(all.slice(start));
   const id = sessionId ?? whole.session ?? fresh.session;
-  const session = id ? `conversation:${id}`.slice(0, LIMITS.session) : null;
+  // auto-recall --log 가 이 세션의 사용자 발화를 훅의 session_id 그대로 이미 남겼으면, 그 세션 이름을 이어 쓰고
+  // 이미 남은 사용자 발화는 다시 넣지 않는다(--log 를 쓰던 뱅크에 대화 기록을 넣어도 같은 발화가 두 세션 이름으로 겹치지 않게).
+  const logged = id ? store.userTexts(id.slice(0, LIMITS.session)) : null;
+  const session = id ? (logged ? id : `conversation:${id}`).slice(0, LIMITS.session) : null;
   const rows = [];
   let bad = 0;
+  let alreadyLogged = 0;
   for (const t of essentials(fresh.turns)) {
     if (typeof t.ts !== 'string' || Number.isNaN(Date.parse(t.ts))) {
       bad++;
+      continue;
+    }
+    if (logged && t.role === 'user' && (logged.has(t.text.trim()) || logged.has(t.text.slice(0, LOGGED_PROMPT_CHARS).trim()))) {
+      alreadyLogged++;
       continue;
     }
     const ts = new Date(t.ts).toISOString();
@@ -372,5 +383,5 @@ export function importTranscript(store, { home, file, format, sessionId, cwd }) 
     store.noteSession({ session, project, kind: sessionKind(whole.firstUser ?? fresh.firstUser ?? undefined), lastTs });
   }
   writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, prefix: prefixHash(complete), session, format: fmt });
-  return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad };
+  return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad + alreadyLogged };
 }

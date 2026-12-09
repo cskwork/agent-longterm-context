@@ -259,3 +259,35 @@ test('auto-recall --max-chars: 붙일 글 전체를 글자 상한 안에 맞추�
   const small = hook('c', ['--max-chars', '3000']);
   assert.ok(small.out.length <= 3000, String(small.out.length));
 });
+
+test('import-transcript: auto-recall --log 로 남긴 세션이면 그 세션 이름을 이어 쓰고 이미 남은 사용자 발화는 다시 넣지 않는다', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'proj');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  // 훅이 --log 로 남긴 프롬프트(훅의 session_id 그대로)
+  assert.equal(alc(home, ['auto-recall', '--bank', 'h', '--log'], JSON.stringify({ prompt: '로그인 화면 고쳐줘', session_id: 'live', cwd: repo })).code, 0);
+  const file = path.join(home, 'live.jsonl');
+  fs.writeFileSync(file, `${[
+    { type: 'user', sessionId: 'live', cwd: repo, timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '로그인 화면 고쳐줘' } },
+    { type: 'assistant', sessionId: 'live', cwd: repo, timestamp: '2026-12-01T00:01:00Z', message: { content: [{ type: 'text', text: '버튼 색을 바꿨습니다' }] } },
+  ].map((r) => JSON.stringify(r)).join('\n')}\n`);
+  assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', file]).code, 0);
+  const s = Store.open({ home, bank: 'h' });
+  try {
+    const rows = s.db.prepare('SELECT session, role, text FROM events ORDER BY id').all().map((r) => [r.session, r.role, r.text]);
+    assert.deepEqual(rows, [['live', 'user', '로그인 화면 고쳐줘'], ['live', 'agent', '버튼 색을 바꿨습니다']]);
+    assert.equal(s.db.prepare('SELECT session FROM session_meta').get().session, 'live');
+  } finally {
+    s.close();
+  }
+  // --log 없이 넣은 세션은 그대로 conversation: 이름
+  const other = path.join(home, 'other.jsonl');
+  fs.writeFileSync(other, `${JSON.stringify({ type: 'user', sessionId: 'fresh', cwd: repo, timestamp: '2026-12-02T00:00:00Z', message: { role: 'user', content: '새 일' } })}\n`);
+  assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', other]).code, 0);
+  const s2 = Store.open({ home, bank: 'h' });
+  try {
+    assert.deepEqual(s2.db.prepare("SELECT session FROM events WHERE text = '새 일'").all().map((r) => r.session), ['conversation:fresh']);
+  } finally {
+    s2.close();
+  }
+});
