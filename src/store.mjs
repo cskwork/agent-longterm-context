@@ -42,6 +42,19 @@ export const CANDIDATES_PER_TERM = 1000;
 export const MAX_SEARCH_TERMS = 32;
 /** 회상에서 세션으로 묶기 전에 모으는 원문 수 */
 export const SESSION_POOL = 200;
+/** 인용 줄 빼기(stripQuotedLines): 비교할 이 세션의 최근 에이전트 답 수, 인용으로 볼 최소 글자 수(서식을 걷어 낸 뒤) */
+const QUOTE_ANSWERS = 20;
+const QUOTE_MIN_CHARS = 20;
+
+/** 마크다운 링크는 글만, 강조·코드·제목·표 기호와 목록 머리는 지우고 공백을 하나로 @param {string} t */
+function plainText(t) {
+  return t
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:[-+*]|\d+\.)\s+/gm, '')
+    .replace(/[*_`>#|~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 // 틀 줄 빼기(이슈 #18): 한 줄의 낱말 머리가 이전 사용자 발화 TEMPLATE_MIN_REPEATS 개 이상에 같은 모양으로 있고,
 // 그 머리가 TEMPLATE_MIN_TOKENS 낱말 이상이면 기계가 붙인 틀로 보고 검색어에서 뺀다. 한 프롬프트에서 앞 TEMPLATE_MAX_LINES 줄만 본다.
 export const TEMPLATE_MIN_REPEATS = 3;
@@ -1112,6 +1125,28 @@ export class Store {
       else kept.push(rest);
     });
     return { text: kept.join('\n'), removedLines, removedTokens };
+  }
+
+  /**
+   * 이 세션의 에이전트 답을 사용자가 다시 붙여 넣은 줄을 뺀다(이후 프롬프트의 검색어용). 이미 대화에 있는 글이라 검색어로 쓰면
+   * 그 낱말이 지난 기록과 맞아 관문을 쉽게 넘고 무관한 기억이 붙는다(2026-12-09 실사용: 지난 답을 인용한 질문에 15KB 무관 회상).
+   * 비교는 마크다운 기호·링크 주소·공백을 걷어 낸 글로 한다(붙여 넣으면 서식이 빠지거나 링크가 붙는다). 걷어 낸 뒤 QUOTE_MIN_CHARS 자
+   * 미만인 줄은 그대로 둔다. 에이전트 답은 Stop 훅(import-transcript)이 넣은 것을 쓴다.
+   * @param {string} prompt @param {string[]} sessions 이 세션의 이름들 @returns {{text: string, removedLines: number}}
+   */
+  stripQuotedLines(prompt, sessions) {
+    const answers = /** @type {{text: string}[]} */ (this.db
+      .prepare(`SELECT text FROM events WHERE role = 'agent' AND session IN (SELECT value FROM json_each(?)) ORDER BY id DESC LIMIT ${QUOTE_ANSWERS}`)
+      .all(JSON.stringify(sessions))).map((r) => plainText(String(r.text)));
+    if (answers.length === 0) return { text: prompt, removedLines: 0 };
+    let removedLines = 0;
+    const kept = prompt.split(/\r?\n/).filter((line) => {
+      const p = plainText(line);
+      if (p.length < QUOTE_MIN_CHARS || !answers.some((a) => a.includes(p))) return true;
+      removedLines++;
+      return false;
+    });
+    return { text: kept.join('\n'), removedLines };
   }
 
   /**

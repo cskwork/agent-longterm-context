@@ -261,6 +261,8 @@ async function autoRecall(args) {
     let gated = false;
     /** @type {number|null} */
     let laterWeight = null;
+    /** 이후 프롬프트에서 이 세션의 답을 인용해 검색어에서 뺀 줄 수 */
+    let quotedLines = 0;
     /** @type {any} */
     let signal = null;
     // 이어하기: 첫 프롬프트에 같은 프로젝트의 직전 사람 세션 끝부분을 질의와 상관없이 붙인다("계속" 같은 프롬프트에도).
@@ -320,20 +322,26 @@ ${bd}
       const own = new Set([session, `conversation:${session}`]);
       /** @param {any} e */
       const fresh = (e) => !own.has(e.session) && !attached.has(e.id);
-      const r = store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' });
-      signal = r.signal;
-      const qw = r.signal?.queryWeight ?? 0;
-      const freshEvents = r.events.filter(fresh);
-      laterWeight = Math.max(0, ...freshEvents.map((e) => e.coverage * qw));
-      if (laterWeight > 0 && laterWeight >= laterMinWeight) {
-        const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0);
-        ({ out, body } = fit((scale) => {
-          const bd = renderRecall({ ...r, items: [], probes: [], events: freshEvents, sessions }, 'raw', scaled(laterBudget, scale), store, { ledger });
-          return { body: bd, out: `<memory hits: new past context for this message, not in this conversation; expand with context_read>
+      // 이 세션의 에이전트 답을 다시 붙여 넣은 줄은 검색어에서 뺀다(이미 대화에 있고, 그 낱말로 무관한 기억이 붙는다)
+      const quoted = store.stripQuotedLines(query, [...own]);
+      quotedLines = quoted.removedLines;
+      // 인용 줄을 빼고 남는 검색어가 없으면 다시 검색하지 않는다(안내 한 줄만)
+      const r = rankTerms(quoted.text).length > 0 ? store.recall({ query: quoted.text, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' }) : null;
+      if (r) {
+        signal = r.signal;
+        const qw = r.signal?.queryWeight ?? 0;
+        const freshEvents = r.events.filter(fresh);
+        laterWeight = Math.max(0, ...freshEvents.map((e) => e.coverage * qw));
+        if (laterWeight > 0 && laterWeight >= laterMinWeight) {
+          const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0);
+          ({ out, body } = fit((scale) => {
+            const bd = renderRecall({ ...r, items: [], probes: [], events: freshEvents, sessions }, 'raw', scaled(laterBudget, scale), store, { ledger });
+            return { body: bd, out: `<memory hits: new past context for this message, not in this conversation; expand with context_read>
 ${bd}
 </memory hits>
 ` };
-        }));
+          }));
+        }
       }
     }
     if (repeat && !out && reminder) out = `<memory reminder>${REMINDER(bank)}</memory reminder>\n`;
@@ -346,7 +354,7 @@ ${bd}
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
     if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, LOGGED_PROMPT_CHARS), session });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, max_chars: maxChars, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    telemetry(ctx, 'auto-recall', { bank, budget, ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, quoted_lines: quotedLines, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, max_chars: maxChars, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {
     ctx.close();
   }

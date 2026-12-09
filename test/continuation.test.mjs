@@ -291,3 +291,59 @@ test('import-transcript: auto-recall --log 로 남긴 세션이면 그 세션 �
     s2.close();
   }
 });
+
+test('stripQuotedLines: 이 세션의 에이전트 답을 붙여 넣은 줄은 서식·링크가 달라도 빼고, 짧은 줄과 새 글은 남긴다', (t) => {
+  const s = new Store({ file: ':memory:', bank: 'c' });
+  t.after(() => s.close());
+  put(s, 'me', [['user', '어때?'], ['agent', '1. **8k 회상이 실제로는 2KB만 보였습니다. 가장 큰 문제입니다.** 이유는 `#1` 참고\n- 상태 항목 16개 중 관련은 4개였습니다']], '2026-12-02T00:00:00Z');
+  put(s, 'other', [['agent', '다른 세션의 답: 새로 묻는 결제 모듈 이야기입니다']], '2026-12-01T00:00:00Z');
+  const prompt = [
+    '8k 회상이 실제로는 2KB만 보였습니다. 가장 큰 문제입니다. 이유는 [#1](https://example.com/issues/1) 참고',
+    '상태 항목 16개 중 관련은 4개였습니다',
+    '아쉬웠던 점',
+    '다른 세션의 답: 새로 묻는 결제 모듈 이야기입니다',
+    '이거 어떻게 개선하는게 좋을까?',
+  ].join('\n');
+  const r = s.stripQuotedLines(prompt, ['me', 'conversation:me']);
+  assert.equal(r.removedLines, 2);
+  assert.equal(r.text, '아쉬웠던 점\n다른 세션의 답: 새로 묻는 결제 모듈 이야기입니다\n이거 어떻게 개선하는게 좋을까?');
+  assert.deepEqual(s.stripQuotedLines(prompt, ['none']), { text: prompt, removedLines: 0 });
+});
+
+test('auto-recall 이후 프롬프트: 이 세션의 답을 인용한 줄로는 지난 기억을 붙이지 않는다', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'proj');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  // 오래된 세션: 인용될 낱말(결제 정산 배치 재시도)이 들어 있다. 직전 세션(이어하기 칸에 실림)은 무관한 일이라
+  // 첫 프롬프트에 오래된 세션이 붙지 않는다.
+  const write = (name, recs) => {
+    const file = path.join(home, `${name}.jsonl`);
+    fs.writeFileSync(file, `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', file]).code, 0);
+  };
+  write('older', [
+    { type: 'user', sessionId: 'older', cwd: repo, timestamp: '2026-11-01T00:00:00Z', message: { role: 'user', content: '결제 정산 배치 재시도 로직 점검 타임아웃 원인' } },
+    { type: 'assistant', sessionId: 'older', cwd: repo, timestamp: '2026-11-01T00:01:00Z', message: { content: [{ type: 'text', text: '결제 정산 배치 재시도 로직 점검 결과 타임아웃 원인' }] } },
+  ]);
+  write('prev', [
+    { type: 'user', sessionId: 'prev', cwd: repo, timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '로그인 화면 색 바꿔' } },
+    { type: 'assistant', sessionId: 'prev', cwd: repo, timestamp: '2026-12-01T00:01:00Z', message: { content: [{ type: 'text', text: '버튼 색을 바꿨습니다' }] } },
+  ]);
+  // 작은 뱅크는 낱말 가중치가 낮아 기본 관문(10)을 넘지 못한다: 인용 빼기만 보려고 관문을 낮춘다
+  const hook = (prompt) => alc(home, ['auto-recall', '--bank', 'h', '--log', '--later-min-weight', '1'], JSON.stringify({ prompt, session_id: 'now', cwd: repo }));
+  assert.equal(hook('오늘 할 일 정리').code, 0);
+  // 이 세션의 에이전트 답이 Stop 훅으로 들어온다
+  const now = path.join(home, 'now.jsonl');
+  const answer = '결제 정산 배치 재시도 로직 점검 타임아웃 원인 분석을 마쳤습니다';
+  fs.writeFileSync(now, `${[
+    { type: 'user', sessionId: 'now', cwd: repo, timestamp: '2026-12-02T00:00:00Z', message: { role: 'user', content: '오늘 할 일 정리' } },
+    { type: 'assistant', sessionId: 'now', cwd: repo, timestamp: '2026-12-02T00:01:00Z', message: { content: [{ type: 'text', text: answer }] } },
+  ].map((r) => JSON.stringify(r)).join('\n')}\n`);
+  assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', now]).code, 0);
+  const quoted = hook(`${answer}\n이거 어떻게 생각해?`);
+  assert.equal(quoted.code, 0, quoted.err);
+  assert.doesNotMatch(quoted.out, /<memory hits/);
+  assert.match(quoted.out, /<memory reminder>/);
+  // 인용이 아닌 같은 낱말은 그대로 검색한다
+  assert.match(hook('결제 정산 배치 재시도 로직 점검 타임아웃 원인 다시').out, /<memory hits/);
+});
