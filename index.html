@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-longterm-context (ALC): long-term memory for AI agents in one SQLite file</title>
+<meta name="description" content="Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies. 92.6% on LongMemEval-S with Claude Haiku 5.5 at $0.0065 per question.">
+<meta name="theme-color" content="#170d08">
+<meta property="og:title" content="agent-longterm-context (ALC)">
+<meta property="og:description" content="Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, zero dependencies.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://cskwork.github.io/agent-longterm-context/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2324150d'/%3E%3Crect x='5' y='8' width='22' height='16' rx='2' fill='%23efe4c8'/%3E%3Crect x='12' y='20' width='8' height='3' rx='1.5' fill='%2324150d'/%3E%3Crect x='8' y='11' width='16' height='2' fill='%23ad2f25'/%3E%3C/svg%3E">
+<link rel="preload" href="assets/fonts/archivo-wdth.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/courier-prime-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&family=Nanum+Pen+Script&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<script>
+  (function () {
+    var d = document.documentElement, q = new URLSearchParams(location.search).get('lang'), s = null;
+    try { s = localStorage.getItem('alc-lang'); } catch (e) {}
+    var l = q || s || ((navigator.language || '').toLowerCase().indexOf('ko') === 0 ? 'ko' : 'en');
+    l = l === 'ko' ? 'ko' : 'en';
+    d.dataset.lang = l; d.lang = l; d.classList.add('js');
+  })();
+</script>
+</head>
+<body>
+<a class="skip" href="#main"><span lang="en">Skip to content</span><span lang="ko">본문으로 건너뛰기</span></a>
+
+<header class="rail">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="agent-longterm-context home">
+      <span class="holder"><span>agent-longterm-context</span></span>
+      <span class="ver">v0.8.0</span>
+    </a>
+    <nav aria-label="Sections">
+      <ul class="label">
+        <li><a href="#ask"><span lang="en">Try it</span><span lang="ko">써 보기</span></a></li>
+        <li><a href="#how"><span lang="en">How it works</span><span lang="ko">동작 방식</span></a></li>
+        <li><a href="#architecture"><span lang="en">Architecture</span><span lang="ko">구조</span></a></li>
+        <li><a href="#numbers"><span lang="en">Benchmarks</span><span lang="ko">벤치마크</span></a></li>
+        <li><a href="#install"><span lang="en">Install</span><span lang="ko">설치</span></a></li>
+      </ul>
+    </nav>
+    <div class="lang" role="group" aria-label="Language / 언어">
+      <button type="button" data-set-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-set-lang="ko" aria-pressed="false">한국어</button>
+    </div>
+    <a class="gh-link" href="https://github.com/cskwork/agent-longterm-context" aria-label="GitHub repository">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+    </a>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ============ HERO: the cabinet ============ -->
+<section class="hero" id="top" aria-labelledby="hero-title">
+  <div class="wall" aria-hidden="true" data-wall></div>
+
+  <div class="stage">
+    <article class="card hero-card">
+      <p class="callno">
+        <span><b>ALC</b> · MIT · Node 22.13+</span>
+        <span>v0.8.0</span>
+      </p>
+      <h1 id="hero-title">
+        <span lang="en">Long-term memory for AI agents, in one SQLite file.</span>
+        <span lang="ko">AI 에이전트의 장기 기억을 SQLite 파일 하나에.</span>
+      </h1>
+      <p class="hero-entry">
+        <span lang="en">agent-longterm-context. Stores every message with no LLM call and no embedding, finds it again by its words, and shows the model whole past sessions as a ledger. A versioned state keeps what the user said apart from what the agent guessed.</span>
+        <span lang="ko">agent-longterm-context. 메시지를 LLM 호출도 임베딩도 없이 저장하고, 낱말로 다시 찾아, 지난 세션을 통째로 원장에 담아 모델에게 보여 준다. 버전이 남는 상태가 사용자가 말한 것과 에이전트가 짐작한 것을 나눈다.</span>
+      </p>
+      <p class="collation">
+        <span><span lang="en">LongMemEval-S, 500 q.</span><span lang="ko">LongMemEval-S 500문항</span> <b>92.6%</b></span>
+        <span><b>$0.0065</b> <span lang="en">per question</span><span lang="ko">문항당</span></span>
+        <span><b>0</b> <span lang="en">LLM calls to store</span><span lang="ko">저장할 때 LLM 호출</span></span>
+        <span class="src">(Claude Haiku 5.5)</span>
+      </p>
+      <div class="cta-row">
+        <div class="slip">
+          <span class="say label"><span lang="en">Tell your agent</span><span lang="ko">에이전트에게</span></span>
+          <code id="agent-prompt">Clone https://github.com/cskwork/agent-longterm-context and install it by following AGENTS.md. Use the bank name my-project.</code>
+        </div>
+        <button class="btn btn-primary" type="button" data-copy="#agent-prompt">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+          <span data-label><span lang="en">Copy install prompt</span><span lang="ko">설치 문장 복사</span></span>
+        </button>
+        <a class="btn btn-ghost" href="https://github.com/cskwork/agent-longterm-context">
+          <span lang="en">View on GitHub</span><span lang="ko">GitHub 에서 보기</span>
+        </a>
+      </div>
+      <p class="tracings">
+        <span lang="en">1. Agent memory. 2. MCP server. 3. SQLite. 4. Lexical search. I. Claude Code. II. Codex. III. Cursor.</span>
+        <span lang="ko">1. 에이전트 기억. 2. MCP 서버. 3. SQLite. 4. 어휘 검색. I. Claude Code. II. Codex. III. Cursor.</span>
+      </p>
+      <span class="pencil margin-note" aria-hidden="true"><span lang="en">zero deps</span><span lang="ko">의존성 0</span></span>
+      <span class="rod-hole" aria-hidden="true"></span>
+    </article>
+    <div class="pull-drawer" aria-hidden="true">
+      <span class="holder"><span>my-project.db</span></span>
+      <span class="pull"></span>
+      <span class="sticker">06913</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ DEMO: ask the catalog ============ -->
+<section class="band" id="ask" aria-labelledby="ask-title">
+  <div class="wrap">
+    <div class="band-head">
+      <h2 id="ask-title"><span lang="en">Ask the catalog a question.</span><span lang="ko">카탈로그에 물어보세요.</span></h2>
+      <p lang="en">The question itself is the query. ALC drops filler words, ranks the past messages that share the rest, and pulls their sessions out whole. This is what the <code>UserPromptSubmit</code> hook attaches before your agent reads your prompt.</p>
+      <p lang="ko">질문 문장이 곧 검색어입니다. ALC 는 불용어를 빼고, 남은 낱말이 든 과거 메시지에 순위를 매기고, 그 세션을 통째로 꺼냅니다. 에이전트가 프롬프트를 읽기 전에 <code>UserPromptSubmit</code> 훅이 붙이는 것이 바로 이 결과입니다.</p>
+    </div>
+
+    <div class="demo">
+      <div>
+        <form class="card query-slip" data-query-form>
+          <label class="label" for="q"><span lang="en">Query slip</span><span lang="ko">검색 쪽지</span></label>
+          <div class="query-row">
+            <input id="q" name="q" type="text" autocomplete="off" spellcheck="false" maxlength="120">
+            <button class="btn btn-primary" type="submit"><span lang="en">Recall</span><span lang="ko">회상</span></button>
+          </div>
+          <ul class="tries" data-tries></ul>
+          <p class="synthetic"><span lang="en">Synthetic demo bank: 8 sessions, written for this page. Runs in your browser.</span><span lang="ko">이 페이지용으로 만든 가상 뱅크: 세션 8개. 브라우저 안에서만 돈다.</span></p>
+        </form>
+
+        <div class="tray">
+          <div class="tray-label label"><span>demo.db · events</span><span data-hitcount></span></div>
+          <ol class="edges" data-edges></ol>
+        </div>
+      </div>
+
+      <div class="card ledger" aria-live="polite">
+        <div class="ledger-top">
+          <span class="label"><span lang="en">Recall output, as the hook attaches it</span><span lang="ko">훅이 붙이는 회상 결과 그대로</span></span>
+          <span class="typed" style="font-size:.8rem;color:var(--ink-2)">context_recall</span>
+        </div>
+        <pre data-ledger><span class="empty-ledger" lang="en">Pick a question on the left, or type your own.</span><span class="empty-ledger" lang="ko">왼쪽에서 질문을 고르거나 직접 입력하세요.</span></pre>
+        <p class="ledger-note"><span class="pencil" lang="en">Labels print in Korean today (v0.8.0). Pencil = inferred, not yet confirmed by the user.</span><span class="pencil" lang="ko">연필 글씨 = 추론. 사용자가 아직 확인하지 않은 항목.</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section class="band" id="how" aria-labelledby="how-title" style="padding-top:2rem">
+  <div class="wrap">
+    <div class="band-head">
+      <h2 id="how-title"><span lang="en">From a message to an answer, in five steps.</span><span lang="ko">메시지가 답이 되기까지, 다섯 단계.</span></h2>
+      <p lang="en">Writing costs nothing: no model reads a message when it is stored. All the work happens at read time, and it is plain SQLite.</p>
+      <p lang="ko">쓰는 데는 비용이 없습니다. 저장할 때 어떤 모델도 메시지를 읽지 않습니다. 모든 일은 읽을 때 일어나고, 모두 SQLite 안에서 처리합니다.</p>
+    </div>
+
+    <div class="guides" role="tablist" aria-label="Pipeline steps" data-tabs>
+      <button role="tab" id="t-log" aria-controls="p-log" aria-selected="true"><span class="n">1</span><span lang="en">Log</span><span lang="ko">기록</span></button>
+      <button role="tab" id="t-index" aria-controls="p-index" aria-selected="false" tabindex="-1"><span class="n">2</span><span lang="en">Index</span><span lang="ko">색인</span></button>
+      <button role="tab" id="t-recall" aria-controls="p-recall" aria-selected="false" tabindex="-1"><span class="n">3</span><span lang="en">Rank</span><span lang="ko">순위</span></button>
+      <button role="tab" id="t-ledger" aria-controls="p-ledger" aria-selected="false" tabindex="-1"><span class="n">4</span><span lang="en">Ledger</span><span lang="ko">원장</span></button>
+      <button role="tab" id="t-state" aria-controls="p-state" aria-selected="false" tabindex="-1"><span class="n">5</span><span lang="en">State</span><span lang="ko">상태</span></button>
+    </div>
+    <div class="card reg-card">
+      <div class="panel" role="tabpanel" id="p-log" aria-labelledby="t-log">
+        <div>
+          <h3><span lang="en">Every message is filed as written.</span><span lang="ko">모든 메시지를 쓴 그대로 꽂는다.</span></h3>
+          <p lang="en">Each user, agent, or tool message becomes a raw event: time, role, session, text. Events are append-only. SQLite triggers refuse any UPDATE or DELETE, so history can be read, never rewritten.</p>
+          <p lang="ko">사용자·에이전트·도구 메시지는 원문 이벤트가 됩니다: 시각, 역할, 세션, 본문. 원문은 덧붙이기만 합니다. SQLite 트리거가 UPDATE 와 DELETE 를 거부하므로, 기록은 읽을 수만 있고 고쳐 쓸 수 없습니다.</p>
+          <p class="cost"><span lang="en">LLM calls: <b>0</b> · embeddings: <b>0</b> · about 490 messages in <b>0.36 s</b></span><span lang="ko">LLM 호출 <b>0</b> · 임베딩 <b>0</b> · 메시지 약 490개를 <b>0.36초</b>에</span></p>
+        </div>
+        <div class="artifact" aria-label="Raw event">
+          <div class="row"><span class="k">table</span><span>events</span></div>
+          <div class="row"><span class="k">id</span><span>ev#1</span></div>
+          <div class="row"><span class="k">ts</span><span>2026-10-29T01:12:04Z</span></div>
+          <div class="row"><span class="k">role</span><span>user</span></div>
+          <div class="row"><span class="k">session</span><span>s1</span></div>
+          <div class="row"><span class="k">text</span><span>Let's use SQLite for the database. No Postgres for this project.</span></div>
+          <span class="stamp"><span lang="en">Append-only · update / delete blocked</span><span lang="ko">덧붙이기만 · 수정·삭제 차단</span></span>
+        </div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="p-index" aria-labelledby="t-index" hidden>
+        <div>
+          <h3><span lang="en">Indexed by its words, in the same transaction.</span><span lang="ko">같은 트랜잭션에서 낱말로 색인한다.</span></h3>
+          <p lang="en">An FTS5 word index with the Porter stemmer serves English ("using" finds "use"). A trigram index serves Korean, because particles attach to nouns ("토큰은" finds "토큰을"). Code identifiers like <code>camelCase</code> are split too.</p>
+          <p lang="ko">영어는 Porter 어간 추출을 쓰는 FTS5 낱말 색인이 맡습니다("using" 으로 "use" 를 찾음). 한국어는 조사가 명사에 붙으므로 trigram 색인이 맡습니다("토큰은" 으로 "토큰을" 을 찾음). <code>camelCase</code> 같은 코드 식별자도 나눠 색인합니다.</p>
+          <p class="cost"><span lang="en">Semantic search: <b>none</b>. Different wording is a known miss.</span><span lang="ko">의미 검색: <b>없음</b>. 다른 낱말로 말한 내용은 놓칠 수 있다.</span></p>
+        </div>
+        <div class="artifact" aria-label="Index tokens">
+          <div class="k" style="margin-bottom:.5rem">events_words (porter unicode61)</div>
+          <div><span class="tok">let</span><span class="tok kept">use</span><span class="tok kept">sqlite</span><span class="tok drop">for</span><span class="tok drop">the</span><span class="tok kept">databas</span><span class="tok kept">postgr</span><span class="tok kept">project</span></div>
+          <div class="k" style="margin:1rem 0 .5rem">events_fts (trigram)</div>
+          <div><span class="tok kept">배포는</span><span class="tok">금요일</span><span class="tok">요일 </span><span class="tok">오후에</span><span class="tok">하지 </span><span class="tok">말자</span></div>
+          <div class="k" style="margin:1rem 0 .5rem"><span lang="en">identifier aliases</span><span lang="ko">식별자 별칭</span></div>
+          <div><span class="tok">autoRecall</span> → <span class="tok kept">auto</span><span class="tok kept">recall</span></div>
+        </div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="p-recall" aria-labelledby="t-recall" hidden>
+        <div>
+          <h3><span lang="en">Two rankings, fused.</span><span lang="ko">두 순위를 합친다.</span></h3>
+          <p lang="en">The question goes in as written. Filler words drop out. Then two rankings run over the past messages: SQLite FTS5 BM25, and the sum of rarity weights of the query words each message contains. Reciprocal rank fusion (RRF) merges them.</p>
+          <p lang="ko">질문을 쓴 그대로 넣습니다. 불용어는 빠집니다. 과거 메시지에 두 순위를 매깁니다: SQLite FTS5 BM25, 그리고 메시지에 든 검색어의 희귀도 가중치 합. 두 순위는 RRF(reciprocal rank fusion)로 합칩니다.</p>
+          <p class="cost"><span lang="en">On LongMemEval-S the answer session ranks in the top 10 for <b>90.9%</b> of questions (v0.1: 31.9%). Retrieval: <b>22 ms</b> median.</span><span lang="ko">LongMemEval-S 에서 정답 세션이 상위 10위 안에 드는 비율 <b>90.9%</b>(v0.1: 31.9%). 검색 중앙값 <b>22 ms</b>.</span></p>
+        </div>
+        <div class="artifact" aria-label="Ranking">
+          <div class="k" style="margin-bottom:.4rem">"which database are we using?"</div>
+          <div><span class="tok drop">which</span><span class="tok kept">database</span><span class="tok drop">are</span><span class="tok drop">we</span><span class="tok kept">using</span></div>
+          <div class="fuse">
+            <div class="box">BM25<br><span class="k">FTS5</span></div>
+            <span class="plus">+</span>
+            <div class="box"><span lang="en">rarity-weighted<br>coverage</span><span lang="ko">희귀도 가중<br>포괄도</span></div>
+          </div>
+          <div class="fuse-out">RRF → ev#1, ev#13, ev#2 …</div>
+        </div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="p-ledger" aria-labelledby="t-ledger" hidden>
+        <div>
+          <h3><span lang="en">Whole sessions, not snippets.</span><span lang="ko">발췌가 아니라 세션 전체.</span></h3>
+          <p lang="en">Snippets cut the evidence: with excerpts, 45 of 74 wrong answers had an evidence message that was never shown. The ledger shows every matched session in date order with "N days ago", all of the user's messages in full, and the assistant only where it matched.</p>
+          <p lang="ko">발췌는 근거를 자릅니다. 발췌 방식에서 오답 74개 중 45개는 근거 메시지가 화면에 한 번도 나오지 않았습니다. 원장은 걸린 세션을 날짜순으로 "N일 전"과 함께 보여 주고, 사용자 발화는 모두 전문으로, 에이전트 발화는 걸린 곳만 보여 줍니다.</p>
+          <p class="cost"><span lang="en">The last line lists what did not fit the budget (default <b>8,000</b> tokens), so the model searches again instead of guessing.</span><span lang="ko">마지막 줄에 예산(기본 <b>8,000</b> 토큰)에 못 실은 것을 적습니다. 그래서 모델은 짐작하지 않고 다시 찾습니다.</span></p>
+        </div>
+        <div class="artifact" aria-label="Ledger excerpt"><div style="white-space:pre-wrap">### 2026-10-29(목) 10:12 · 41일 전 · 세션 s1
+▶ ev#1 user: Let's use SQLite for the database.
+  No Postgres for this project.
+  ev#2 agent: OK. node:sqlite, WAL mode,
+  one file per bank.
+
+<span style="color:var(--red)">검색어에 걸린 묶음 5개 중 3개만 표시함(예산).
+미표시 2개: 2026-11-20(일치 1), 2026-12-03(일치 1).</span></div></div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="p-state" aria-labelledby="t-state" hidden>
+        <div>
+          <h3><span lang="en">What the agent learned, kept on separate cards.</span><span lang="ko">에이전트가 알게 된 것은 따로 카드로.</span></h3>
+          <p lang="en">Above raw history sits the current understanding state: decisions, constraints, goals, preferences, facts, intents, questions. The agent changes it only with explicit operations, all applied atomically per call. Each item is <code>confirmed</code> (the user said it) or <code>inferred</code> (the agent guessed). There is no default.</p>
+          <p lang="ko">원문 위에 "현재 이해 상태"가 있습니다: 결정·제약·목표·선호·사실·의도·질문. 에이전트는 명시적인 연산으로만 상태를 바꾸고, 한 호출의 연산은 원자적으로 적용됩니다. 모든 항목은 <code>confirmed</code>(사용자가 말함) 아니면 <code>inferred</code>(에이전트가 짐작함)이고, 기본값은 없습니다.</p>
+          <p class="cost"><code>ADD · UPDATE · CONFIRM · REJECT · LINK · BRANCH · MERGE</code></p>
+        </div>
+        <div class="artifact" aria-label="State output"><div style="white-space:pre-wrap"><b># 장기 맥락 상태 (bank=demo, branch=main)</b>
+<b>## 확정 (confirmed)</b>
+- #1 [decision·확정] storage: Use SQLite
+- #2 [constraint·확정] deploy: 금요일 오후 배포 금지
+<b>## 추론 (inferred, 확인 필요)</b>
+<span class="pencil" style="font-size:1.15rem">- #4 [preference·추론] style: prefers small PRs</span></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ARCHITECTURE ============ -->
+<section class="band" id="architecture" aria-labelledby="arch-title">
+  <div class="wrap">
+    <div class="band-head">
+      <h2 id="arch-title"><span lang="en">One drawer per bank. Nothing else to run.</span><span lang="ko">뱅크마다 서랍 하나. 띄울 것이 없다.</span></h2>
+      <p lang="en">Agents reach ALC through a hook, an MCP server over stdio, or the CLI. All three call the same store, and the store is one SQLite file per bank, opened with Node 22's built-in <code>node:sqlite</code>. No vector database, no daemon, no npm packages.</p>
+      <p lang="ko">에이전트는 훅, stdio MCP 서버, CLI 중 하나로 ALC 에 닿습니다. 셋 다 같은 저장 계층을 부르고, 저장 계층은 뱅크마다 SQLite 파일 하나입니다. Node 22 내장 <code>node:sqlite</code> 로 엽니다. 벡터 DB 도, 상주 프로세스도, npm 패키지도 없습니다.</p>
+    </div>
+
+    <div class="arch">
+      <div class="arch-col">
+        <h3 class="label"><span lang="en">Agents</span><span lang="ko">에이전트</span></h3>
+        <ul class="clients">
+          <li><span class="holder"><span>Claude Code</span></span><span class="via">hook + MCP</span></li>
+          <li><span class="holder"><span>Codex</span></span><span class="via">hook + MCP</span></li>
+          <li><span class="holder"><span>Cursor</span></span><span class="via">MCP</span></li>
+          <li><span class="holder"><span>Hermes</span></span><span class="via">integration</span></li>
+          <li><span class="holder"><span>pi</span></span><span class="via">integration</span></li>
+        </ul>
+      </div>
+
+      <div class="arch-col">
+        <h3 class="label"><span lang="en">Entry points</span><span lang="ko">들어오는 길</span></h3>
+        <div class="card entry">
+          <h4>alc auto-recall</h4>
+          <p lang="en"><code>UserPromptSubmit</code> hook. The first prompt of a session gets the full ledger (8k). Later prompts get only strong new matches, about 72% less text.</p>
+          <p lang="ko"><code>UserPromptSubmit</code> 훅. 세션 첫 프롬프트에 전체 원장(8k)을 붙이고, 이후에는 강하게 걸린 새 내용만 붙입니다. 붙는 양이 약 72% 줄어듭니다.</p>
+        </div>
+        <div class="card entry">
+          <h4>src/mcp.mjs</h4>
+          <p lang="en">MCP server over stdio, no SDK. Eight tools:</p>
+          <p lang="ko">stdio MCP 서버, SDK 없음. 도구 8개:</p>
+          <ul class="tools"><li>context_recall</li><li>context_read</li><li>context_log</li><li>context_state</li><li>context_apply</li><li>context_history</li><li>context_probe</li><li>context_diff</li></ul>
+        </div>
+        <div class="card entry">
+          <h4>bin/alc.mjs</h4>
+          <p lang="en">CLI: <code>log</code>, <code>recall</code>, <code>apply</code>, <code>state</code>, <code>migrate</code>, <code>doctor</code>.</p>
+          <p lang="ko">CLI: <code>log</code>, <code>recall</code>, <code>apply</code>, <code>state</code>, <code>migrate</code>, <code>doctor</code>.</p>
+        </div>
+      </div>
+
+      <div class="arch-col">
+        <h3 class="label"><span lang="en">The bank file</span><span lang="ko">뱅크 파일</span></h3>
+        <div class="bank">
+          <div class="bank-path">
+            <span class="holder"><code>~/.agent-longterm-context/banks/&lt;bank&gt;.db</code></span>
+            <span class="label">WAL · user_version 2</span>
+          </div>
+          <ol class="dividers">
+            <li class="divider locked" style="--tab-x:.6rem"><span class="tab">events</span><p><span lang="en">Raw history: ts, role, session, text.</span><span lang="ko">원문 기록: 시각, 역할, 세션, 본문.</span> <span class="lock"><span lang="en">append-only</span><span lang="ko">덧붙이기만</span></span></p></li>
+            <li class="divider index" style="--tab-x:6.6rem"><span class="tab">events_words · *_fts</span><p><span lang="en">Porter word index and trigram index, written in the same transaction.</span><span lang="ko">Porter 낱말 색인과 trigram 색인. 같은 트랜잭션에서 씀.</span></p></li>
+            <li class="divider" style="--tab-x:15.5rem"><span class="tab">items</span><p><span lang="en">State items: kind, subject, body, certainty, status, branch, prev_id.</span><span lang="ko">상태 항목: kind, subject, body, certainty, status, branch, prev_id.</span></p></li>
+            <li class="divider locked" style="--tab-x:1.6rem"><span class="tab">ops · op_sources</span><p><span lang="en">Every state operation and the event that caused it.</span><span lang="ko">모든 상태 연산과 그 출처 원문.</span> <span class="lock"><span lang="en">append-only</span><span lang="ko">덧붙이기만</span></span></p></li>
+            <li class="divider" style="--tab-x:9.5rem"><span class="tab">item_changes · links</span><p><span lang="en">Status and certainty changes; relations (causes, depends_on, supports, contradicts, related).</span><span lang="ko">상태·확정도 변화, 항목 간 관계(causes, depends_on, supports, contradicts, related).</span></p></li>
+            <li class="divider" style="--tab-x:4rem"><span class="tab">branches · probes</span><p><span lang="en">Alternatives under review; questions that went unanswered, linked to where the answer was.</span><span lang="ko">검토 중인 대안, 답 못 한 질문과 실제 답이 있던 곳.</span></p></li>
+          </ol>
+          <p class="bank-foot"><span lang="en">From <code>ops</code> any past state can be rebuilt (<code>STATE at</code>) and two times compared (<code>DIFF</code>).</span><span lang="ko"><code>ops</code> 로 과거 어느 시점의 상태든 복원(<code>STATE at</code>)하고 두 시점을 비교(<code>DIFF</code>)할 수 있다.</span></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="layers">
+      <div>
+        <h3><span lang="en">An item never changes. It gets a new card.</span><span lang="ko">항목은 고쳐 쓰지 않는다. 새 카드를 꽂는다.</span></h3>
+        <p lang="en">Pick an operation to see what it does to one state item. Nothing is deleted: an update supersedes, a rejection needs a reason, and the lineage stays readable with <code>context_history</code>.</p>
+        <p lang="ko">연산을 골라 상태 항목 하나가 어떻게 바뀌는지 보세요. 아무것도 지우지 않습니다. UPDATE 는 이전 버전을 대체하고, REJECT 는 이유가 필요하며, 계보는 <code>context_history</code> 로 읽을 수 있습니다.</p>
+        <div class="card lineage">
+          <div class="lineage-card" data-lineage aria-live="polite">
+            <div class="cn"><span data-l-id>#3 · fact · auth</span><span data-l-cert>inferred</span></div>
+            <div class="body inferred" data-l-body>Access token TTL is probably 60 min</div>
+            <div class="see" data-l-see></div>
+            <span class="stamp" data-l-stamp></span>
+          </div>
+          <ul class="ops" data-ops>
+            <li><button type="button" data-op="ADD" aria-pressed="true"><code>ADD</code><span lang="en">New item. Certainty is required.</span><span lang="ko">새 항목. certainty 필수.</span></button></li>
+            <li><button type="button" data-op="CONFIRM" aria-pressed="false"><code>CONFIRM</code><span lang="en">The user said so: inferred becomes confirmed.</span><span lang="ko">사용자가 확인: 추론이 확정으로.</span></button></li>
+            <li><button type="button" data-op="UPDATE" aria-pressed="false"><code>UPDATE</code><span lang="en">New version; the old one is marked superseded.</span><span lang="ko">새 버전. 이전 버전은 대체됨(superseded).</span></button></li>
+            <li><button type="button" data-op="LINK" aria-pressed="false"><code>LINK</code><span lang="en">Relate two items: causes, supports, contradicts…</span><span lang="ko">두 항목 연결: 원인·뒷받침·모순…</span></button></li>
+            <li><button type="button" data-op="REJECT" aria-pressed="false"><code>REJECT</code><span lang="en">Withdrawn with a reason. The card stays filed.</span><span lang="ko">이유와 함께 기각. 카드는 남는다.</span></button></li>
+          </ul>
+          <p class="ops-note"><code>BRANCH</code> / <code>MERGE</code>: <span lang="en">try an alternative on a branch, then merge it. A merge is refused as a conflict if main changed after the branch was made.</span><span lang="ko">대안을 분기에서 검토하고 main 에 합친다. 분기 뒤 main 이 바뀌었으면 충돌로 거부한다.</span></p>
+        </div>
+      </div>
+      <div>
+        <h3><span lang="en">Confirmed and inferred never mix.</span><span lang="ko">확정과 추론은 섞이지 않는다.</span></h3>
+        <p lang="en"><code>context_state</code> prints confirmed items first, then open questions, then inferred items under a warning. Must-keep constraints go into the session-start state instead of waiting for search. Banks keep users and projects apart.</p>
+        <p lang="ko"><code>context_state</code> 는 확정 항목을 먼저, 그다음 미해결 질문, 그다음 경고와 함께 추론 항목을 출력합니다. 반드시 지킬 제약은 검색을 기다리지 않고 세션 시작 상태에 싣습니다. 뱅크가 사용자와 프로젝트를 나눕니다.</p>
+        <div class="card state-out">
+          <span class="label">context_state · <span lang="en">real output format</span><span lang="ko">실제 출력 형식</span></span>
+<pre><span class="h"># 장기 맥락 상태 (bank=demo, branch=main)</span>
+활성 항목 4 (확정 3, 추론 1, 질문 0) · 열린 분기 0
+확정 = 사용자 지시로 따른다. 추론 = 사용자 확인 전이므로
+사실로 단정하지 않는다.
+
+<span class="h">## 확정 (confirmed)</span>
+- #2 [constraint·확정] deploy: 금요일 오후 배포 금지
+- #1 [decision·확정] storage: Use SQLite, no Postgres
+- #5 [fact·확정] auth: access token TTL 30분
+
+<span class="h">## 추론 (inferred, 확인 필요)</span>
+<span class="inf">- #4 [preference·추론] style: prefers small, single-concern PRs</span></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ NUMBERS ============ -->
+<section class="band" id="numbers" aria-labelledby="num-title">
+  <div class="wrap">
+    <div class="band-head">
+      <h2 id="num-title"><span lang="en">Measured, with the caveats beside each number.</span><span lang="ko">실측 수치와, 그 옆의 주의 사항.</span></h2>
+      <p lang="en"><a href="https://github.com/xiaowu0162/LongMemEval">LongMemEval</a> (ICLR 2025) asks 500 questions about a user's past chat sessions, about 115k tokens of history each. Every answer of every run is published in the repository.</p>
+      <p lang="ko"><a href="https://github.com/xiaowu0162/LongMemEval">LongMemEval</a>(ICLR 2025)은 사용자의 지난 대화 세션에 대해 500문항을 묻습니다. 문항당 기록은 약 11.5만 토큰입니다. 모든 실행의 모든 답을 저장소에 공개했습니다.</p>
+    </div>
+
+    <div class="card shelf">
+      <div class="shelf-wrap">
+      <table>
+        <caption><span lang="en">This memory against the whole history in the prompt (same 50 questions, same model, same judge)</span><span lang="ko">이 기억 대 대화 전체를 프롬프트에 넣기 (같은 50문항, 같은 모델, 같은 채점)</span></caption>
+        <thead><tr><th scope="col"><span lang="en">Answer model</span><span lang="ko">답변 모델</span></th><th scope="col" class="num">ALC</th><th scope="col" class="num"><span lang="en">Full history</span><span lang="ko">대화 전체</span></th><th scope="col" class="num"><span lang="en">Cost / question</span><span lang="ko">문항당 비용</span></th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Claude Sonnet 5.5</th><td class="num" data-en="ALC" data-ko="ALC"><b>94.0%</b></td><td class="num" data-en="Full history" data-ko="대화 전체">94.0%</td><td class="num" data-en="Cost / question" data-ko="문항당 비용"><b>$0.086</b> vs $0.744</td></tr>
+          <tr><th scope="row">Claude Haiku 5.5</th><td class="num" data-en="ALC" data-ko="ALC"><b>94.0%</b></td><td class="num" data-en="Full history" data-ko="대화 전체">92.0%</td><td class="num" data-en="Cost / question" data-ko="문항당 비용"><b>$0.0065</b> vs $0.254</td></tr>
+          <tr><th scope="row"><span lang="en">Median input tokens</span><span lang="ko">입력 토큰 중앙값</span></th><td class="num" data-en="ALC" data-ko="ALC">31k</td><td class="num" data-en="Full history" data-ko="대화 전체">168k</td><td class="num"></td></tr>
+          <tr><th scope="row"><span lang="en">All 500 questions, Haiku 5.5</span><span lang="ko">500문항 전체, Haiku 5.5</span></th><td class="num" data-en="ALC" data-ko="ALC"><b>92.6%</b></td><td class="num" data-en="Full history" data-ko="대화 전체">—</td><td class="num" data-en="Cost / question" data-ko="문항당 비용">$0.0065<span class="caveat"><span lang="en">95% CI 90.0–94.6</span><span lang="ko">95% 신뢰구간 90.0–94.6</span></span></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <span class="caveat" style="display:block;margin-top:.8rem;color:var(--red);font:400 .82rem/1.45 var(--f-type)"><span lang="en">50 questions: one question moves the score by 2 points. The full-history baselines ran without ALC's answer rules.</span><span lang="ko">50문항에서는 한 문항이 2점을 움직인다. 대화 전체 기준선은 ALC 의 답변 규칙 없이 돌렸다.</span></span>
+    </div>
+
+    <div class="card shelf">
+      <p style="margin:0 0 .3rem;font:700 1.1rem/1.3 var(--f-label);font-stretch:80%"><span lang="en">Same reader, different memory: all 500 LongMemEval-S questions</span><span lang="ko">같은 모델이 읽고 기억만 바꿨을 때: LongMemEval-S 500문항 전체</span></p>
+      <p style="margin:0;font-size:.92rem;color:var(--ink-2);max-width:72ch"><span lang="en">Context each system retrieved (published by the Agent Memory Benchmark), read by Claude Haiku 5.5 with AMB's own prompt, judged by Sonnet 5.5. 2026-12-07.</span><span lang="ko">각 시스템이 꺼낸 문맥(Agent Memory Benchmark 공개분)을 AMB 의 프롬프트로 Claude Haiku 5.5 가 읽고, Sonnet 5.5 가 채점. 2026-12-07.</span></p>
+
+      <div class="metric-head"><span></span><span lang="en">Accuracy</span><span lang="ko">정확도</span></div>
+      <div class="vs" role="list">
+        <div class="vs-row" role="listitem"><span class="who">ALC</span><div class="bars"><div class="bar alc"><span class="track"><span class="fill" style="--v:89.2"></span></span><span class="val">89.2%</span></div></div></div>
+        <div class="vs-row" role="listitem"><span class="who">Hindsight</span><div class="bars"><div class="bar"><span class="track"><span class="fill" style="--v:90.6"></span></span><span class="val">90.6%</span></div></div></div>
+        <div class="vs-row" role="listitem"><span class="who">hybrid-search</span><div class="bars"><div class="bar"><span class="track"><span class="fill" style="--v:74.6"></span></span><span class="val">74.6%</span></div></div></div>
+      </div>
+      <div class="metric-head"><span></span><span lang="en">Context the reader had to read (mean tokens per question)</span><span lang="ko">모델이 읽은 문맥 (문항당 평균 토큰)</span></div>
+      <div class="vs" role="list">
+        <div class="vs-row" role="listitem"><span class="who">ALC</span><div class="bars"><div class="bar alc"><span class="track"><span class="fill" style="--v:27.4"></span></span><span class="val">12.7k</span></div></div></div>
+        <div class="vs-row" role="listitem"><span class="who">Hindsight</span><div class="bars"><div class="bar"><span class="track"><span class="fill" style="--v:100"></span></span><span class="val">46.4k</span></div></div></div>
+        <div class="vs-row" role="listitem"><span class="who">hybrid-search</span><div class="bars"><div class="bar"><span class="track"><span class="fill" style="--v:56"></span></span><span class="val">26.0k</span></div></div></div>
+      </div>
+      <div class="metric-head"><span></span><span lang="en">Time to store all 500 histories</span><span lang="ko">500문항 기록 저장 시간</span></div>
+      <div class="vs" role="list">
+        <div class="vs-row" role="listitem"><span class="who">ALC</span><div class="bars"><div class="bar alc"><span class="track"><span class="fill" style="--v:0.6"></span></span><span class="val">1.1 min</span></div></div></div>
+        <div class="vs-row" role="listitem"><span class="who">Hindsight</span><div class="bars"><div class="bar"><span class="track"><span class="fill" style="--v:52"></span></span><span class="val">8.4 h</span></div></div></div>
+        <div class="vs-row" role="listitem"><span class="who">hybrid-search</span><div class="bars"><div class="bar"><span class="track"><span class="fill" style="--v:100"></span></span><span class="val">16.1 h</span></div></div></div>
+      </div>
+      <span class="caveat" style="display:block;margin-top:1.2rem;color:var(--red);font:400 .82rem/1.45 var(--f-type)"><span lang="en">ALC vs Hindsight is not a significant difference (exact McNemar p = 0.35). ALC vs hybrid-search is (p = 3.2 × 10<sup>−11</sup>). Store times are not from the same machine: ALC measured on one laptop, the others from the published AMB runs.</span><span lang="ko">ALC 와 Hindsight 의 차이는 유의하지 않다(exact McNemar p = 0.35). hybrid-search 와의 차이는 유의하다(p = 3.2 × 10<sup>−11</sup>). 저장 시간은 같은 기계에서 잰 값이 아니다: ALC 는 노트북 한 대, 나머지는 공개된 AMB 실행.</span></span>
+    </div>
+
+    <ul class="caveats">
+      <li lang="en">Lexical search misses different wording: for 6 of 470 answerable questions the answer shares no search word with the question.</li>
+      <li lang="ko">어휘 검색은 다른 낱말을 놓친다: 답할 수 있는 470문항 중 6문항은 정답 세션과 질문이 검색어를 하나도 공유하지 않는다.</li>
+      <li lang="en">The answer rules were written after reading errors on this benchmark, not on a held-out split. Treat differences under 2 points as noise.</li>
+      <li lang="ko">답변 규칙은 이 벤치마크의 오답을 읽고 만들었다(분리된 검증 세트 아님). 2점 미만 차이는 잡음으로 본다.</li>
+      <li lang="en">Past the context window: LongMemEval-M (about 1.5M tokens per question), 100-question sample, 32k ledger: 87.0%.</li>
+      <li lang="ko">컨텍스트 창을 넘는 기록: LongMemEval-M(문항당 약 150만 토큰) 100문항 표본, 32k 원장으로 87.0%.</li>
+      <li lang="en">The benchmark exercises raw-history recall only. State operations are not yet measured on it.</li>
+      <li lang="ko">벤치마크는 원문 회상만 잰다. 상태 연산의 효과는 아직 측정하지 않았다.</li>
+    </ul>
+    <p style="margin-top:1.4rem"><a href="https://github.com/cskwork/agent-longterm-context/tree/main/bench/longmemeval"><span lang="en">Runner, judge prompts, and every answer of every run</span><span lang="ko">실행기, 채점 프롬프트, 모든 실행의 모든 답</span></a></p>
+  </div>
+</section>
+
+<!-- ============ INSTALL ============ -->
+<section class="band" id="install" aria-labelledby="install-title">
+  <div class="wrap">
+    <div class="band-head">
+      <h2 id="install-title"><span lang="en">Install: clone, run doctor, add the server.</span><span lang="ko">설치: 클론, doctor 실행, 서버 등록.</span></h2>
+      <p lang="en">Requires <b>Node.js 22.13+</b>. There are no npm packages, so there is no <code>npm install</code>.</p>
+      <p lang="ko"><b>Node.js 22.13 이상</b>이 필요합니다. npm 패키지가 없으므로 <code>npm install</code> 도 없습니다.</p>
+    </div>
+    <div class="card install-card">
+      <div class="install-grid">
+        <div>
+          <h3><span lang="en">Let your agent do it</span><span lang="ko">에이전트에게 맡기기</span></h3>
+          <p lang="en">Paste this into Claude Code, Codex, or any coding agent. <code>AGENTS.md</code> has numbered steps and a check for each one.</p>
+          <p lang="ko">Claude Code, Codex 등 코딩 에이전트에 붙여 넣으세요. <code>AGENTS.md</code> 에 번호가 매겨진 단계와 단계별 확인 방법이 있습니다.</p>
+          <div class="code"><pre id="code-agent">Clone https://github.com/cskwork/agent-longterm-context
+and install it by following AGENTS.md.
+Use the bank name my-project.</pre><button class="copy" type="button" data-copy="#code-agent">Copy</button></div>
+
+          <h3><span lang="en">Bring existing memory</span><span lang="ko">쓰던 기억 옮겨 오기</span></h3>
+          <p lang="en"><code>migrate</code> only shows a plan until you add <code>--apply</code>. Running it again adds nothing new.</p>
+          <p lang="ko"><code>migrate</code> 는 <code>--apply</code> 를 붙이기 전까지 계획만 보여 줍니다. 다시 실행해도 겹치지 않습니다.</p>
+          <div class="code"><pre id="code-migrate">node bin/alc.mjs migrate all   <span class="c"># plan only</span>
+node bin/alc.mjs migrate claude-memory --apply
+node bin/alc.mjs migrate transcripts --apply</pre><button class="copy" type="button" data-copy="#code-migrate">Copy</button></div>
+        </div>
+        <div>
+          <h3><span lang="en">Install it yourself</span><span lang="ko">직접 설치하기</span></h3>
+          <div class="code"><pre id="code-self">git clone https://github.com/cskwork/agent-longterm-context.git
+cd agent-longterm-context
+node bin/alc.mjs doctor   <span class="c"># last line: 모두 통과</span>
+
+claude mcp add agent-longterm-context -- \
+  node "$(pwd)/src/mcp.mjs" --bank my-project</pre><button class="copy" type="button" data-copy="#code-self">Copy</button></div>
+
+          <h3><span lang="en">Add the auto-recall hook</span><span lang="ko">자동 회상 훅 추가</span></h3>
+          <p lang="en">In <code>.claude/settings.json</code>. This is the configuration the benchmark measures. <code>--log</code> also stores each prompt for later sessions.</p>
+          <p lang="ko"><code>.claude/settings.json</code> 에 넣습니다. 벤치마크가 잰 구성이 이것입니다. <code>--log</code> 는 프롬프트도 저장해 다음 세션에서 찾게 합니다.</p>
+          <div class="code"><pre id="code-hook">{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{
+      "type": "command",
+      "command": "node \"&lt;REPO&gt;/bin/alc.mjs\" auto-recall --bank my-project --log --budget 8000"
+    }] }]
+  }
+}</pre><button class="copy" type="button" data-copy="#code-hook">Copy</button></div>
+        </div>
+      </div>
+      <span class="rod-hole" aria-hidden="true"></span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LIMITS ============ -->
+<section class="band" aria-labelledby="limits-title" style="padding-top:2rem">
+  <div class="wrap">
+    <div class="band-head">
+      <h2 id="limits-title"><span lang="en">Not in this catalog, on purpose.</span><span lang="ko">일부러 넣지 않은 것.</span></h2>
+    </div>
+    <div class="limits">
+      <div>
+        <h3><span lang="en">No semantic search</span><span lang="ko">의미 검색 없음</span></h3>
+        <p lang="en">"siblings" will not find "my brother". The agent can search again with other words through <code>queries</code>. A semantic path is added only if evaluation shows it is needed.</p>
+        <p lang="ko">"siblings" 로 "my brother" 를 찾지 못합니다. 에이전트는 <code>queries</code> 로 다른 낱말을 넣어 다시 찾을 수 있습니다. 의미 검색은 평가에서 필요가 확인될 때만 넣습니다.</p>
+      </div>
+      <div>
+        <h3><span lang="en">No automatic extraction</span><span lang="ko">자동 추출 없음</span></h3>
+        <p lang="en">No model summarizes your history behind your back. State changes only through explicit operations, each linked to the message that caused it.</p>
+        <p lang="ko">어떤 모델도 몰래 기록을 요약하지 않습니다. 상태는 명시적인 연산으로만 바뀌고, 연산마다 원인이 된 메시지가 연결됩니다.</p>
+      </div>
+      <div>
+        <h3><span lang="en">Not yet verified</span><span lang="ko">아직 검증하지 않은 것</span></h3>
+        <p lang="en">Whether state operations improve judgment over raw-history search on real long-term conversations. It is on the roadmap, and results will be published as measured.</p>
+        <p lang="ko">실제 장기 대화에서 상태 연산이 원문 검색보다 판단을 낫게 하는지. 로드맵에 있고, 결과는 잰 그대로 공개합니다.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p style="margin:0">MIT · Copyright (c) 2026 kimseungdae · <span lang="en">Demo data on this page is synthetic.</span><span lang="ko">이 페이지의 데모 데이터는 가상이다.</span></p>
+    <ul>
+      <li><a href="https://github.com/cskwork/agent-longterm-context">GitHub</a></li>
+      <li><a href="https://github.com/cskwork/agent-longterm-context/blob/main/README.md">README</a></li>
+      <li><a href="https://github.com/cskwork/agent-longterm-context/blob/main/README.ko.md">한국어 README</a></li>
+      <li><a href="https://github.com/cskwork/agent-longterm-context/blob/main/AGENTS.md">AGENTS.md</a></li>
+      <li><a href="https://github.com/cskwork/agent-longterm-context/blob/main/CHANGELOG.md">Changelog</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="assets/site.js" defer></script>
+</body>
+</html>
