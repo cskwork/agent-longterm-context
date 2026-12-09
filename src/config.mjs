@@ -26,9 +26,11 @@ import { ROLES } from './store.mjs';
 import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 
 export const LEDGER_MODES = ['session', 'hits', 'focus'];
+export const PROJECT_SCOPES = ['prefer', 'only', 'all'];
+export const LATER_MODES = ['pointers', 'reminder'];
 
 /**
- * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number, maxChars?: number}} RecallDefaults
+ * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number, maxChars?: number, projectScope?: 'prefer'|'only'|'all', laterMode?: 'pointers'|'reminder', injectConfirmed?: boolean, aliases?: boolean|Record<string, string[]>}} RecallDefaults
  * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
  */
 
@@ -79,7 +81,11 @@ function checkRecall(r, file) {
   if (r.maxChars !== undefined && !(Number.isInteger(r.maxChars) && r.maxChars >= 0)) throw new AlcError('CONFIG', `${file}: recall.maxChars 는 0 이상 정수`);
   if (r.continuation !== undefined && typeof r.continuation !== 'boolean') throw new AlcError('CONFIG', `${file}: recall.continuation 은 true/false`);
   if (r.continuationBudget !== undefined && !(Number.isInteger(r.continuationBudget) && r.continuationBudget >= MIN_BUDGET && r.continuationBudget <= MAX_BUDGET)) throw new AlcError('CONFIG', `${file}: recall.continuationBudget 은 ${MIN_BUDGET}~${MAX_BUDGET} 정수여야 함`);
-  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, firstPromptOnly: r.firstPromptOnly, reminder: r.reminder, laterMinWeight: r.laterMinWeight, laterBudget: r.laterBudget, recency: r.recency, continuation: r.continuation, continuationBudget: r.continuationBudget, maxChars: r.maxChars };
+  if (r.projectScope !== undefined && !PROJECT_SCOPES.includes(r.projectScope)) throw new AlcError('CONFIG', `${file}: recall.projectScope 는 ${PROJECT_SCOPES.join('|')} 중 하나`);
+  if (r.laterMode !== undefined && !LATER_MODES.includes(r.laterMode)) throw new AlcError('CONFIG', `${file}: recall.laterMode 는 ${LATER_MODES.join('|')} 중 하나`);
+  if (r.injectConfirmed !== undefined && typeof r.injectConfirmed !== 'boolean') throw new AlcError('CONFIG', `${file}: recall.injectConfirmed 는 true/false`);
+  if (r.aliases !== undefined && typeof r.aliases !== 'boolean' && !(r.aliases && typeof r.aliases === 'object' && !Array.isArray(r.aliases))) throw new AlcError('CONFIG', `${file}: recall.aliases 는 true/false 또는 별칭 객체`);
+  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, firstPromptOnly: r.firstPromptOnly, reminder: r.reminder, laterMinWeight: r.laterMinWeight, laterBudget: r.laterBudget, recency: r.recency, continuation: r.continuation, continuationBudget: r.continuationBudget, maxChars: r.maxChars, projectScope: r.projectScope, laterMode: r.laterMode, injectConfirmed: r.injectConfirmed, aliases: r.aliases };
 }
 
 /**

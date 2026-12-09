@@ -168,13 +168,50 @@ const JOSA_Q = [
 ].sort((a, b) => b.length - a.length);
 
 /**
- * 조사 떼기(패시지 질의용). 영숫자+한글("dev에선", "3은")은 영숫자 어간만 남긴다(한글 꼬리가 조사이거나 2자 이하일 때).
- * 남는 글자가 2자 미만이면 떼지 않는다. @param {string} word
+ * 기호 포함 기술 용어 정규화(색인·질의 양쪽 동일 적용). @param {string} text
  */
-function stripJosaQuery(word) {
-  if (!HANGUL_END_RE.test(word)) return word;
-  const mixed = word.match(/^([a-z0-9]+)([가-힣]+)$/i);
-  if (mixed && (JOSA_Q.includes(mixed[2]) || mixed[2].length <= 2)) return mixed[1];
+function symbolTokens(text) {
+  const out = [];
+  if (/(?:^|[^\p{L}\p{N}])c\+\+(?:$|[^\p{L}\p{N}])/iu.test(text)) out.push('cpp');
+  if (/(?:^|[^\p{L}\p{N}])c#(?:$|[^\p{L}\p{N}])/iu.test(text)) out.push('csharp');
+  if (/(?:^|[^\p{L}\p{N}])\.env(?:\b|[._-])/iu.test(text)) out.push('dotenv');
+  if (/\bnode\.js\b/i.test(text)) out.push('nodejs');
+  if (/\bnext\.js\b/i.test(text)) out.push('nextjs');
+  return out;
+}
+
+/**
+ * camelCase / PascalCase 식별자를 하위 낱말로 분할한다.
+ * 예: StripeWebhookHandler -> ['stripe', 'webhook', 'handler'], getHTTPResponse -> ['get', 'http', 'response']
+ * @param {string} word @returns {string[]}
+ */
+export function splitCamelParts(word) {
+  if (!/[a-z][A-Z]|[A-Z]{2,}[a-z]/.test(word)) return [];
+  const spaced = word
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+  return spaced
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((p) => p.length >= 2);
+}
+
+/**
+ * FTS5 낱말 색인(pass_words, events_words, items_words)에 넣기 전 텍스트 확장.
+ * 원문을 유지하면서 camelCase/PascalCase 분할 토큰과 C++/C#/.env 정규화 토큰을 뒤에 덧붙인다.
+ * @param {string} text @returns {string}
+ */
+export function expandIndexText(text) {
+  if (typeof text !== 'string' || !text) return text;
+  const extra = new Set(symbolTokens(text));
+  for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9]{2,}/g)) {
+    for (const part of splitCamelParts(m[0])) extra.add(part);
+  }
+  return extra.size ? `${text} ${[...extra].join(' ')}` : text;
+}
+
+/** 한글 꼬리에서 조사만 뗀다(남는 글자가 2자 이상일 때) @param {string} word */
+function stripHangulTailJosa(word) {
   for (const j of JOSA_Q) {
     if (!word.endsWith(j)) continue;
     const rest = word.slice(0, -j.length);
@@ -185,20 +222,122 @@ function stripJosaQuery(word) {
 }
 
 /**
- * 패시지 검색어: 하이픈 식별자("wait-for", "lms-sse-api")는 통째로 먼저, 나머지는 낱말별로 조사를 떼서. 불용어(한국어 포함)와 URL 정리는 rankTerms 와 같다.
+ * 조사 떼기(패시지 질의용). 영숫자+한글("dev에선", "S3버킷", "Stripe웹훅", "A안")에서
+ * 한글 꼬리가 조사면 영숫자만(단 1자 영숫자는 원형 유지), 조사 아니면 영숫자와 한글 명사를 모두 살린다.
+ * @param {string} word @returns {string[]}
+ */
+function stripJosaQueryTokens(word) {
+  if (!HANGUL_END_RE.test(word)) return [word];
+  const mixed = word.match(/^([a-z0-9]+)([가-힣]+)$/i);
+  if (mixed) {
+    const [, head, tail] = mixed;
+    if (JOSA_Q.includes(tail)) return head.length >= 2 ? [head] : [word];
+    const cleanTail = stripHangulTailJosa(tail);
+    const res = [];
+    if (head.length >= 2) res.push(head);
+    if ([...cleanTail].length >= 2) res.push(cleanTail);
+    else res.push(word);
+    return res.length ? res : [word];
+  }
+  return [stripHangulTailJosa(word)];
+}
+
+/**
+ * 패시지 검색어: 하이픈 식별자("wait-for", "lms-sse-api"), 기호 기술어(C++/C#/.env),
+ * camelCase 분할 낱말, 한영 복합어("S3버킷", "Stripe웹훅")를 손실 없이 뽑는다.
  * @param {string} query @returns {string[]}
  */
 export function passageTerms(query) {
   if (typeof query !== 'string' || query.trim() === '') throw new AlcError('INVALID_INPUT', 'query 가 비어 있음');
   const out = [];
-  const lower = cleanUrls(query).toLowerCase();
-  for (const m of lower.matchAll(/[a-z0-9]+(?:-[a-z0-9]+)+/g)) if (!out.includes(m[0])) out.push(m[0]);
-  for (const m of lower.matchAll(/[\p{L}\p{N}]+/gu)) {
-    const w = stripJosaQuery(m[0]);
-    if ([...w].length < 2 || STOPWORDS.has(w) || out.includes(w)) continue;
+  const push = (w) => {
+    if ([...w].length < 2 || STOPWORDS.has(w) || out.includes(w)) return;
     out.push(w);
+  };
+  const cleaned = cleanUrls(query);
+  for (const s of symbolTokens(cleaned)) push(s);
+  const lower = cleaned.toLowerCase();
+  for (const m of lower.matchAll(/[a-z0-9]+(?:-[a-z0-9]+)+/g)) if (!out.includes(m[0])) out.push(m[0]);
+  for (const m of cleaned.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const raw = m[0];
+    const low = raw.toLowerCase();
+    for (const w of stripJosaQueryTokens(low)) push(w);
+    for (const part of splitCamelParts(raw)) push(part);
   }
   return out;
+}
+
+// 도메인 코딩 기본 한영·약어 별칭 묶음(외부 의존성 0, 비코딩 질의에는 반응하지 않음)
+const DEFAULT_ALIAS_GROUPS = [
+  ['pg', 'postgresql', 'postgres'],
+  ['k8s', 'kubernetes', '쿠버네티스'],
+  ['auth', 'authentication', '인증'],
+  ['env', 'environment', '환경변수'],
+  ['pr', 'pull request', '풀 리퀘스트'],
+  ['db', 'database', '데이터베이스'],
+  ['ttl', '만료시간', 'expiration'],
+  ['rate limit', '호출 제한', '속도 제한'],
+  ['idempotency', '멱등성'],
+  ['migration', '마이그레이션'],
+  ['auto-migrate', 'auto migration', '자동 마이그레이션'],
+  ['manual approval', '수동 승인'],
+  ['circuit breaker', '서킷 브레이커'],
+  ['settlement', '정산'],
+  ['batch', '배치'],
+  ['schedule', '스케줄', '일정'],
+  ['webhook', '웹훅'],
+  ['bucket', '버킷'],
+  ['lock', '락'],
+  ['rounding', '반올림', '절사'],
+  ['rollback', '롤백'],
+  ['deploy', '배포'],
+  ['cache', '캐시'],
+  ['timeout', '타임아웃'],
+  ['retry', '재시도'],
+  ['backoff', '백오프'],
+  ['schema', '스키마'],
+  ['partition', 'partitioning', '파티셔닝'],
+  ['payment', '결제'],
+  ['logging', '로깅'],
+  ['middleware', '미들웨어'],
+  ['tenant', '테넌트'],
+  ['production', '운영'],
+  ['staging', '스테이징'],
+  ['refactor', '리팩토링'],
+  ['worktree', '워크트리'],
+  ['compaction', '압축'],
+];
+
+/** @param {string} haystack @param {string} alias */
+function hasAlias(haystack, alias) {
+  if (/^[a-z0-9]{2,4}$/.test(alias)) {
+    return new RegExp(`(?:^|[^a-z0-9])${alias}(?:$|[^a-z0-9])`, 'i').test(haystack);
+  }
+  return haystack.includes(alias);
+}
+
+/**
+ * 도메인 코딩 약어·한영 교차 별칭을 확장한 보조 질의 문자열을 만든다.
+ * 일치하는 코딩 별칭이 없으면 빈 문자열을 돌려주어 일반 질의에 영향을 주지 않는다.
+ * @param {string} query @param {Record<string, string[]>} [customAliases] @returns {string}
+ */
+export function expandAliasQuery(query, customAliases) {
+  if (typeof query !== 'string' || !query.trim()) return '';
+  const lower = query.toLowerCase();
+  const groups = [...DEFAULT_ALIAS_GROUPS];
+  if (customAliases && typeof customAliases === 'object') {
+    for (const [k, vals] of Object.entries(customAliases)) {
+      if (Array.isArray(vals) && vals.length) groups.push([k.toLowerCase(), ...vals.map((v) => String(v).toLowerCase())]);
+    }
+  }
+  const added = [];
+  for (const grp of groups) {
+    if (!grp.some((a) => hasAlias(lower, a))) continue;
+    for (const a of grp) {
+      if (!hasAlias(lower, a) && !added.includes(a)) added.push(a);
+    }
+  }
+  return added.slice(0, 16).join(' ');
 }
 
 /** 한글 2자 묶음(바이그램)을 공백으로 이은 글. 한글 색인(pass_ko)에 넣는다 @param {string} text */

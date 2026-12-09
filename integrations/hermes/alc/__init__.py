@@ -69,8 +69,11 @@ def _schema(name: str, description: str, props: dict[str, Any], required: list[s
 TOOL_SCHEMAS = [
     _schema("alc_recall",
             "Search long-term memory (past conversations, coding sessions, decisions, notes). Lexical search: "
-            "if nothing matches, retry with other words. Returns a dated ledger of matching messages.",
+            "if nothing matches, retry with queries (synonym/bilingual sets) and skip_sessions. Returns a dated ledger of matching messages.",
             {"query": {"type": "string", "description": "What to look for; the question itself works."},
+             "queries": {"type": "array", "items": {"type": "string"}, "description": "Optional alternative keyword sets (synonyms, Korean/English)."},
+             "skip_sessions": {"type": "array", "items": {"type": "string"}, "description": "Optional already-seen session names to exclude."},
+             "budget": {"type": "integer", "description": "Optional approximate token budget (e.g. 4000, 8000)."},
              "since": {"type": "string", "description": "Optional ISO date lower bound."},
              "until": {"type": "string", "description": "Optional ISO date upper bound."}},
             ["query"]),
@@ -79,15 +82,19 @@ TOOL_SCHEMAS = [
              "around": {"type": "integer", "description": "Neighbouring messages to include on each side (default 2)."}},
             ["ids"]),
     _schema("alc_remember",
-            "Store a durable item (decision, constraint, preference, fact, goal) so later sessions see it. "
-            "certainty=confirmed only when the user said or confirmed it; otherwise inferred.",
-            {"kind": {"type": "string", "enum": _KINDS},
+            "Store or update a durable item (decision, constraint, preference, fact, goal) so later sessions see it. "
+            "op defaults to ADD; use UPDATE/CONFIRM/REJECT with id to evolve or reject existing items.",
+            {"op": {"type": "string", "enum": ["ADD", "UPDATE", "CONFIRM", "REJECT"], "description": "Operation (default ADD)."},
+             "id": {"type": "integer", "description": "Item id (required for UPDATE, CONFIRM, REJECT)."},
+             "kind": {"type": "string", "enum": _KINDS},
              "subject": {"type": "string", "description": "Short title (max 200 chars)."},
              "body": {"type": "string", "description": "The item itself, with exact values."},
              "certainty": {"type": "string", "enum": ["confirmed", "inferred"]},
+             "reason": {"type": "string", "description": "Reason for change (required for REJECT)."},
              "evidence": {"type": "string", "description": "Optional: the user's words this is based on."}},
-            ["kind", "subject", "body", "certainty"]),
-    _schema("alc_state", "Show the current state items (confirmed, open questions, inferred) of long-term memory.", {}, []),
+            []),
+    _schema("alc_state", "Show the current state items (confirmed, open questions, inferred) of long-term memory.",
+            {"budget": {"type": "integer", "description": "Optional token budget (default 1500)."}}, []),
 ]
 
 
@@ -165,8 +172,9 @@ class ALCMemoryProvider(MemoryProvider):
 
     def _log(self, role: str, text: str, session: str) -> None:
         text = (text or "").strip()
+        cwd = os.getcwd()
         for i in range(0, len(text), _TEXT_LIMIT):
-            r = self._run(["log", "--bank", self._bank, "--role", role, "--text", "-", "--session", session],
+            r = self._run(["log", "--bank", self._bank, "--role", role, "--text", "-", "--session", session, "--cwd", cwd],
                           stdin=text[i:i + _TEXT_LIMIT], timeout=_WRITE_TIMEOUT)
             if not r["ok"]:
                 logger.debug("ALC log failed: %s", r["error"])
@@ -189,7 +197,7 @@ class ALCMemoryProvider(MemoryProvider):
         self._last_count = -1
         if is_trivial_prompt(query):
             return ""
-        args = ["auto-recall", "--bank", self._bank, "--session", self._session(session_id), "--prompt", query[:20000]]
+        args = ["auto-recall", "--bank", self._bank, "--session", self._session(session_id), "--cwd", os.getcwd(), "--max-chars", "0", "--prompt", query[:20000]]
         if self._budget:
             args += ["--budget", str(int(self._budget))]
         r = self._run(args)
@@ -252,6 +260,12 @@ class ALCMemoryProvider(MemoryProvider):
             if not args.get("query"):
                 return tool_error("query is required")
             cmd = ["recall", "--bank", self._bank, str(args["query"])]
+            for qx in (args.get("queries") or []):
+                cmd += ["--also", str(qx)]
+            for sk in (args.get("skip_sessions") or []):
+                cmd += ["--skip", str(sk)]
+            if args.get("budget"):
+                cmd += ["--budget", str(int(args["budget"]))]
             for k in ("since", "until"):
                 if args.get(k):
                     cmd += [f"--{k}", str(args[k])]
@@ -262,18 +276,46 @@ class ALCMemoryProvider(MemoryProvider):
                 return tool_error("ids is required")
             r = self._run(["read", "--bank", self._bank, *ids, "--around", str(int(args.get("around", 2)))])
         elif tool_name == "alc_remember":
-            missing = [k for k in ("kind", "subject", "body", "certainty") if not args.get(k)]
-            if missing:
-                return tool_error(f"missing: {', '.join(missing)}")
-            op = {"op": "ADD", **{k: args[k] for k in ("kind", "subject", "body", "certainty")}}
+            if not self._writes:
+                return tool_error("memory writes are off in this agent context")
+            op_name = str(args.get("op") or "ADD").upper()
+            op: dict[str, Any] = {"op": op_name}
+            if op_name == "ADD":
+                missing = [k for k in ("kind", "subject", "body", "certainty") if not args.get(k)]
+                if missing:
+                    return tool_error(f"missing: {', '.join(missing)}")
+                for k in ("kind", "subject", "body", "certainty", "reason"):
+                    if args.get(k) is not None:
+                        op[k] = args[k]
+            elif op_name == "UPDATE":
+                if not args.get("id") or not args.get("certainty"):
+                    return tool_error("UPDATE requires id and certainty")
+                op["id"] = int(args["id"])
+                for k in ("kind", "subject", "body", "certainty", "reason"):
+                    if args.get(k) is not None:
+                        op[k] = args[k]
+            elif op_name == "CONFIRM":
+                if not args.get("id"):
+                    return tool_error("CONFIRM requires id")
+                op["id"] = int(args["id"])
+                if args.get("reason"):
+                    op["reason"] = args["reason"]
+            elif op_name == "REJECT":
+                if not args.get("id") or not args.get("reason"):
+                    return tool_error("REJECT requires id and reason")
+                op["id"] = int(args["id"])
+                op["reason"] = args["reason"]
+            else:
+                return tool_error(f"Unknown op: {op_name}")
             cmd = ["apply", "--bank", self._bank, "--ops", json.dumps([op], ensure_ascii=False)]
             if args.get("evidence"):
                 cmd += ["--event-role", "user", "--event-text", str(args["evidence"])[:_TEXT_LIMIT]]
-            if not self._writes:
-                return tool_error("memory writes are off in this agent context")
             r = self._run(cmd, timeout=_WRITE_TIMEOUT)
         elif tool_name == "alc_state":
-            r = self._run(["state", "--bank", self._bank])
+            cmd = ["state", "--bank", self._bank]
+            if args.get("budget"):
+                cmd += ["--budget", str(int(args["budget"]))]
+            r = self._run(cmd)
         else:
             return tool_error(f"Unknown tool: {tool_name}")
         if not r["ok"]:

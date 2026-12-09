@@ -78,13 +78,13 @@ const HELP = `alc — agent-longterm-context CLI
 
 const COMMON = { bank: { type: 'string' }, json: { type: 'boolean' } };
 const SPECS = {
-  state: { branch: { type: 'string' }, at: { type: 'string' }, budget: { type: 'string' } },
+  state: { branch: { type: 'string' }, at: { type: 'string' }, project: { type: 'string' }, budget: { type: 'string' } },
   apply: { ops: { type: 'string' }, file: { type: 'string' }, 'event-role': { type: 'string' }, 'event-text': { type: 'string' }, 'event-session': { type: 'string' } },
-  log: { role: { type: 'string' }, text: { type: 'string' }, session: { type: 'string' } },
-  recall: { also: { type: 'string', multiple: true }, skip: { type: 'string', multiple: true }, since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
+  log: { role: { type: 'string' }, text: { type: 'string' }, session: { type: 'string' }, cwd: { type: 'string' } },
+  recall: { also: { type: 'string', multiple: true }, skip: { type: 'string', multiple: true }, project: { type: 'string' }, since: { type: 'string' }, until: { type: 'string' }, status: { type: 'string' }, depth: { type: 'string' }, limit: { type: 'string' }, budget: { type: 'string' } },
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
-  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' }, 'max-chars': { type: 'string' } },
+  'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, cwd: { type: 'string' }, 'project-scope': { type: 'string' }, 'later-mode': { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' }, 'max-chars': { type: 'string' } },
   'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   migrate: { apply: { type: 'boolean' }, 'include-automated': { type: 'boolean' }, map: { type: 'string', multiple: true }, 'hindsight-url': { type: 'string' }, 'hindsight-file': { type: 'string' }, 'claude-dir': { type: 'string' }, 'codex-dir': { type: 'string' } },
@@ -115,7 +115,7 @@ function toolArgs(cmd, v, pos) {
   switch (cmd) {
     case 'state':
       needPos(0, '위치 인자');
-      return ['context_state', clean({ bank: v.bank, branch: v.branch, at: v.at, budget: int('budget', v.budget) })];
+      return ['context_state', clean({ bank: v.bank, branch: v.branch, at: v.at, project: v.project, budget: int('budget', v.budget) })];
     case 'apply': {
       needPos(0, '위치 인자');
       if ((v.ops === undefined) === (v.file === undefined)) throw new AlcError('INVALID_INPUT', 'apply: --ops 와 --file 중 정확히 하나를 줄 것');
@@ -138,7 +138,7 @@ function toolArgs(cmd, v, pos) {
       return ['context_log', clean({ bank: v.bank, role: v.role, text: v.text === '-' ? readStdin() : v.text, session: v.session })];
     case 'recall':
       if (pos.length === 0) throw new AlcError('INVALID_INPUT', 'recall: 질의를 줄 것');
-      return ['context_recall', clean({ bank: v.bank, query: pos.join(' '), queries: v.also, skip_sessions: v.skip, since: v.since, until: v.until, status: v.status, depth: v.depth, limit: int('limit', v.limit), budget: int('budget', v.budget) })];
+      return ['context_recall', clean({ bank: v.bank, query: pos.join(' '), queries: v.also, skip_sessions: v.skip, project: v.project, since: v.since, until: v.until, status: v.status, depth: v.depth, limit: int('limit', v.limit), budget: int('budget', v.budget) })];
     case 'read':
       if (pos.length === 0) throw new AlcError('INVALID_INPUT', 'read: 원문 id 를 하나 이상 줄 것');
       return ['context_read', clean({ bank: v.bank, ids: pos.map((x) => int('id', x)), around: int('around', v.around), budget: int('budget', v.budget) })];
@@ -220,13 +220,15 @@ async function autoRecall(args) {
     cwd = typeof hook.cwd === 'string' ? hook.cwd : undefined;
   }
   if (v.session !== undefined) session = v.session;
+  if (v.cwd !== undefined) cwd = v.cwd;
+  else if (cwd === undefined && prompt !== undefined && session !== undefined) cwd = process.cwd();
   const { isMachinePrompt } = await import('../src/machine-prompts.mjs');
   if (isMachinePrompt(prompt)) return 0;
   const { LOGGED_PROMPT_CHARS } = await import('../src/transcript.mjs');
-  const { rankTerms } = await import('../src/search.mjs');
+  const { passageTerms, rankTerms } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget, estimateTokens, MIN_BUDGET } = await import('../src/tokens.mjs');
-  const { LEDGER_MODES } = await import('../src/config.mjs');
+  const { LATER_MODES, LEDGER_MODES, PROJECT_SCOPES } = await import('../src/config.mjs');
   const ctx = createContext({ cwd });
   try {
     const bank = await hookBank(v, ctx.config, cwd);
@@ -234,28 +236,39 @@ async function autoRecall(args) {
     const d = ctx.config.recall;
     const ledger = v.ledger ?? d.ledger ?? 'session';
     if (!LEDGER_MODES.includes(ledger)) throw new AlcError('INVALID_INPUT', `--ledger 는 ${LEDGER_MODES.join('|')} 중 하나: ${ledger}`);
+    const projectScope = v['project-scope'] ?? d.projectScope ?? 'prefer';
+    if (!PROJECT_SCOPES.includes(projectScope)) throw new AlcError('INVALID_INPUT', `--project-scope 는 ${PROJECT_SCOPES.join('|')} 중 하나: ${projectScope}`);
+    const laterMode = v['later-mode'] ?? d.laterMode ?? 'pointers';
+    if (!LATER_MODES.includes(laterMode)) throw new AlcError('INVALID_INPUT', `--later-mode 는 ${LATER_MODES.join('|')} 중 하나: ${laterMode}`);
     const excludeRoles = v['exclude-roles'] !== undefined ? v['exclude-roles'].split(',').map((x) => x.trim()).filter(Boolean) : d.excludeRoles ?? [];
     const budget = checkBudget(int('budget', v.budget) ?? d.budget ?? 8000);
     const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
     if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
     const store = ctx.store(bank);
+    const { projectKey } = await import('../src/project.mjs');
+    const project = cwd ? projectKey(cwd) : null;
+    const useAliases = d.aliases !== false;
+    let customAliases = typeof d.aliases === 'object' ? d.aliases : undefined;
+    const aliasFile = path.join(ctx.home, 'aliases.json');
+    if (useAliases && !customAliases && fs.existsSync(aliasFile)) {
+      try { customAliases = JSON.parse(fs.readFileSync(aliasFile, 'utf8')); } catch { /* ignore bad aliases.json */ }
+    }
     // firstPromptOnly(기본 켬): 세션마다 회상 결과를 처음 붙인 뒤에는 건너뛴다. 긴 세션에서 매 프롬프트 수천 토큰이 쌓이는 것을 막는다.
     // 건너뛴 프롬프트에는 기억 도구를 쓰라는 한 줄 안내(reminder)만 붙인다. Hindsight 훅과 같은 방식이다.
     const firstOnly = v['every-prompt'] ? false : v['first-prompt-only'] ?? d.firstPromptOnly ?? true;
     const reminder = !v['no-reminder'] && (d.reminder ?? true);
     const marker = firstOnly && session ? path.join(ctx.home, 'recalled', bank, crypto.createHash('sha1').update(session).digest('hex')) : null;
     const repeat = marker !== null && fs.existsSync(marker);
-    // Later prompts in a session (after the first recall): search again, keep only past context that is not in this
-    // conversation and was not attached before, and attach it only when it matches strongly (laterMinWeight) at laterBudget.
-    // Weight = sum of the rarity weights (ln(1 + passages / df)) of the prompt words that one past passage contains.
-    const laterMinWeight = v['later-min-weight'] !== undefined ? Number(v['later-min-weight']) : d.laterMinWeight ?? 10;
-    if (!(laterMinWeight >= 0)) throw new AlcError('INVALID_INPUT', `--later-min-weight 는 0 이상 숫자: ${v['later-min-weight']}`);
+    // Later prompts in a session: explicit laterMinWeight overrides; otherwise scale adaptively with bank size.
+    const explicitLaterMinWeight = v['later-min-weight'] !== undefined ? Number(v['later-min-weight']) : d.laterMinWeight;
+    if (explicitLaterMinWeight !== undefined && !(explicitLaterMinWeight >= 0)) throw new AlcError('INVALID_INPUT', `--later-min-weight 는 0 이상 숫자: ${v['later-min-weight']}`);
+    const laterMinWeight = explicitLaterMinWeight ?? store.adaptiveLaterMinWeight();
     const laterBudget = int('later-budget', v['later-budget']) ?? d.laterBudget ?? 8000;
     if (laterBudget !== 0) checkBudget(laterBudget);
     // 검색에는 틀 줄(중계 머리말·인계문처럼 이전 발화에 같은 모양으로 반복된 줄)을 뺀 질의를 쓴다(이슈 #18). 저장(--log)은 원문 그대로.
     const cleaned = prompt.trim() === '' ? { text: '', removedLines: 0, removedTokens: 0 } : store.stripTemplateLines(prompt);
     const query = cleaned.text;
-    const searchable = query.trim() !== '' && rankTerms(query).length > 0;
+    const searchable = query.trim() !== '' && (rankTerms(query).length > 0 || passageTerms(query).length > 0);
     let out = '';
     let body = '';
     let gated = false;
@@ -265,6 +278,8 @@ async function autoRecall(args) {
     let quotedLines = 0;
     /** @type {any} */
     let signal = null;
+    /** @type {string[]} */
+    let pointerHints = [];
     // 이어하기: 첫 프롬프트에 같은 프로젝트의 직전 사람 세션 끝부분을 질의와 상관없이 붙인다("계속" 같은 프롬프트에도).
     /** @type {{text: string, ids: number[], session: string} | null} */
     let cont = null;
@@ -272,7 +287,8 @@ async function autoRecall(args) {
     const maxChars = int('max-chars', v['max-chars']) ?? d.maxChars ?? DEFAULT_MAX_CHARS;
     /**
      * 예산 → {out, body} 조립 함수를 글자 상한 안에 맞춘다. 넘으면 검색은 다시 하지 않고 예산만 비율대로 줄여 다시 조립한다
-     * (뒤를 잘라 내면 원장 구조가 깨진다). @param {(scale: number) => {out: string, body: string}} compose
+     * (뒤를 잘라 내면 원장 구조가 깨진다). 최소 예산으로도 넘치면 닫는 태그를 유지하며 안전하게 자른다.
+     * @param {(scale: number) => {out: string, body: string}} compose
      */
     const fit = (compose) => {
       let res = compose(1);
@@ -281,23 +297,51 @@ async function autoRecall(args) {
         scale *= (maxChars / res.out.length) * 0.95;
         res = compose(scale);
       }
-      if (maxChars > 0 && res.out.length > maxChars) throw new Error(`auto-recall: 최소 예산으로도 ${maxChars}자를 넘음 (${res.out.length}자)`);
+      if (maxChars > 0 && res.out.length > maxChars) {
+        const closeTag = res.out.endsWith('</memory hits>\n') ? '\n</memory hits>\n' : res.out.endsWith('</previous session>\n') ? '\n</previous session>\n' : '\n';
+        const room = Math.max(0, maxChars - closeTag.length - 4);
+        const cut = res.out.slice(0, room).replace(/\n[^\n]*$/, '');
+        res = { out: `${cut || res.out.slice(0, room)}…${closeTag}`.slice(0, maxChars), body: res.body };
+      }
       return res;
     };
     /** @param {number} b @param {number} scale */
     const scaled = (b, scale) => Math.max(MIN_BUDGET, Math.floor(b * scale));
+    /** @type {number[]} */
+    let shownItemIds = [];
     if (!repeat) {
-      const { projectKey } = await import('../src/project.mjs');
-      const project = cwd && (d.continuation ?? true) ? projectKey(cwd) : null;
-      const r = searchable ? store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' }) : null;
+      const contProject = (d.continuation ?? true) ? project : null;
+      const r = searchable ? store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus', project, projectScope, aliases: useAliases, customAliases }) : null;
       if (r) {
         signal = r.signal;
         gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
       }
+      // 세션 첫 프롬프트에 현재 프로젝트·전역의 확정 제약·결정을 소형 블록(최대 400토큰)으로 자동 주입(질의가 "작업 시작하자"여도 규칙 누락 방지)
+      const confirmedItems = session && (d.injectConfirmed ?? true)
+        ? store.state({ project }).items.filter((it) => it.certainty === 'confirmed' && it.kind !== 'question')
+        : [];
+      const rItemIds = new Set((r?.items ?? []).map((it) => it.id));
+      const extraConfirmed = confirmedItems.filter((it) => !rItemIds.has(it.id));
+      const confirmedBlock = (capTok) => {
+        if (!extraConfirmed.length || capTok < 40) return { text: '', ids: [] };
+        const head = '<confirmed constraints and decisions>';
+        const tail = '</confirmed constraints and decisions>\n';
+        const lines = [];
+        const ids = [];
+        for (const it of extraConfirmed) {
+          const l = `- #${it.id} [${it.kind}·확정] ${it.subject}: ${String(it.body).replace(/\s+/g, ' ').trim().slice(0, 220)}`;
+          if (estimateTokens([head, ...lines, l, tail].join('\n')) > capTok) break;
+          lines.push(l);
+          ids.push(it.id);
+        }
+        return lines.length ? { text: `${head}\n${lines.join('\n')}\n${tail}`, ids } : { text: '', ids: [] };
+      };
       ({ out, body } = fit((scale) => {
         const b = scaled(budget, scale);
-        // 이어하기 칸과 검색 결과를 합쳐 budget 을 넘지 않게 한다: 칸은 budget 안에서, 검색은 남은 몫으로
-        cont = project ? store.continuation({ project, exclude: session ? [session, `conversation:${session}`] : [], budget: Math.min(scaled(d.continuationBudget ?? 1400, scale), b) }) : null;
+        // 이어하기 칸과 확정 규칙, 검색 결과를 합쳐 budget 을 넘지 않게 한다
+        cont = contProject ? store.continuation({ project: contProject, cwd, exclude: session ? [session, `conversation:${session}`] : [], budget: Math.min(scaled(d.continuationBudget ?? 1400, scale), b) }) : null;
+        const conf = confirmedBlock(Math.min(Math.floor(400 * scale), Math.max(0, b - (cont ? estimateTokens(cont.text) : 0))));
+        shownItemIds = [...conf.ids, ...(r?.items ?? []).map((it) => it.id)];
         let o = '';
         let bd = '';
         if (r) {
@@ -306,8 +350,9 @@ async function autoRecall(args) {
           const events = r.events.filter((e) => !shown.has(e.id));
           // 세션 묶음은 펼칠 발화(turns)에서도 칸에 실린 원문을 뺀다(같은 발화를 두 번 싣지 않게)
           const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter((e) => !shown.has(e.id)), turns: g.turns.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0);
-          const rest = cont ? b - estimateTokens(cont.text) : b;
-          if (!gated && rest >= MIN_BUDGET && r.items.length + r.probes.length + events.length > 0) {
+          const usedPrefix = (cont ? estimateTokens(cont.text) : 0) + (conf.text ? estimateTokens(conf.text) : 0);
+          const rest = b - usedPrefix;
+          if (!gated && rest >= MIN_BUDGET && r.items.length + r.probes.length + events.length + (r.artifacts?.length ?? 0) > 0) {
             bd = renderRecall(cont ? { ...r, events, sessions } : r, 'raw', rest, store, { ledger });
             o = `<memory hits: past context found for this message; expand with context_read>
 ${bd}
@@ -315,10 +360,13 @@ ${bd}
 `;
           }
         }
-        return cont ? { out: `${cont.text}${o}`, body: `${cont.text}${bd}` } : { out: o, body: bd };
+        const prefixOut = `${cont ? cont.text : ''}${conf.text}`;
+        return prefixOut ? { out: `${prefixOut}${o}`, body: `${prefixOut}${bd}` } : { out: o, body: bd };
       }));
     } else if (searchable && laterBudget > 0) {
-      const attached = new Set(fs.readFileSync(/** @type {string} */ (marker), 'utf8').split('\n').filter(Boolean).map(Number));
+      const markerLines = fs.readFileSync(/** @type {string} */ (marker), 'utf8').split('\n').filter(Boolean);
+      const attached = new Set(markerLines.filter((l) => !l.startsWith('item#')).map(Number));
+      const attachedItems = new Set(markerLines.filter((l) => l.startsWith('item#')).map((l) => Number(l.slice(5))));
       const own = new Set([session, `conversation:${session}`]);
       /** @param {any} e */
       const fresh = (e) => !own.has(e.session) && !attached.has(e.id);
@@ -326,27 +374,39 @@ ${bd}
       const quoted = store.stripQuotedLines(query, [...own]);
       quotedLines = quoted.removedLines;
       // 인용 줄을 빼고 남는 검색어가 없으면 다시 검색하지 않는다(안내 한 줄만)
-      const r = rankTerms(quoted.text).length > 0 ? store.recall({ query: quoted.text, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus' }) : null;
+      const hasQuotedTerms = quoted.text.trim() !== '' && (rankTerms(quoted.text).length > 0 || passageTerms(quoted.text).length > 0);
+      const r = hasQuotedTerms ? store.recall({ query: quoted.text, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus', project, projectScope, aliases: useAliases, customAliases }) : null;
       if (r) {
         signal = r.signal;
         const qw = r.signal?.queryWeight ?? 0;
         const freshEvents = r.events.filter(fresh);
+        const freshItems = r.items.filter((it) => it.status === 'active' && !attachedItems.has(it.id) && (it.certainty === 'confirmed' ? it.score >= 1 : it.score >= 2));
         laterWeight = Math.max(0, ...freshEvents.map((e) => e.coverage * qw));
-        if (laterWeight > 0 && laterWeight >= laterMinWeight) {
-          const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0);
+        const rawTriggered = laterWeight > 0 && laterWeight >= laterMinWeight;
+        if (rawTriggered || freshItems.length > 0) {
+          const sessions = rawTriggered ? r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0) : [];
+          const evOut = rawTriggered ? freshEvents : [];
+          shownItemIds = freshItems.map((it) => it.id);
           ({ out, body } = fit((scale) => {
-            const bd = renderRecall({ ...r, items: [], probes: [], events: freshEvents, sessions }, 'raw', scaled(laterBudget, scale), store, { ledger });
+            const bd = renderRecall({ ...r, items: freshItems, probes: [], artifacts: rawTriggered ? r.artifacts : [], events: evOut, sessions }, 'raw', scaled(laterBudget, scale), store, { ledger });
             return { body: bd, out: `<memory hits: new past context for this message, not in this conversation; expand with context_read>
 ${bd}
 </memory hits>
 ` };
           }));
+        } else if (laterMode === 'pointers') {
+          pointerHints = store.pointers({ freshItems, freshEvents, max: 5 });
         }
       }
     }
-    if (repeat && !out && reminder) out = `<memory reminder>${REMINDER(bank)}</memory reminder>\n`;
-    // The marker lists the event ids already attached in this session, one per line.
-    const shownIds = [...body.matchAll(/ev#(\d+)/g)].map((m) => `${m[1]}\n`).join('');
+    if (repeat && !out && reminder) {
+      const ptrSuffix = pointerHints.length ? ` | Possible matches: ${pointerHints.join(' · ')}` : '';
+      out = `<memory reminder>${REMINDER(bank)}${ptrSuffix}</memory reminder>\n`;
+    }
+    // The marker lists the event ids (and item#<id>) already attached in this session, one per line.
+    const shownEvIds = [...body.matchAll(/ev#(\d+)/g)].map((m) => `${m[1]}\n`);
+    const shownItLines = [...new Set(shownItemIds)].map((id) => `item#${id}\n`);
+    const shownIds = [...shownEvIds, ...shownItLines].join('');
     if (marker && !repeat && out) {
       fs.mkdirSync(path.dirname(marker), { recursive: true });
       fs.writeFileSync(marker, shownIds);
@@ -501,9 +561,14 @@ async function main(argv) {
   const { values, positionals } = parseArgs({ args: argv.slice(1), options: { ...COMMON, ...SPECS[/** @type {keyof typeof SPECS} */ (cmd)] }, allowPositionals: true, strict: true });
   const [tool, args] = toolArgs(cmd, values, positionals);
   const { createContext, runTool } = await import('../src/tools.mjs');
-  const ctx = createContext();
+  const ctx = createContext({ cwd: values.cwd });
   try {
     const { data, text } = runTool(tool, args, ctx);
+    if (cmd === 'log' && values.session && values.cwd) {
+      const { projectKey } = await import('../src/project.mjs');
+      const proj = projectKey(values.cwd);
+      if (proj) ctx.store(values.bank).noteSession({ session: values.session, project: proj, kind: 'main', lastTs: data.ts, cwd: values.cwd });
+    }
     process.stdout.write(values.json ? `${JSON.stringify(data, null, 2)}\n` : `${text}\n`);
   } finally {
     ctx.close();

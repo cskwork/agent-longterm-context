@@ -42,7 +42,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event: any, ctx) => {
     if (off() || event.messageType !== "user" || typeof event.prompt !== "string" || !event.prompt.trim()) return;
     const session = `pi:${ctx.sessionManager.getSessionId()}`;
-    const out = (await alc(["auto-recall", "--session", session, "--prompt", event.prompt.slice(0, TEXT_LIMIT)], ctx.cwd)).trim();
+    const out = (await alc(["auto-recall", "--session", session, "--cwd", ctx.cwd, "--max-chars", "0", "--prompt", event.prompt.slice(0, TEXT_LIMIT)], ctx.cwd)).trim();
     if (!out) return;
     return { message: { customType: "alc-memory", content: out, display: false } };
   });
@@ -54,7 +54,7 @@ export default function (pi: ExtensionAPI) {
       const role = m?.role === "user" ? "user" : m?.role === "assistant" ? "agent" : null;
       const text = role ? textOf(m.content).trim() : "";
       for (let i = 0; i < text.length; i += TEXT_LIMIT) {
-        await alc(["log", "--role", role as string, "--text", "-", "--session", session], ctx.cwd, text.slice(i, i + TEXT_LIMIT), 30000);
+        await alc(["log", "--role", role as string, "--text", "-", "--session", session, "--cwd", ctx.cwd], ctx.cwd, text.slice(i, i + TEXT_LIMIT), 30000);
       }
     }
   });

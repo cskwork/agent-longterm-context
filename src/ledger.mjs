@@ -248,19 +248,26 @@ function snippetSig(body) {
 
 /**
  * 패시지 검색 결과를 예산 안에 담는다(세션 순위대로, 표시는 날짜순).
+ * 한 세션이 남은 예산이나 세션당 상한을 넘으면 발췌 폭·앞뒤 맥락을 단계적으로 줄여 1순위 세션이 통째로 빠지지 않게 한다.
  * @param {{sessions: any[], terms: string[], termWeights: Map<string, number>, budget: number, now: string}} o
  * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
  */
 export function packFocus({ sessions, terms, termWeights, budget, now }) {
   const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
-  const room = budget - FOCUS_RESERVE;
+  const room = Math.max(0, budget - FOCUS_RESERVE);
+  const perSession = sessions.length > 1 ? Math.max(250, Math.floor(room * 0.5)) : room;
   const topHit = sessions.flatMap((s) => s.hits).reduce((b, h) => (!b || h.rank < b.rank ? h : b), null);
   const fullId = topHit && topHit.rank < 3 ? topHit.id : null;
   const blocks = [];
   const omitted = [];
   const seenSigs = new Set();
   let used = 0;
-  for (const s of sessions) {
+
+  /**
+   * 세션을 지정된 압축 수준(0=기본, 1=중간 축소, 2=적중만, 3=최상위 1건 강제 맞춤)으로 렌더링한다.
+   * @param {any} s @param {number} level @param {number} maxTok
+   */
+  const renderLevel = (s, level, maxTok) => {
     /** @type {Map<number, any[]>} */
     const hitsByEv = new Map();
     for (const h of s.hits) {
@@ -270,24 +277,36 @@ export function packFocus({ sessions, terms, termWeights, budget, now }) {
     const nonUserHits = new Set(s.hits.filter((h) => h.role !== 'user').filter((h, i) => i < 3 || h.rank < 10).map((h) => h.id));
     const keep = new Set();
     const turns = s.turns;
-    turns.forEach((e, i) => {
-      if (!(e.role === 'user' ? hitsByEv.has(e.id) : nonUserHits.has(e.id))) return;
-      keep.add(e.id);
-      for (let j = i - 1; j >= 0; j--) if (turns[j].role === 'user') { keep.add(turns[j].id); break; }
-      let lastAgent = null;
-      for (let j = i + 1; j < turns.length; j++) {
-        if (turns[j].role === 'user') break;
-        if (turns[j].role === 'agent') lastAgent = turns[j].id;
-      }
-      if (lastAgent !== null) keep.add(lastAgent);
-      for (let j = i + 1; j < turns.length; j++) if (turns[j].role === 'user') { keep.add(turns[j].id); break; }
-    });
+    if (level <= 1) {
+      turns.forEach((e, i) => {
+        if (!(e.role === 'user' ? hitsByEv.has(e.id) : nonUserHits.has(e.id))) return;
+        keep.add(e.id);
+        for (let j = i - 1; j >= 0; j--) if (turns[j].role === 'user') { keep.add(turns[j].id); break; }
+        let lastAgent = null;
+        for (let j = i + 1; j < turns.length; j++) {
+          if (turns[j].role === 'user') break;
+          if (turns[j].role === 'agent') lastAgent = turns[j].id;
+        }
+        if (lastAgent !== null) keep.add(lastAgent);
+        for (let j = i + 1; j < turns.length; j++) if (turns[j].role === 'user') { keep.add(turns[j].id); break; }
+      });
+    } else if (level === 2) {
+      for (const h of s.hits.slice(0, 2)) keep.add(h.id);
+    } else {
+      if (s.hits[0]) keep.add(s.hits[0].id);
+    }
+    const localSigs = new Set(seenSigs);
     const rendered = [];
+    const tiers = level === 0 ? FOCUS_TIERS : [[3, 800], [10, 500]];
+    const defW = level === 0 ? FOCUS_DEFAULT : level === 1 ? 350 : 280;
+    const ctxW = level === 0 ? FOCUS_CONTEXT : 220;
+    const maxSlices = level === 0 ? 2 : 1;
     for (const e of turns.filter((x) => keep.has(x.id))) {
       const hs = hitsByEv.get(e.id);
       const h = hs?.[0];
-      const w = h && e.id === fullId ? FOCUS_FULL : h ? (FOCUS_TIERS.find(([top]) => h.rank < top) ?? [0, FOCUS_DEFAULT])[1] : FOCUS_CONTEXT;
-      const slices = hs && hs.length > 1 && e.text.length > w ? hs.slice(0, 2) : [h];
+      let w = h && level === 0 && e.id === fullId ? FOCUS_FULL : h ? (tiers.find(([top]) => h.rank < top) ?? [0, defW])[1] : ctxW;
+      if (level === 3) w = Math.max(80, Math.min(w, Math.floor(maxTok * 1.1)));
+      const slices = hs && hs.length > 1 && e.text.length > w && maxSlices > 1 ? hs.slice(0, maxSlices) : [h];
       for (const sl of slices) {
         let src = e.text;
         if (sl?.passageText && e.text.length > w) {
@@ -296,21 +315,42 @@ export function packFocus({ sessions, terms, termWeights, budget, now }) {
         }
         const body = flat(src).length <= w ? flat(src) : h ? bestWindowWeighted(src, terms, termWeights, w) : cap(src, w);
         const sig = snippetSig(body);
-        if (sig && seenSigs.has(sig)) continue;
-        if (sig) seenSigs.add(sig);
+        if (sig && localSigs.has(sig)) continue;
+        if (sig) localSigs.add(sig);
         const full = flat(e.text).length;
         rendered.push(`${h ? '▶' : '-'} ev#${e.id} ${e.role}${full > body.length ? ` [${full}자 중 일부]` : ''}: ${body}`);
       }
     }
-    if (rendered.length === 0) continue;
+    if (rendered.length === 0) return null;
     const lines = s.session === null ? rendered.map((l) => l.replace(/^(\S+ ev#\d+ \S+)/, `$1 [${dateLabel(now, s.ts)}]`)) : [`### ${dateLabel(now, s.ts)} · 세션 ${s.session} · 일치 ${s.hits.length}건`, ...rendered];
-    const cost = tokens(lines) + 1;
-    if (cost > room - used) {
+    return { lines, cost: tokens(lines) + 1, sigs: localSigs };
+  };
+
+  for (const s of sessions) {
+    const avail = room - used;
+    const targetMax = blocks.length === 0 ? avail : Math.min(perSession, avail);
+    let chosen = renderLevel(s, 0, targetMax);
+    if (chosen === null) continue;
+    if (chosen.cost > targetMax) {
+      for (const lvl of blocks.length === 0 ? [1, 2, 3] : [1, 2]) {
+        const alt = renderLevel(s, lvl, Math.max(60, avail - 20));
+        if (alt && alt.cost <= targetMax) {
+          chosen = alt;
+          break;
+        }
+        if (alt && blocks.length === 0 && alt.cost <= avail) {
+          chosen = alt;
+          break;
+        }
+      }
+    }
+    if (chosen.cost > avail) {
       omitted.push(s);
       continue;
     }
-    used += cost;
-    blocks.push({ s, lines, first: s.turns[0].id });
+    for (const sig of chosen.sigs) seenSigs.add(sig);
+    used += chosen.cost;
+    blocks.push({ s, lines: chosen.lines, first: s.turns[0].id });
   }
   blocks.sort((a, b) => (a.s.ts < b.s.ts ? -1 : a.s.ts > b.s.ts ? 1 : a.first - b.first));
   const lines = blocks.flatMap((b, i) => (i === 0 ? b.lines : ['', ...b.lines]));

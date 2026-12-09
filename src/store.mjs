@@ -22,7 +22,7 @@ import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 import { bankFile, validateName } from './paths.mjs';
-import { countMatches, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
+import { countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
 import { chunkText, passageHash } from './passages.mjs';
 import { estimateTokens } from './tokens.mjs';
 
@@ -136,16 +136,29 @@ CREATE VIRTUAL TABLE pass_words USING fts5(text, tokenize = 'porter unicode61 re
 CREATE VIRTUAL TABLE pass_ko USING fts5(text, tokenize = 'unicode61');
 `;
 
-// 세션 메타(대화 기록 가져오기가 채운다): 프로젝트·종류·마지막 활동 시각. 원문과 따로 두는 보조 표라 스키마 버전을 올리지 않는다
+// 세션 메타(대화 기록 가져오기가 채운다): 프로젝트·종류·마지막 활동 시각·작업 폴더·수정 파일·명령. 원문과 따로 두는 보조 표라 스키마 버전을 올리지 않는다
 // (이전 버전은 이 표를 모른 채 그대로 읽는다).
 const SESSION_META_DDL = `
 CREATE TABLE IF NOT EXISTS session_meta (
   session TEXT PRIMARY KEY,
   project TEXT NOT NULL,
   kind TEXT NOT NULL,
-  last_ts TEXT NOT NULL
+  last_ts TEXT NOT NULL,
+  cwd TEXT,
+  files TEXT,
+  commands TEXT
 );
 CREATE INDEX IF NOT EXISTS session_meta_project ON session_meta(project, last_ts);
+CREATE TABLE IF NOT EXISTS item_meta (
+  item_id INTEGER PRIMARY KEY REFERENCES items(id),
+  project TEXT
+);
+CREATE INDEX IF NOT EXISTS item_meta_project ON item_meta(project);
+CREATE VIRTUAL TABLE IF NOT EXISTS items_words USING fts5(subject, body, tokenize = 'porter unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE IF NOT EXISTS items_ko USING fts5(subject, body, tokenize = 'unicode61');
+CREATE VIRTUAL TABLE IF NOT EXISTS session_artifacts_fts USING fts5(session UNINDEXED, files, commands, tokenize = 'porter unicode61 remove_diacritics 2');
+CREATE INDEX IF NOT EXISTS passages_ts ON passages(ts);
+CREATE INDEX IF NOT EXISTS passages_session ON passages(session);
 `;
 
 /** 이어하기에서 "같이 돌던 다른 세션"으로 알려 줄 활동 간격 */
@@ -320,7 +333,24 @@ export class Store {
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL;');
     this.#migrate();
+    this.#initAux();
+  }
+
+  /** 스키마 버전을 올리지 않고 보조 표·열·색인을 멱등하게 맞춘다 */
+  #initAux() {
     this.db.exec(SESSION_META_DDL);
+    const cols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_meta)').all()).map((r) => r.name));
+    for (const col of ['cwd', 'files', 'commands']) {
+      if (!cols.has(col)) this.db.exec(`ALTER TABLE session_meta ADD COLUMN ${col} TEXT`);
+    }
+    // 기존 뱅크에 상태 항목이 이미 있으면 items_words·items_ko 색인을 채운다
+    const missing = /** @type {any[]} */ (this.db.prepare('SELECT id, subject, body FROM items WHERE id NOT IN (SELECT rowid FROM items_words)').all());
+    for (const it of missing) {
+      this.db.prepare('INSERT INTO items_words (rowid, subject, body) VALUES (?, ?, ?)').run(it.id, expandIndexText(it.subject), expandIndexText(it.body));
+      const ks = koBigrams(it.subject);
+      const kb = koBigrams(it.body);
+      if (ks || kb) this.db.prepare('INSERT INTO items_ko (rowid, subject, body) VALUES (?, ?, ?)').run(it.id, ks, kb);
+    }
   }
 
   /** @param {{home: string, bank: string, now?: () => string}} o */
@@ -390,7 +420,7 @@ export class Store {
     const ts = at === undefined ? this.now() : isoTime('ts', at);
     const id = Number(this.db.prepare('INSERT INTO events (ts, role, session, text) VALUES (?, ?, ?, ?)').run(ts, role, sess, body).lastInsertRowid);
     this.db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)').run(id, body);
-    this.db.prepare('INSERT INTO events_words (rowid, text) VALUES (?, ?)').run(id, body);
+    this.db.prepare('INSERT INTO events_words (rowid, text) VALUES (?, ?)').run(id, expandIndexText(body));
     this.#indexPassages({ id, ts, role, session: sess, text: body });
     return { id, ts, role, session: sess, text: body };
   }
@@ -421,7 +451,7 @@ export class Store {
         pid = Number(this.db.prepare('INSERT INTO passages (event_id, ts, role, session, start_pos, end_pos, hash, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(id, ts, role, session, ch.start, ch.end, h, ch.text).lastInsertRowid);
       }
-      this.db.prepare('INSERT INTO pass_words (rowid, text) VALUES (?, ?)').run(pid, ch.text);
+      this.db.prepare('INSERT INTO pass_words (rowid, text) VALUES (?, ?)').run(pid, expandIndexText(ch.text));
       const ko = koBigrams(ch.text);
       if (ko) this.db.prepare('INSERT INTO pass_ko (rowid, text) VALUES (?, ?)').run(pid, ko);
     }
@@ -471,28 +501,53 @@ export class Store {
   }
 
   /**
-   * 세션 메타를 남긴다. 마지막 활동 시각은 더 늦은 쪽을 남긴다.
-   * @param {{session: string, project: string, kind: 'main'|'worker'|'automation', lastTs: string}} o
+   * 세션 메타를 남긴다. 마지막 활동 시각은 더 늦은 쪽을 남기고, 수정 파일·명령 목록은 합쳐서 유지한다.
+   * @param {{session: string, project: string, kind: 'main'|'worker'|'automation', lastTs: string, cwd?: string|null, files?: string[], commands?: string[]}} o
    */
-  noteSession({ session, project, kind, lastTs }) {
+  noteSession({ session, project, kind, lastTs, cwd = null, files = [], commands = [] }) {
+    const normCwd = cwd ? path.resolve(cwd).replace(/\\/g, '/').replace(/\/+$/, '') : null;
+    const prev = /** @type {any} */ (this.db.prepare('SELECT cwd, files, commands FROM session_meta WHERE session = ?').get(session));
+    const parseArr = (raw) => {
+      try {
+        const a = JSON.parse(raw ?? '[]');
+        return Array.isArray(a) ? a : [];
+      } catch {
+        return [];
+      }
+    };
+    const mergedFiles = [...new Set([...parseArr(prev?.files), ...files.filter(Boolean)])].slice(0, 50);
+    const mergedCmds = [...new Set([...parseArr(prev?.commands), ...commands.filter(Boolean)])].slice(0, 30);
+    const finalCwd = normCwd ?? prev?.cwd ?? null;
     this.db
-      .prepare('INSERT INTO session_meta (session, project, kind, last_ts) VALUES (?, ?, ?, ?) ON CONFLICT(session) DO UPDATE SET project = excluded.project, kind = excluded.kind, last_ts = max(last_ts, excluded.last_ts)')
-      .run(session, project, kind, isoTime('lastTs', lastTs));
+      .prepare('INSERT INTO session_meta (session, project, kind, last_ts, cwd, files, commands) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session) DO UPDATE SET project = excluded.project, kind = excluded.kind, last_ts = max(last_ts, excluded.last_ts), cwd = COALESCE(excluded.cwd, session_meta.cwd), files = excluded.files, commands = excluded.commands')
+      .run(session, project, kind, isoTime('lastTs', lastTs), finalCwd, mergedFiles.length ? JSON.stringify(mergedFiles) : null, mergedCmds.length ? JSON.stringify(mergedCmds) : null);
+    if (mergedFiles.length || mergedCmds.length) {
+      this.db.prepare('DELETE FROM session_artifacts_fts WHERE session = ?').run(session);
+      this.db.prepare('INSERT INTO session_artifacts_fts (session, files, commands) VALUES (?, ?, ?)').run(session, expandIndexText(mergedFiles.join(' ')), expandIndexText(mergedCmds.join(' ')));
+    }
   }
 
   /**
    * 이어하기: 같은 프로젝트에서 가장 최근에 활동한 사람 세션(main)의 끝부분 — 마지막 사용자 발화 2개와 그 직전 에이전트 최종 답,
-   * 마지막 최종 답, 최근 압축 요약의 남은 일·다음 단계 절. 검색이 아니라 구조로 고른다(첫 프롬프트는 직전 작업을 가리키지 않는
-   * 경우가 많다). 30분 안에 같이 활동한 다른 세션이 있으면 한 줄로 알린다.
-   * @param {{project: string, exclude?: string[], budget?: number}} o
+   * 마지막 최종 답, 최근 압축 요약의 남은 일·다음 단계 절, 수정 파일·명령 요약.
+   * 30분 안에 같이 활동한 다른 세션이 있을 때 현재 작업 폴더(cwd)와 일치하는 워크트리 세션이 있으면 우선 고른다.
+   * @param {{project: string, cwd?: string|null, exclude?: string[], budget?: number}} o
    * @returns {{text: string, ids: number[], session: string} | null}
    */
-  continuation({ project, exclude = [], budget = 1400 }) {
-    const rows = /** @type {{session: string, last_ts: string}[]} */ (this.db
-      .prepare("SELECT session, last_ts FROM session_meta WHERE project = ? AND kind = 'main' ORDER BY last_ts DESC LIMIT ?")
-      .all(project, exclude.length + 4)).filter((r) => !exclude.includes(r.session));
-    const [pred, ...rest] = rows;
-    if (!pred) return null;
+  continuation({ project, cwd = null, exclude = [], budget = 1400 }) {
+    const rows = /** @type {{session: string, last_ts: string, cwd: string|null, files: string|null, commands: string|null}[]} */ (this.db
+      .prepare("SELECT session, last_ts, cwd, files, commands FROM session_meta WHERE project = ? AND kind = 'main' ORDER BY last_ts DESC LIMIT ?")
+      .all(project, exclude.length + 6)).filter((r) => !exclude.includes(r.session));
+    if (rows.length === 0) return null;
+    const normCwd = cwd ? path.resolve(cwd).replace(/\\/g, '/').replace(/\/+$/, '') : null;
+    let pickIdx = 0;
+    if (normCwd && rows.length > 1) {
+      const topTs = Date.parse(rows[0].last_ts);
+      const sameCwdIdx = rows.findIndex((r) => r.cwd === normCwd && topTs - Date.parse(r.last_ts) < CONCURRENT_MS);
+      if (sameCwdIdx > 0) pickIdx = sameCwdIdx;
+    }
+    const pred = rows[pickIdx];
+    const rest = rows.filter((_, idx) => idx !== pickIdx);
     const evs = /** @type {{id: number, ts: string, role: string, text: string}[]} */ (this.db
       .prepare("SELECT id, ts, role, text FROM events WHERE session = ? AND role IN ('user', 'agent', 'note') ORDER BY ts DESC, id DESC LIMIT 400")
       .all(pred.session)).reverse().filter((e) => !(e.role === 'agent' && NO_RESPONSE.test(e.text.trim())));
@@ -517,7 +572,14 @@ export class Store {
       } else body = clipMiddle(body.trim(), e.role === 'user' ? 800 : 1500);
       return `ev#${e.id} [${e.role} ${e.ts.slice(0, 16).replace('T', ' ')}] ${body}`;
     };
-    const others = rest.filter((r) => Date.parse(pred.last_ts) - Date.parse(r.last_ts) < CONCURRENT_MS).slice(0, 3);
+    const parseArr = (raw) => { try { const a = JSON.parse(raw ?? '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+    const artFiles = parseArr(pred.files).slice(0, 8);
+    const artCmds = parseArr(pred.commands).slice(0, 4);
+    const artParts = [];
+    if (artFiles.length) artParts.push(`files: ${artFiles.join(', ')}`);
+    if (artCmds.length) artParts.push(`cmds: ${artCmds.join(' ; ')}`);
+    const artLine = artParts.length ? `artifacts: ${artParts.join(' | ')}` : null;
+    const others = rest.filter((r) => Math.abs(Date.parse(pred.last_ts) - Date.parse(r.last_ts)) < CONCURRENT_MS).slice(0, 3);
     const head = `<previous session in this project: last active ${pred.last_ts.slice(0, 16).replace('T', ' ')}; where the last work left off>`;
     const tail = `${others.length ? `other sessions of this project were active within 30 min of it (${others.map((r) => r.last_ts.slice(0, 16).replace('T', ' ')).join(', ')}); this may not be the work being continued\n` : ''}</previous session>\n`;
     // 예산 안에서 최근 것부터 남긴다
@@ -535,6 +597,7 @@ export class Store {
       }
       kept.unshift(l);
     }
+    if (artLine && estimateTokens([head, ...kept, artLine, tail].join('\n')) <= budget) kept.push(artLine);
     const text = `${head}\n${kept.join('\n')}\n${tail}`;
     return { text, ids: [...text.matchAll(/ev#(\d+)/g)].map((m) => Number(m[1])), session: pred.session };
   }
@@ -609,9 +672,10 @@ export class Store {
     const certainty = oneOfValues('certainty', op.certainty, CERTAINTIES);
     const subject = text('subject', op.subject, LIMITS.subject);
     const body = text('body', op.body, LIMITS.body);
+    const project = optText('project', op.project, 500);
     const branch = this.#openBranch(op.branch ?? MAIN);
     const sources = this.#sources(op, ctx);
-    const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: null, ts: ctx.ts });
+    const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: null, ts: ctx.ts, project });
     const opId = this.#recordOp(ctx, { op: 'ADD', itemId, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     this.#setRef(ctx, op.ref, itemId);
@@ -627,6 +691,8 @@ export class Store {
     const kind = op.kind === undefined ? target.kind : oneOfValues('kind', op.kind, KINDS);
     const subject = op.subject === undefined ? target.subject : text('subject', op.subject, LIMITS.subject);
     const body = op.body === undefined ? target.body : text('body', op.body, LIMITS.body);
+    const targetProj = /** @type {any} */ (this.db.prepare('SELECT project FROM item_meta WHERE item_id = ?').get(target.id))?.project ?? null;
+    const project = op.project === undefined ? targetProj : optText('project', op.project, 500);
     const branch = this.#openBranch(op.branch ?? target.branch);
     if (branch !== target.branch && target.branch !== MAIN) {
       throw new AlcError('INVALID_INPUT', `분기 ${target.branch} 의 항목 #${target.id} 를 다른 분기(${branch})에서 바꿀 수 없음. 분기 결과를 main 에 넣으려면 MERGE`);
@@ -639,7 +705,7 @@ export class Store {
       }
     }
     const sources = this.#sources(op, ctx);
-    const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: target.id, ts: ctx.ts });
+    const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: target.id, ts: ctx.ts, project });
     const opId = this.#recordOp(ctx, { op: 'UPDATE', itemId, fromItemId: target.id, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     if (branch === target.branch) this.#change(target, 'status', 'superseded', opId, ctx.ts);
@@ -760,13 +826,18 @@ export class Store {
     return [...new Set(ids)];
   }
 
-  #insertItem({ kind, subject, body, certainty, branch, prevId, ts }) {
+  #insertItem({ kind, subject, body, certainty, branch, prevId, ts, project = null }) {
     const id = Number(
       this.db
         .prepare("INSERT INTO items (kind, subject, body, certainty, status, branch, prev_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)")
         .run(kind, subject, body, certainty, branch, prevId, ts, ts).lastInsertRowid,
     );
     this.db.prepare('INSERT INTO items_fts (rowid, subject, body) VALUES (?, ?, ?)').run(id, subject, body);
+    this.db.prepare('INSERT INTO items_words (rowid, subject, body) VALUES (?, ?, ?)').run(id, expandIndexText(subject), expandIndexText(body));
+    const ks = koBigrams(subject);
+    const kb = koBigrams(body);
+    if (ks || kb) this.db.prepare('INSERT INTO items_ko (rowid, subject, body) VALUES (?, ?, ?)').run(id, ks, kb);
+    if (project) this.db.prepare('INSERT OR REPLACE INTO item_meta (item_id, project) VALUES (?, ?)').run(id, project);
     return id;
   }
 
@@ -955,17 +1026,20 @@ export class Store {
   }
 
   /**
-   * 현재(또는 at 시점) 상태.
-   * @param {{branch?: string, at?: string}} [o]
+   * 현재(또는 at 시점) 상태. project 를 주면 전역 항목(project=null)과 해당 프로젝트 항목만 반환한다.
+   * @param {{branch?: string, at?: string, project?: string|null}} [o]
    */
-  state({ branch = MAIN, at } = {}) {
+  state({ branch = MAIN, at, project = null } = {}) {
     const when = at === undefined ? undefined : isoTime('at', at);
     const br = this.#branchRow(branch);
     if (when === undefined && br.status !== 'open') throw new AlcError('CONFLICT', `분기 ${branch} 는 ${br.status} 상태. 과거를 보려면 at 을 줄 것`);
     if (when !== undefined && branch !== MAIN && !(br.created_at <= when && (br.closed_at === null || br.closed_at > when))) {
       throw new AlcError('NOT_FOUND', `분기 ${branch} 는 ${when} 에 열려 있지 않았음`);
     }
-    const items = this.#view(this.#snapshot(when), branch);
+    let items = this.#view(this.#snapshot(when), branch);
+    const projMap = new Map(/** @type {any[]} */ (this.db.prepare('SELECT item_id, project FROM item_meta').all()).map((r) => [r.item_id, r.project]));
+    for (const it of items) it.project = projMap.get(it.id) ?? null;
+    if (project) items = items.filter((it) => it.project === null || it.project === project);
     const sources = this.sourcesFor(items.map((i) => i.id));
     for (const it of items) it.sources = sources.get(it.id);
     const t = when ?? this.now();
@@ -1124,7 +1198,12 @@ export class Store {
       if (rest.trim() === '') removedLines++;
       else kept.push(rest);
     });
-    return { text: kept.join('\n'), removedLines, removedTokens };
+    const textOut = kept.join('\n');
+    // 개발자가 반복 입력한 도메인 질의 전체가 틀로 지워져 검색어가 0개가 되면 원래 질의를 유지한다
+    if (removedTokens > 0 && rankTerms(prompt).length > 0 && (textOut.trim() === '' || rankTerms(textOut).length === 0)) {
+      return { text: prompt, removedLines: 0, removedTokens: 0 };
+    }
+    return { text: textOut, removedLines, removedTokens };
   }
 
   /**
@@ -1146,7 +1225,43 @@ export class Store {
       removedLines++;
       return false;
     });
-    return { text: kept.join('\n'), removedLines };
+    const keptText = kept.join('\n');
+    // 인용 줄을 뺐더니 남은 구체 검색어가 거의 없고(2개 이하) 근거·이유 질문("왜 바꿨지?")이면 인용 줄을 살려 과거 결정을 찾게 한다
+    if (removedLines > 0 && (keptText.trim() === '' || rankTerms(keptText).length <= 2) && /(?:왜|이유|원인|바꿨|바뀌|결정|언제|어디서|무슨|why|reason|decided|changed|when)/i.test(keptText)) {
+      return { text: prompt, removedLines: 0 };
+    }
+    return { text: keptText, removedLines };
+  }
+
+  /**
+   * 뱅크 규모(패시지 수)에 맞춰 이후 프롬프트 게이트 기준값을 정규화한다.
+   * 작은 뱅크(50패시지 ≈ 5.3)에서 진짜 주제 전환이 막히지 않고, 큰 뱅크(5000 ≈ 15.2)에서 잡음이 넘치지 않게 한다.
+   */
+  adaptiveLaterMinWeight() {
+    const n = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
+    return Math.max(4.5, Math.min(20, 2.2 * Math.log(1 + Math.max(1, n) / 5)));
+  }
+
+  /**
+   * 이후 프롬프트에서 전체 회상 기준에 못 미쳤을 때 안내 한 줄에 덧붙일 경량 포인터 목록(최대 max건).
+   * @param {{freshItems?: any[], freshEvents?: any[], max?: number}} o @returns {string[]}
+   */
+  pointers({ freshItems = [], freshEvents = [], max = 5 }) {
+    const out = [];
+    for (const it of freshItems) {
+      if (out.length >= max) break;
+      out.push(`#${it.id} ${String(it.subject).replace(/\s+/g, ' ').trim().slice(0, 40)}`);
+    }
+    const seenSess = new Set();
+    for (const e of freshEvents) {
+      if (out.length >= max) break;
+      const sk = e.session ?? `ev:${e.id}`;
+      if (seenSess.has(sk)) continue;
+      seenSess.add(sk);
+      const snippet = String(e.text).replace(/\s+/g, ' ').trim().slice(0, 36);
+      out.push(`ev#${e.id} ${String(e.ts).slice(0, 10)} "${snippet}${String(e.text).trim().length > 36 ? '…' : ''}"`);
+    }
+    return out;
   }
 
   /**
@@ -1159,20 +1274,24 @@ export class Store {
    *   예산에 다 못 싣는 경우 오래된 세션 대신 최근 세션이 실린다(바뀐 규칙의 새 버전이 빠지는 것을 줄인다).
    * @param {{query: string, queries?: string[], skipSessions?: string[], since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}, passages?: boolean}} o
    */
-  recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false }) {
+  recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false, project = null, projectScope = 'prefer', aliases = true, customAliases }) {
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
     // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
     const own = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
-    if (own.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
+    const pOwn = passageTerms(query).slice(0, MAX_SEARCH_TERMS);
+    if (own.length === 0 && pOwn.length === 0) throw new AlcError('INVALID_INPUT', `query ${JSON.stringify(query)} 에 검색할 낱말이 없음 (불용어·문장부호만 있음)`);
     if (!Array.isArray(queries) || queries.length > MAX_QUERY_SETS || queries.some((q) => typeof q !== 'string' || q.trim() === '')) {
       throw new AlcError('INVALID_INPUT', `queries 는 빈 글이 아닌 문자열 ${MAX_QUERY_SETS}개 이하여야 함`);
     }
     if (!Array.isArray(skipSessions) || skipSessions.length > MAX_SKIP_SESSIONS || skipSessions.some((x) => typeof x !== 'string' || x === '')) {
       throw new AlcError('INVALID_INPUT', `skipSessions 는 세션 이름 ${MAX_SKIP_SESSIONS}개 이하여야 함`);
     }
+    const aliasExtra = aliases !== false ? expandAliasQuery(query, customAliases) : '';
+    const aliasTerms = aliasExtra ? passageTerms(aliasExtra) : [];
     // 항목·probe 검색과 원장 강조에는 묶음의 낱말도 쓴다(query 의 낱말이 앞)
-    const terms = interleave([own, ...queries.map((q) => rankTerms(q))], MAX_SEARCH_TERMS);
+    const terms = interleave([own.length ? own : pOwn, ...queries.map((q) => rankTerms(q))], MAX_SEARCH_TERMS);
+    const itemTerms = interleave([pOwn, own, ...queries.map((q) => passageTerms(q)), aliasTerms], MAX_SEARCH_TERMS);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
     if (s && u && s > u) throw new AlcError('INVALID_INPUT', `since(${s}) 가 until(${u}) 보다 늦음`);
@@ -1180,10 +1299,31 @@ export class Store {
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new AlcError('INVALID_INPUT', `limit 은 1~50 정수여야 함: ${limit}`);
     const inRange = (t) => (s === null || t >= s) && (u === null || t <= u);
 
-    const itemRows = this.#find({ table: 'items', fts: 'items_fts', cols: ['subject', 'body'], terms })
-      .filter((r) => inRange(r.created_at) && (status === 'all' || r.status === 'active'))
-      .map((r) => ({ ...r, score: countMatches(`${r.subject}\n${r.body}`, terms) }))
-      .filter((r) => r.score > 0)
+    const projMap = new Map(/** @type {any[]} */ (this.db.prepare('SELECT item_id, project FROM item_meta').all()).map((r) => [r.item_id, r.project]));
+    const itemCandIds = new Set(this.#find({ table: 'items', fts: 'items_fts', cols: ['subject', 'body'], terms: itemTerms }).map((r) => r.id));
+    const itemEn = itemTerms.filter((t) => !hasHangul(t));
+    const itemKo = itemTerms.filter(hasHangul).map(koPhrase).filter(Boolean);
+    if (itemEn.length) {
+      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM items_words WHERE items_words MATCH ? ORDER BY bm25(items_words) LIMIT ${CANDIDATES_PER_TERM}`).all(itemEn.map(ftsPhrase).join(' OR ')))) itemCandIds.add(r.id);
+    }
+    if (itemKo.length) {
+      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM items_ko WHERE items_ko MATCH ? ORDER BY bm25(items_ko) LIMIT ${CANDIDATES_PER_TERM}`).all(itemKo.join(' OR ')))) itemCandIds.add(r.id);
+    }
+    const rawItemRows = itemCandIds.size
+      ? this.db.prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id').all(JSON.stringify([...itemCandIds])).map(plain)
+      : [];
+    const itemRows = rawItemRows
+      .filter((r) => {
+        if (!inRange(r.created_at) || (status !== 'all' && r.status !== 'active')) return false;
+        const ip = projMap.get(r.id) ?? null;
+        if (project && projectScope !== 'all' && ip && ip !== project) return false;
+        return true;
+      })
+      .map((r) => {
+        const hay = expandIndexText(`${r.subject}\n${r.body}`);
+        const sc = countMatches(hay, itemTerms);
+        return { ...r, project: projMap.get(r.id) ?? null, score: sc > 0 ? sc : 1 };
+      })
       .sort((x, y) => y.score - x.score || rankStatus(x) - rankStatus(y) || rankCertainty(x) - rankCertainty(y) || y.id - x.id)
       .slice(0, limit);
     const src = this.sourcesFor(itemRows.map((r) => r.id));
@@ -1200,29 +1340,58 @@ export class Store {
       .slice(0, limit)
       .map((r) => ({ ...this.probeDetail(r.id), score: r.score }));
 
+    // 세션 아티팩트(수정 파일·명령) 검색
+    const artifacts = [];
+    const artEn = pOwn.filter((t) => !hasHangul(t));
+    if (artEn.length) {
+      const artRows = /** @type {any[]} */ (this.db
+        .prepare('SELECT f.session, m.project, m.last_ts, m.files, m.commands FROM session_artifacts_fts f JOIN session_meta m ON m.session = f.session WHERE session_artifacts_fts MATCH ? ORDER BY bm25(session_artifacts_fts) LIMIT 5')
+        .all(artEn.map(ftsPhrase).join(' OR ')));
+      for (const a of artRows) {
+        if (project && projectScope === 'only' && a.project !== project) continue;
+        artifacts.push({
+          session: a.session,
+          project: a.project,
+          last_ts: a.last_ts,
+          files: a.files ? JSON.parse(a.files) : [],
+          commands: a.commands ? JSON.parse(a.commands) : [],
+        });
+      }
+    }
+
     // 원문은 bm25 순위 검색(드문 낱말 가중 + 영어 어간 + 한국어 trigram).
     // 넉넉히 찾아(SESSION_POOL) 세션별로 묶는다. events 는 그중 상위 limit 건.
     // passages: 패시지 색인으로 찾는다(도구 줄은 색인에 없음). 원장 'focus' 가 쓴다.
     // 뺄 세션은 순위를 매기기 전에 거른다(뒤에서 거르면 그 세션들이 후보를 다 차지했을 때 남는 것이 없다)
     const skip = new Set(skipSessions);
     const skippedSeen = new Set();
-    const find = (/** @type {string} */ q) => {
-      const r = passages ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip }) : this.search({ query: q, since, until, limit: SESSION_POOL, excludeRoles, skipSessions: skip });
+    const metaRows = /** @type {{session: string, project: string}[]} */ (this.db.prepare('SELECT session, project FROM session_meta').all());
+    const sessProjMap = new Map(metaRows.map((r) => [r.session, r.project]));
+    const distinctProjects = new Set(metaRows.map((r) => r.project));
+    const multiProject = Boolean(project && distinctProjects.size > 1);
+    const find = (/** @type {string} */ q, { projectOnly = false } = {}) => {
+      const r = passages
+        ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip, project: projectOnly ? project : null, projectOnly })
+        : this.search({ query: q, since, until, limit: SESSION_POOL, excludeRoles, skipSessions: skip });
       for (const x of r.skipped) skippedSeen.add(x);
       return r;
     };
-    const res = find(query);
+    const res = find(query, { projectOnly: Boolean(project && projectScope === 'only') });
     let ranked = res.events;
     let searchTerms = res.terms;
     let termWeights = /** @type {any} */ (res).termWeights;
-    if (queries.length) {
-      // 묶음을 한 질의로 이어 붙이지 않는다: 흔한 낱말이 많은 묶음이 드문 낱말 하나짜리 묶음을 밀어낸다. 순위만 합친다.
-      const all = [res, ...queries.map(find)];
+    const extraPasses = [];
+    if (multiProject && projectScope === 'prefer' && passages) extraPasses.push({ r: find(query, { projectOnly: true }), w: 1 });
+    for (const qx of queries) extraPasses.push({ r: find(qx, { projectOnly: Boolean(project && projectScope === 'only') }), w: 1 });
+    if (aliasExtra) extraPasses.push({ r: find(aliasExtra, { projectOnly: Boolean(project && projectScope === 'only') }), w: 1 });
+    if (extraPasses.length) {
+      // 원 질의는 가중치 2(목록 두 번), 보조 묶음·별칭은 가중치 1로 RRF 합산해 원 질의 일치가 항상 우선한다
+      const all = [res, ...extraPasses.map((x) => x.r)];
+      const rrfLists = [res.events, ...(queries.length === 0 ? [res.events] : []), ...extraPasses.map((x) => x.r.events)];
       const key = (/** @type {any} */ e) => e.passageId ?? e.id;
       const byKey = new Map();
       for (const r of all) for (const e of r.events) if (!byKey.has(key(e))) byKey.set(key(e), e);
-      // 점수가 같으면 먼저 넣은 쪽(query, 앞 묶음)이 앞선다(정렬이 안정적이라 넣은 순서가 남는다)
-      ranked = [...rrf(all.map((r) => r.events.map(key)))].sort((a, b) => b[1] - a[1]).map(([k]) => byKey.get(k));
+      ranked = [...rrf(rrfLists.map((ev) => ev.map(key)))].sort((a, b) => b[1] - a[1]).map(([k]) => byKey.get(k));
       searchTerms = interleave(all.map((r) => r.terms), MAX_SEARCH_TERMS);
       if (passages) {
         termWeights = new Map();
@@ -1243,6 +1412,23 @@ export class Store {
       };
       sessions = sessions.map((g) => ({ g, sc: score(g) })).sort((a, b) => b.sc - a.sc).map((x) => x.g);
     }
+    if (multiProject && projectScope === 'prefer') {
+      const sameProj = [];
+      const untagged = [];
+      const otherProj = [];
+      for (const g of sessions) {
+        const p = g.session ? sessProjMap.get(g.session) ?? null : null;
+        if (p === project) sameProj.push(g);
+        else if (!p) untagged.push(g);
+        else otherProj.push(g);
+      }
+      sessions = [...sameProj, ...untagged, ...(sameProj.length >= 2 ? [] : otherProj.slice(0, 2))];
+    } else if (project && projectScope === 'only') {
+      sessions = sessions.filter((g) => {
+        const p = g.session ? sessProjMap.get(g.session) ?? null : null;
+        return !p || p === project;
+      });
+    }
     // 관련도 신호: 상위 원문이 질문의 드문 낱말 가중치를 얼마나 덮는지(0~1). 자동 회상에서 약한 일치를 거르는 데 쓴다.
     // bestWeight = 상위 20건 중 가장 많이 덮은 원문의 드문 낱말 가중치 합(흔한 낱말만 걸리면 낮다)
     // 묶음(queries)의 원문은 다른 질의의 덮음이라 섞지 않는다: query 자신의 결과로만 잰다
@@ -1254,7 +1440,7 @@ export class Store {
     };
 
     const events = passages ? [...new Map(found.map((e) => [e.id, e])).values()] : found;
-    return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, events: events.slice(0, limit), sessions, skipped, signal, searchTerms, termWeights };
+    return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, artifacts, events: events.slice(0, limit), sessions, skipped, signal, searchTerms, termWeights };
   }
 
   /**
@@ -1301,7 +1487,7 @@ export class Store {
    * 두 bm25 목록과 희소성(실제 df 로 계산한 IDF) 가중 커버리지 목록을 RRF 로 합친다. 결과는 패시지 단위(같은 원문의 여러 조각이 따로 걸릴 수 있음).
    * @param {{query: string, since?: string, until?: string, limit?: number}} o
    */
-  searchPassages({ query, since, until, limit = 20, skipSessions = new Set() }) {
+  searchPassages({ query, since, until, limit = 20, skipSessions = new Set(), project = null, projectOnly = false }) {
     const terms = passageTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
@@ -1316,10 +1502,21 @@ export class Store {
     const total = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
     const words = terms.filter((t) => !hasHangul(t));
     const kos = terms.filter(hasHangul).map(koPhrase).filter(Boolean);
-    // 건너뛸 세션이 있으면 후보 상한 안에서 그 세션을 뺀다(상한을 그 세션이 채우면 다른 세션 후보가 밀려나지 않게)
+    // 건너뛸 세션·기간(since/until)·프로젝트 제한은 후보 상한(POOL) 안에서 거른다
     const sk = skipSessions.size ? JSON.stringify([...skipSessions]) : null;
-    const notSkipped = sk ? ' AND rowid NOT IN (SELECT id FROM passages WHERE session IN (SELECT value FROM json_each(?)))' : '';
-    const bm = (tbl, match) => this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ?${notSkipped} ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(...(sk ? [match, sk] : [match])).map((r) => r.id);
+    const needJoin = Boolean(s !== null || u !== null || sk || (projectOnly && project));
+    const bm = (tbl, match) => {
+      if (!needJoin) {
+        return this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(match).map((r) => r.id);
+      }
+      const conds = [`${tbl} MATCH ?`];
+      const args = [match];
+      if (s !== null) { conds.push('p.ts >= ?'); args.push(s); }
+      if (u !== null) { conds.push('p.ts <= ?'); args.push(u); }
+      if (sk) { conds.push('(p.session IS NULL OR p.session NOT IN (SELECT value FROM json_each(?)))'); args.push(sk); }
+      if (projectOnly && project) { conds.push('p.session IN (SELECT session FROM session_meta WHERE project = ?)'); args.push(project); }
+      return this.db.prepare(`SELECT ${tbl}.rowid AS id FROM ${tbl} JOIN passages p ON p.id = ${tbl}.rowid WHERE ${conds.join(' AND ')} ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(...args).map((r) => r.id);
+    };
     const bmEn = words.length ? bm('pass_words', words.map(ftsPhrase).join(' OR ')) : [];
     const bmKo = kos.length ? bm('pass_ko', kos.join(' OR ')) : [];
     if (sk) {
@@ -1389,13 +1586,26 @@ export class Store {
    * 검색어 하나의 후보 id(3자 이상 trigram, 2자 이하 LIKE). 최근 것부터 CANDIDATES_PER_TERM 개까지.
    * skip: 뺄 세션 이름의 JSON 배열(events 표 전용) @returns {number[]}
    */
-  #findIds({ table, fts, cols, term: t, skip = null }) {
-    const rows = usesTrigram(t)
-      ? this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ?${skip ? ' AND rowid NOT IN (SELECT id FROM events WHERE session IN (SELECT value FROM json_each(?)))' : ''} ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(...(skip ? [ftsPhrase(t), skip] : [ftsPhrase(t)]))
-      : this.db
-          .prepare(`SELECT id FROM ${table} WHERE (${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')})${skip ? ' AND (session IS NULL OR session NOT IN (SELECT value FROM json_each(?)))' : ''} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`)
-          .all(...cols.map(() => likePattern(t)), ...(skip ? [skip] : []));
-    return /** @type {any[]} */ (rows).map((r) => r.id);
+  #findIds({ table, fts, cols, term: t, skip = null, since = null, until = null }) {
+    const timeCol = table === 'events' ? 'ts' : null;
+    if (usesTrigram(t)) {
+      const needJoin = Boolean(skip || (timeCol && (since !== null || until !== null)));
+      if (!needJoin) {
+        return /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${fts} WHERE ${fts} MATCH ? ORDER BY rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(ftsPhrase(t))).map((r) => r.id);
+      }
+      const conds = [`${fts} MATCH ?`];
+      const args = [ftsPhrase(t)];
+      if (timeCol && since !== null) { conds.push(`t.${timeCol} >= ?`); args.push(since); }
+      if (timeCol && until !== null) { conds.push(`t.${timeCol} <= ?`); args.push(until); }
+      if (skip) { conds.push('(t.session IS NULL OR t.session NOT IN (SELECT value FROM json_each(?)))'); args.push(skip); }
+      return /** @type {any[]} */ (this.db.prepare(`SELECT ${fts}.rowid AS id FROM ${fts} JOIN ${table} t ON t.id = ${fts}.rowid WHERE ${conds.join(' AND ')} ORDER BY ${fts}.rowid DESC LIMIT ${CANDIDATES_PER_TERM}`).all(...args)).map((r) => r.id);
+    }
+    const conds = [`(${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')})`];
+    const args = cols.map(() => likePattern(t));
+    if (timeCol && since !== null) { conds.push(`${timeCol} >= ?`); args.push(since); }
+    if (timeCol && until !== null) { conds.push(`${timeCol} <= ?`); args.push(until); }
+    if (skip) { conds.push('(session IS NULL OR session NOT IN (SELECT value FROM json_each(?)))'); args.push(skip); }
+    return /** @type {any[]} */ (this.db.prepare(`SELECT id FROM ${table} WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT ${CANDIDATES_PER_TERM}`).all(...args)).map((r) => r.id);
   }
 
   /** 검색어별 후보를 모아 행으로 돌려준다 */
@@ -1430,10 +1640,21 @@ export class Store {
     const words = terms.filter((t) => !hasHangul(t));
     // 건너뛸 세션이 있으면 후보 상한 안에서 그 세션을 뺀다(상한을 그 세션이 채우면 다른 세션 후보가 밀려나지 않게). 건너뛴 세션 목록은 따로 센다.
     const sk = skipSessions.size ? JSON.stringify([...skipSessions]) : null;
-    const notSkipped = sk ? ' AND rowid NOT IN (SELECT id FROM events WHERE session IN (SELECT value FROM json_each(?)))' : '';
-    const bm = words.length
-      ? this.db.prepare(`SELECT rowid AS id FROM events_words WHERE events_words MATCH ?${notSkipped} ORDER BY bm25(events_words) LIMIT ${POOL}`).all(...(sk ? [words.map(ftsPhrase).join(' OR '), sk] : [words.map(ftsPhrase).join(' OR ')])).map((r) => r.id)
-      : [];
+    const needEvJoin = Boolean(sk || s !== null || u !== null);
+    let bm = [];
+    if (words.length) {
+      const m = words.map(ftsPhrase).join(' OR ');
+      if (!needEvJoin) {
+        bm = this.db.prepare(`SELECT rowid AS id FROM events_words WHERE events_words MATCH ? ORDER BY bm25(events_words) LIMIT ${POOL}`).all(m).map((r) => r.id);
+      } else {
+        const conds = ['events_words MATCH ?'];
+        const args = [m];
+        if (s !== null) { conds.push('e.ts >= ?'); args.push(s); }
+        if (u !== null) { conds.push('e.ts <= ?'); args.push(u); }
+        if (sk) { conds.push('(e.session IS NULL OR e.session NOT IN (SELECT value FROM json_each(?)))'); args.push(sk); }
+        bm = this.db.prepare(`SELECT events_words.rowid AS id FROM events_words JOIN events e ON e.id = events_words.rowid WHERE ${conds.join(' AND ')} ORDER BY bm25(events_words) LIMIT ${POOL}`).all(...args).map((r) => r.id);
+      }
+    }
     if (sk && words.length) {
       for (const r of this.db.prepare('SELECT DISTINCT e.session AS session FROM events_words JOIN events e ON e.id = events_words.rowid WHERE events_words MATCH ? AND e.session IN (SELECT value FROM json_each(?))').all(words.map(ftsPhrase).join(' OR '), sk)) skipped.add(r.session);
     }
@@ -1445,8 +1666,9 @@ export class Store {
     for (const t of hangul) {
       const list = this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t });
       hangulIds.set(t, list);
-      // df 는 전체 후보(list)로 세고, 후보에는 건너뛸 세션을 뺀 목록을 쓴다
-      for (const id of sk ? this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t, skip: sk }) : list) ids.add(id);
+      // df 는 전체 후보(list)로 세고, 후보에는 건너뛸 세션·기간을 반영한 목록을 쓴다
+      const filteredList = (sk || s !== null || u !== null) ? this.#findIds({ table: 'events', fts: 'events_fts', cols: ['text'], term: t, skip: sk, since: s, until: u }) : list;
+      for (const id of filteredList) ids.add(id);
       if (sk) for (const r of this.db.prepare('SELECT DISTINCT session FROM events WHERE id IN (SELECT value FROM json_each(?)) AND session IN (SELECT value FROM json_each(?))').all(JSON.stringify(list), sk)) skipped.add(r.session);
     }
     if (ids.size === 0) return { terms, events: [], queryWeight: 0, skipped };

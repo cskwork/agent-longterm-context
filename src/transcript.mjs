@@ -126,19 +126,45 @@ function textOf(content, types) {
 }
 
 /**
- * Claude Code 대화 기록 줄들 → 발화. 하위 에이전트(isSidechain)와 메타 줄(isMeta)은 뺀다.
- * @param {any[]} recs @returns {{session: string|null, turns: Turn[], firstUser: string|null}}
+ * 이전 줄들에서 tool_use id → 도구 이름과 이미 보여 준 계획 id 를 복원한다(증분 가져오기 커서 경계 보호).
+ * @param {any[]} recs
  */
-export function parseClaude(recs) {
+export function claudeToolState(recs) {
+  const toolNames = new Map();
+  const plansShown = new Set();
+  for (const r of recs) {
+    if (!r || r.isSidechain === true || r.isMeta === true || r.type !== 'assistant') continue;
+    const content = r.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const b of content) {
+      if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
+      toolNames.set(b.id, b.name);
+      if (b.name === 'ExitPlanMode' && typeof b.input?.plan === 'string' && b.input.plan.trim()) plansShown.add(b.id);
+    }
+  }
+  return { toolNames, plansShown };
+}
+
+/**
+ * Claude Code 대화 기록 줄들 → 발화. 하위 에이전트(isSidechain)와 메타 줄(isMeta)은 뺀다.
+ * @param {any[]} recs @param {{toolNames?: Map<string, string>, plansShown?: Set<string>}} [prior]
+ * @returns {{session: string|null, turns: Turn[], firstUser: string|null, decisions: {kind: 'ask'|'plan'|'reject', subject: string, body: string}[]}}
+ */
+export function parseClaude(recs, prior) {
   /** @type {Turn[]} */
   const turns = [];
+  /** @type {{kind: 'ask'|'plan'|'reject', subject: string, body: string}[]} */
+  const decisions = [];
   let session = null;
   /** 첫 사용자 글(기계 프롬프트를 걸러 내기 전). 세션 종류를 정한다. @type {string|null} */
   let firstUser = null;
   /** tool_use id → 도구 이름(사람의 답이 들어오는 도구 결과를 알아보려고) */
-  const toolNames = new Map();
+  const toolNames = new Map(prior?.toolNames ?? []);
   /** 도구 입력에 계획 본문이 있던 ExitPlanMode 호출 */
-  const plansShown = new Set();
+  const plansShown = new Set(prior?.plansShown ?? []);
+  /** tool_use id → 질문/계획 텍스트(자동 상태 포착용) */
+  const askTexts = new Map();
+  const planTexts = new Map();
   for (const r of recs) {
     if (!r || r.isSidechain === true || r.isMeta === true) continue;
     // 에이전트가 일하는 중에 보낸 사용자 메시지는 user 줄이 아니라 queued_command 첨부로 남는다
@@ -170,16 +196,27 @@ export function parseClaude(recs) {
         const res = textOf(b.content, ['text']);
         if (name === 'AskUserQuestion') {
           const a = answerText(r.toolUseResult?.answers, res);
-          if (a) turns.push({ role: 'user', text: a, ts });
+          if (a) {
+            turns.push({ role: 'user', text: a, ts });
+            const qFirst = Object.keys(r.toolUseResult?.answers ?? {})[0] ?? askTexts.get(b.tool_use_id) ?? '사용자 선택 결정';
+            decisions.push({ kind: 'ask', subject: String(qFirst).replace(/\s+/g, ' ').trim().slice(0, 180), body: a.slice(0, 3000) });
+          }
         } else if (name === 'ExitPlanMode' && /^User has approved/.test(res)) {
           // 계획을 파일로 넘겨 도구 입력이 비었으면 결과에 실린 계획 본문을 앞 맥락으로 넣는다
-          const plan = r.toolUseResult?.plan;
+          const plan = r.toolUseResult?.plan ?? planTexts.get(b.tool_use_id);
           if (!plansShown.has(b.tool_use_id) && typeof plan === 'string' && plan.trim()) turns.push({ role: 'agent', text: plan.trim(), ts });
           turns.push({ role: 'user', text: '계획 승인', ts });
+          if (typeof plan === 'string' && plan.trim()) {
+            const firstLine = plan.trim().split('\n')[0].replace(/^#+\s*/, '').slice(0, 180) || '승인된 작업 계획';
+            decisions.push({ kind: 'plan', subject: firstLine, body: plan.trim().slice(0, 3000) });
+          }
         } else {
           const said = USER_SAID.exec(res)?.[1];
           const u = said ? cleanUserText(said) : '';
-          if (u) turns.push({ role: 'user', text: u, ts });
+          if (u) {
+            turns.push({ role: 'user', text: u, ts });
+            decisions.push({ kind: 'reject', subject: `도구 실행 제한 (${name ?? 'tool'})`, body: u.slice(0, 3000) });
+          }
         }
       }
       continue;
@@ -191,17 +228,21 @@ export function parseClaude(recs) {
       if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
       toolNames.set(b.id, b.name);
       // 사람에게 묻는 질문과 승인받을 계획은 사람 답의 앞 맥락이다
-      if (b.name === 'AskUserQuestion' && questionText(b.input)) turns.push({ role: 'agent', text: questionText(b.input), ts });
-      else if (b.name === 'ExitPlanMode') {
+      if (b.name === 'AskUserQuestion' && questionText(b.input)) {
+        const qt = questionText(b.input);
+        askTexts.set(b.id, qt);
+        turns.push({ role: 'agent', text: qt, ts });
+      } else if (b.name === 'ExitPlanMode') {
         // 계획 본문이 입력에 없으면(파일로 넘김) 승인 결과에 실린 본문을 쓴다
         if (typeof b.input?.plan === 'string' && b.input.plan.trim()) {
           plansShown.add(b.id);
+          planTexts.set(b.id, b.input.plan.trim());
           turns.push({ role: 'agent', text: b.input.plan.trim(), ts });
         }
       } else turns.push({ role: 'tool', text: actionLine(b.name, b.input), ts });
     }
   }
-  return { session, turns, firstUser };
+  return { session, turns, firstUser, decisions };
 }
 
 /**
@@ -322,14 +363,51 @@ function writeCursor(f, v) {
   fs.renameSync(tmp, f);
 }
 
+/** 세션 도구 호출에서 수정 파일 경로와 핵심 명령(테스트·빌드·마이그레이션 등)을 추출한다 @param {any[]} recs @param {'claude'|'codex'} fmt */
+export function extractArtifacts(recs, fmt) {
+  const files = new Set();
+  const commands = new Set();
+  const trivialCmd = /^(?:ls|pwd|echo|cat|head|tail|git\s+(?:status|diff|log|branch))\b/i;
+  const pushCmd = (c) => {
+    const first = String(c ?? '').trim().split('\n')[0].trim();
+    if (!first || trivialCmd.test(first)) return;
+    commands.add(first.slice(0, 120));
+  };
+  for (const r of recs) {
+    if (!r || r.isSidechain === true || r.isMeta === true) continue;
+    if (fmt === 'claude' && r.type === 'assistant' && Array.isArray(r.message?.content)) {
+      for (const b of r.message.content) {
+        if (b?.type !== 'tool_use' || !b.input || typeof b.input !== 'object') continue;
+        if (/^(?:Edit|Write|MultiEdit|NotebookEdit)$/.test(b.name)) {
+          const fp = b.input.file_path ?? b.input.path;
+          if (typeof fp === 'string' && fp.trim()) files.add(fp.trim());
+        } else if (b.name === 'Bash' && typeof b.input.command === 'string') {
+          pushCmd(b.input.command);
+        }
+      }
+    } else if (fmt === 'codex' && r.type === 'response_item' && r.payload) {
+      const p = r.payload;
+      if (p.type === 'custom_tool_call' && p.name === 'exec' && typeof p.input === 'string') {
+        for (const m of p.input.matchAll(/\*\*\* (?:Update|Add|Delete) File: ([^\n\\"]+)/g)) files.add(m[1].trim());
+        for (const m of p.input.matchAll(/\bcmd\s*:\s*"((?:[^"\\]|\\.)*)"/g)) pushCmd(m[1]);
+      } else if ((p.type === 'function_call' || p.type === 'custom_tool_call') && typeof p.name === 'string') {
+        let inp = p.type === 'function_call' ? p.arguments : p.input;
+        if (typeof inp === 'string') { try { inp = JSON.parse(inp); } catch { /* ignore */ } }
+        if (inp && typeof inp === 'object' && typeof (inp.cmd ?? inp.command) === 'string') pushCmd(inp.cmd ?? inp.command);
+      }
+    }
+  }
+  return { files: [...files].slice(0, 50), commands: [...commands].slice(0, 30) };
+}
+
 /**
  * 대화 기록 파일의 새 줄을 뱅크에 넣는다.
  * @param {import('./store.mjs').Store} store
- * 세션 메타(프로젝트·종류·마지막 활동)도 남긴다. 작업 폴더는 기록 안의 cwd, 없으면 훅이 준 cwd.
- * @param {{home: string, file: string, format?: 'claude'|'codex', sessionId?: string, cwd?: string}} o
+ * 세션 메타(프로젝트·종류·마지막 활동·작업 폴더·수정 파일·명령)도 남긴다. 작업 폴더는 기록 안의 cwd, 없으면 훅이 준 cwd.
+ * @param {{home: string, file: string, format?: 'claude'|'codex', sessionId?: string, cwd?: string, autoState?: boolean}} o
  * @returns {{added: number, lines: number, session: string|null, skipped: number}}
  */
-export function importTranscript(store, { home, file, format, sessionId, cwd }) {
+export function importTranscript(store, { home, file, format, sessionId, cwd, autoState = true }) {
   if (!fs.existsSync(file)) throw new AlcError('INVALID_INPUT', `대화 기록 파일이 없음: ${file}`);
   const cfile = cursorFile(home, store.bank, file);
   const raw = fs.readFileSync(file, 'utf8');
@@ -348,9 +426,10 @@ export function importTranscript(store, { home, file, format, sessionId, cwd }) 
     }
   });
   const fmt = format ?? detectFormat(all.slice(0, 50));
-  // 세션 id·Codex 이벤트 사용 여부는 파일 전체로 정하고, 넣는 것은 새 줄만
+  // 세션 id·Codex 이벤트·Claude 도구 상태(커서 앞쪽)는 파일 전체로 정하고, 넣는 것은 새 줄만
   const whole = fmt === 'codex' ? parseCodex(all.slice(0, 50)) : parseClaude(all);
-  const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)], codexItemUsers(all)) : parseClaude(all.slice(start));
+  const priorTools = fmt === 'claude' && start > 0 ? claudeToolState(all.slice(0, start)) : undefined;
+  const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)], codexItemUsers(all)) : parseClaude(all.slice(start), priorTools);
   const id = sessionId ?? whole.session ?? fresh.session;
   // auto-recall --log 가 이 세션의 사용자 발화를 훅의 session_id 그대로 이미 남겼으면, 그 세션 이름을 이어 쓰고
   // 이미 남은 사용자 발화는 다시 넣지 않는다(--log 를 쓰던 뱅크에 대화 기록을 넣어도 같은 발화가 두 세션 이름으로 겹치지 않게).
@@ -376,11 +455,42 @@ export function importTranscript(store, { home, file, format, sessionId, cwd }) 
   }
   const r = store.importEventsOnce(rows);
   const recCwd = fmt === 'codex' ? all.find((x) => x?.type === 'session_meta')?.payload?.cwd : all.find((x) => typeof x?.cwd === 'string')?.cwd;
-  const project = projectKey(typeof recCwd === 'string' ? recCwd : cwd);
+  const effCwd = typeof recCwd === 'string' ? recCwd : cwd;
+  const project = projectKey(effCwd);
   const lastTs = all.reduce((m, x) => (typeof x?.timestamp === 'string' && !Number.isNaN(Date.parse(x.timestamp)) && x.timestamp > m ? x.timestamp : m), '');
+  const artifacts = extractArtifacts(all, fmt);
   if (session && project && lastTs) {
     // 종류는 기계 프롬프트를 걸러 내기 전의 첫 글로 정한다(걸러 낸 뒤에는 작업자 지시문이 사라진다)
-    store.noteSession({ session, project, kind: sessionKind(whole.firstUser ?? fresh.firstUser ?? undefined), lastTs });
+    store.noteSession({ session, project, kind: sessionKind(whole.firstUser ?? fresh.firstUser ?? undefined), lastTs, cwd: effCwd ?? null, files: artifacts.files, commands: artifacts.commands });
+  }
+  // 대화 압축 요약(role=note)이 새로 들어오면 이 세션의 회상 마커를 초기화해 압축 뒤 핵심 결정을 다시 붙일 수 있게 한다
+  if (session && fresh.turns.some((t) => t.role === 'note')) {
+    for (const sName of new Set([session, session.replace(/^conversation:/, '')])) {
+      const mfile = path.join(home, 'recalled', store.bank, crypto.createHash('sha1').update(sName).digest('hex'));
+      try { fs.unlinkSync(mfile); } catch { /* ignore ENOENT */ }
+    }
+  }
+  // 명시적 사용자 결정(AskUserQuestion 답·ExitPlanMode 승인·도구 거절 지시문)을 확정 상태 항목으로 자동 포착(멱등)
+  if (autoState && fmt === 'claude' && fresh.decisions?.length) {
+    const existingKeys = new Set(store.origins('transcript:').map((o) => o.origin?.key).filter(Boolean));
+    const ops = [];
+    for (const d of fresh.decisions) {
+      const sha = crypto.createHash('sha1').update(`${d.subject}\0${d.body}`).digest('hex');
+      const key = `transcript:${d.kind}:${session ?? 'nosess'}:${sha.slice(0, 12)}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      ops.push({
+        op: 'ADD',
+        kind: d.kind === 'reject' ? 'constraint' : 'decision',
+        subject: d.subject,
+        body: d.body,
+        certainty: 'confirmed',
+        ...(project ? { project } : {}),
+        reason: '대화 기록에서 확정된 사용자 결정 자동 포착',
+        origin: { key, sha },
+      });
+    }
+    if (ops.length) store.apply({ ops });
   }
   writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, prefix: prefixHash(complete), session, format: fmt });
   return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad + alreadyLogged };
