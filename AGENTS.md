@@ -16,7 +16,7 @@
 
 1. 저장소 받기 (사용자 프로그램 폴더 예: `~/.agents/tools`)
    ```sh
-   git clone https://github.com/cskwork/agent-longterm-context.git agent-longterm-context
+   git clone https://github.com/kimseungdae/agent-longterm-context.git agent-longterm-context
    cd agent-longterm-context
    ```
 2. 절대 경로 확인 — 이후 명령의 `<REPO>` 에 넣는다.
@@ -60,13 +60,9 @@
      "Stop": [ { "hooks": [ { "type": "command", "timeout": 60,
        "command": "node \"<REPO>/bin/alc.mjs\" import-transcript" } ] } ] } }
    ```
-   `import-transcript` 가 사용자 발화도 넣으므로 `auto-recall` 에는 `--log` 를 빼도 된다. 이미 `--log` 로 쌓인 뱅크에 넣으면 가져오기가 그 세션 이름을 이어 쓰고 이미 남은 사용자 발화는 다시 넣지 않는다. Claude Code 가 주력 환경이면 일상 코딩 기본 모델로 `claude-haiku-5-5` 를 권장하며, 대규모 아키텍처 설계나 고난도 버그만 `claude-opus-5-5` 로 수동 승격한다.
+   `import-transcript` 가 사용자 발화도 넣으므로 `auto-recall` 에는 `--log` 를 빼도 된다. 이미 `--log` 로 쌓인 뱅크에 넣으면 가져오기가 그 세션 이름을 이어 쓰고 이미 남은 사용자 발화는 다시 넣지 않는다.
 8. Codex (설치되어 있으면) — `~/.codex/config.toml`:
    ```toml
-   # 일상 코딩 권장 모델 (대규모 아키텍처·고난도 버그만 gpt-6.2-sol 로 수동 승격)
-   model = "gpt-6-luna"
-   model_reasoning_effort = "medium"
-
    [mcp_servers.agent-longterm-context]
    command = "node"
    args = ["<REPO>/src/mcp.mjs"]

@@ -122,12 +122,12 @@ M 세트는 문항당 약 150만 토큰으로, 여기서 쓴 모델의 컨텍스
 에이전트에게 이렇게 말한다.
 
 ```
-https://github.com/cskwork/agent-longterm-context 를 clone 하고 AGENTS.md 의 설치 절차를 따라 설치해 줘. 뱅크 이름은 my-project.
+https://github.com/kimseungdae/agent-longterm-context 를 clone 하고 AGENTS.md 의 설치 절차를 따라 설치해 줘. 뱅크 이름은 my-project.
 ```
 
 에이전트용 절차(번호 매긴 명령, 확인 방법, 도구 사용 규칙)는 [AGENTS.md](AGENTS.md) 에 있다.
 
-### 코딩 환경 고정 권장 설정 (v0.8.0)
+### 코딩 환경 권장 설정 (v0.8.0)
 
 [examples/config.json](examples/config.json) 을 `~/.agent-longterm-context/config.json` 으로 복사하고 경로만 본인 홈이나 프로젝트 폴더로 바꿉니다(`auto-recall` 은 설정 파일이 없어도 아래 기본값으로 동작합니다).
 
@@ -146,13 +146,12 @@ https://github.com/cskwork/agent-longterm-context 를 clone 하고 AGENTS.md 의
 }
 ```
 
-- **일상 코딩 기본 모델**: Codex CLI 에서는 `gpt-6-luna` (`model_reasoning_effort = "medium"`)를 권장합니다(`focus @6k` 88.0%, `multi-session` 84.6%). Claude Code 가 주력 환경이면 `claude-haiku-5-5` 를 기본 모델로 권장합니다(`focus @6k` 86.0%, 응답 중앙값 4.2~4.4초, `temporal-reasoning` 92.9%).
-- **수동 승격**: 대규모 아키텍처 설계나 고난도 버그 분석일 때만 `gpt-6.2-sol` 또는 `claude-opus-5-5`(필요 시 `session @16k`)로 올립니다.
+ALC 자체는 **LLM을 전혀 호출하지 않고** 현재 클라이언트에서 사용 중인 모델(Opus·Sonnet·`gpt-6.2-sol` 등)에 이 기억 원장을 붙여 줍니다. 경량 모델 기준 LongMemEval-S 50문항 `focus @6k` 실측에서도 `gpt-6-luna` (`low`) 88.0%, `claude-haiku-5-5` 86.0%를 기록했습니다.
 
 ### 직접 설치할 때
 
 ```sh
-git clone https://github.com/cskwork/agent-longterm-context.git
+git clone https://github.com/kimseungdae/agent-longterm-context.git
 cd agent-longterm-context
 node bin/alc.mjs doctor          # 마지막 줄 "모두 통과"
 npm test                         # 선택

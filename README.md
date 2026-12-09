@@ -122,7 +122,7 @@ Requires **Node.js 22.13+**. No npm packages (`npm install` is not needed).
 Tell your coding agent:
 
 ```
-Clone https://github.com/cskwork/agent-longterm-context and install it by following AGENTS.md. Use the bank name my-project.
+Clone https://github.com/kimseungdae/agent-longterm-context and install it by following AGENTS.md. Use the bank name my-project.
 ```
 
 The agent-facing steps are in [AGENTS.md](AGENTS.md): numbered commands, how to verify each one, and the rules for using the tools.
@@ -146,13 +146,12 @@ Copy [examples/config.json](examples/config.json) to `~/.agent-longterm-context/
 }
 ```
 
-- **Default daily coding model**: `gpt-6-luna` (`model_reasoning_effort = "medium"`) on Codex CLI (best under tight coding budgets and multi-session synthesis: `focus @6k` 88.0%, `multi-session` 84.6%), or `claude-haiku-5-5` if Claude Code is your primary environment (`focus @6k` 86.0%, p50 4.2–4.4 s, `temporal-reasoning` 92.9%).
-- **Manual escalation**: switch to `gpt-6.2-sol` or `claude-opus-5-5` (and `session @16k` if needed) only for large architectural design or difficult bugs.
+ALC itself makes **zero LLM calls** and attaches this ledger to whichever model your client already uses (higher-tier models such as Opus, Sonnet, or `gpt-6.2-sol` read the same ledger directly; on LongMemEval-S 50-question `focus @6k` evaluations, lightweight readers also scored 88.0% with `gpt-6-luna` (`low`) and 86.0% with `claude-haiku-5-5`).
 
 ### Install it yourself
 
 ```sh
-git clone https://github.com/cskwork/agent-longterm-context.git
+git clone https://github.com/kimseungdae/agent-longterm-context.git
 cd agent-longterm-context
 node bin/alc.mjs doctor          # last line: 모두 통과 (all checks passed)
 npm test                         # optional
