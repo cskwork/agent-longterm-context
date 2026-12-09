@@ -12,7 +12,7 @@
     try { localStorage.setItem('alc-lang', l); } catch (e) {}
     $$('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.setLang === l)); });
     var input = $('#q');
-    if (input) input.placeholder = l === 'ko' ? '예: 금요일 배포 괜찮아?' : 'e.g. Which database are we using?';
+    if (input) input.placeholder = l === 'ko' ? '예: 금요일 배포' : 'e.g. which database?';
     listeners.forEach(function (fn) { fn(l); });
   }
   $$('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
