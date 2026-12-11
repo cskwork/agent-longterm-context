@@ -128,3 +128,15 @@ test('probe: 실패 질문으로 검색하면 답이 있던 항목·원문을 �
   assert.throws(() => s.probe({ question: 'x', events: [999] }), /ev#999/);
   assert.throws(() => s.probe({ id: open.id, question: 'x', items: [2] }), /바꿀 수 없음/);
 });
+
+test('state recall favors a distinctive repository over incidental release vocabulary', (t) => {
+  const store = memStore(t);
+  store.apply({ ops: [
+    add('cedar-sync', 'The approved channel is canary.'),
+    ...['atlas', 'harbor', 'cairn', 'kite'].map(name =>
+      add(name, 'Review the release report with the latest version, package checks and usage.')),
+  ] });
+  const { items } = store.recall({ query: 'cedar-sync latest release report package checks usage' });
+  assert.equal(items[0].subject, 'cedar-sync');
+  assert.ok(items[0].score < items[1].score, 'the public matched-term count retains its gate semantics');
+});

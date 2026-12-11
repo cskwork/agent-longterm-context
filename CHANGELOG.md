@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
+Each release links to its evaluation. Public LongMemEval answer runs include the question, reference answer, generated answer and verdict. [LongMemEval results](bench/longmemeval/results/)
+
+## [0.8.1] — 2026-12-12
+
+- State recall now weighs distinctive terms and title matches when ordering eligible items. Code agents can find the decision for a named repository even when several longer notes share the release vocabulary.
+- The auto-recall hook records state items displayed within its output budget. An omitted decision remains available on a later prompt.
+- Held-out identifier lookup improved from 11/33 to 21/33 at rank one and from 18/33 to 27/33 in the first three. One previous first-position hit was lost. A separate coding evidence check stayed at 59/61. LongMemEval-S focus evidence completeness stayed at 376/470 at 4k and 424/470 at 8k. [Evaluation and reproduction](bench/migrated-history/state-navigation.md)
 
 ## [0.8.0] — 2026-12-09
 

@@ -1387,20 +1387,13 @@ export class Store {
     const rawItemRows = itemCandIds.size
       ? this.db.prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id').all(JSON.stringify([...itemCandIds])).map(plain)
       : [];
-    const itemRows = rawItemRows
-      .filter((r) => {
-        if (!inRange(r.created_at) || (status !== 'all' && r.status !== 'active')) return false;
-        const ip = projMap.get(r.id) ?? null;
-        if (project && projectScope !== 'all' && ip && ip !== project) return false;
-        return true;
-      })
-      .map((r) => {
-        const hay = expandIndexText(`${r.subject}\n${r.body}`);
-        const sc = countMatches(hay, itemTerms);
-        return { ...r, project: projMap.get(r.id) ?? null, score: sc > 0 ? sc : 1 };
-      })
-      .sort((x, y) => y.score - x.score || rankStatus(x) - rankStatus(y) || rankCertainty(x) - rankCertainty(y) || y.id - x.id)
-      .slice(0, limit);
+    const eligibleItems = rawItemRows.filter((r) => {
+      if (!inRange(r.created_at) || (status !== 'all' && r.status !== 'active')) return false;
+      const ip = projMap.get(r.id) ?? null;
+      return !(project && projectScope !== 'all' && ip && ip !== project);
+    });
+    const itemRows = rankItems(eligibleItems, itemTerms).slice(0, limit);
+    for (const r of itemRows) r.project = projMap.get(r.id) ?? null;
     const src = this.sourcesFor(itemRows.map((r) => r.id));
     for (const r of itemRows) {
       r.sources = src.get(r.id);
@@ -1853,6 +1846,31 @@ function interleave(lists, max) {
   const out = new Set();
   for (let i = 0; out.size < max && lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length && out.size < max) out.add(l[i]);
   return [...out];
+}
+
+// Estimate rarity within the eligible candidates. Keep the public score as a term
+// count because the later-turn hook also uses it as a minimum-evidence threshold.
+function rankItems(rows, terms) {
+  const frequencies = new Map(terms.map((term) => [term, 0]));
+  const candidates = rows.map((row) => {
+    const title = expandIndexText(row.subject).toLowerCase();
+    const body = expandIndexText(row.body).toLowerCase();
+    const matches = terms.filter((t) => title.includes(t) || body.includes(t));
+    for (const t of matches) frequencies.set(t, frequencies.get(t) + 1);
+    return { row, title, matches };
+  });
+  const weights = new Map();
+  for (const [term, count] of frequencies) {
+    weights.set(term, Math.log1p((rows.length - count + 0.5) / (count + 0.5)));
+  }
+  for (const candidate of candidates) {
+    candidate.row.score = Math.max(1, candidate.matches.length);
+    candidate.relevance = candidate.matches.reduce((sum, t) =>
+      sum + weights.get(t) * (candidate.title.includes(t) ? 2 : 1), 0);
+  }
+  candidates.sort((a, b) => b.relevance - a.relevance || b.row.score - a.row.score
+    || rankStatus(a.row) - rankStatus(b.row) || rankCertainty(a.row) - rankCertainty(b.row) || b.row.id - a.row.id);
+  return candidates.map((c) => c.row);
 }
 
 const STATUS_RANK = { active: 0, merged: 1, superseded: 2, rejected: 3 };

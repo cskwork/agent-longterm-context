@@ -478,3 +478,30 @@ test('v0.8.0 기본값: config.json 과 --ledger 없이도 auto-recall 이 focus
   assert.equal(logs[0].budget, 8000);
   assert.equal(logs[0].max_chars, 9500);
 });
+
+test('later hook can retrieve a state item omitted by the previous output budget', () => {
+  const home = tmpHome();
+  const bank = 'markers';
+  const session = 'review';
+  const store = new Store({ file: bankFile(home, bank), bank });
+  const names = ['cobalt', 'granite', 'indigo', 'jasper', 'marble', 'quartz'];
+  store.apply({ ops: names.map(name => ({
+    op: 'ADD', kind: 'decision', certainty: 'confirmed', subject: `palette ${name}`, body: 'Display rules. '.repeat(20),
+  })) });
+  store.close();
+  const dir = path.join(home, 'recalled', bank);
+  fs.mkdirSync(dir, { recursive: true });
+  const marker = path.join(dir, crypto.createHash('sha1').update(session).digest('hex'));
+  fs.writeFileSync(marker, '');
+  const ask = (query, budget) => {
+    const r = alc(home, ['auto-recall', '--bank', bank, '--session', session, '--prompt', query, '--later-budget', String(budget)]);
+    assert.equal(r.code, 0, r.err);
+    return r.out;
+  };
+  const small = ask('palette', 250);
+  const visible = [...small.matchAll(/^- #(\d+) \[/gm)].map(m => `item#${m[1]}`);
+  assert.ok(visible.length > 0 && visible.length < names.length);
+  assert.deepEqual(fs.readFileSync(marker, 'utf8').trim().split('\n'), visible);
+  const i = names.findIndex((name, index) => !visible.includes(`item#${index + 1}`));
+  assert.match(ask(names[i], 1500), new RegExp(`palette ${names[i]}`));
+});
