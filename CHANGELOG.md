@@ -2,6 +2,10 @@
 
 Each release links to its evaluation. Public LongMemEval answer runs include the question, reference answer, generated answer and verdict. [LongMemEval results](bench/longmemeval/results/)
 
+## [Unreleased]
+
+- `tools/install-harnesses.sh` wires this checkout into Claude Code, Codex, Antigravity CLI (agy), Hermes, Pi and the shared skill links in one idempotent run, with backups and `--dry-run`. Re-run it after `git pull` so the copied Hermes and Pi integrations stay current. agy reads MCP servers from `~/.gemini/config/mcp_config.json`.
+
 ## [0.8.4] — 2026-12-12
 
 - Captured Claude Code selections, approvals and rejection feedback now cite the original user event. Existing decisions with a unique matching original can recover missing evidence during import or with `import-transcript --sources-only`.

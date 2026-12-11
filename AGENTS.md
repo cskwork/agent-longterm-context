@@ -12,6 +12,8 @@
 
 기본은 **전역 설치**다. 이 사용자의 홈 아래 모든 폴더에서 기억이 켜지고, 홈 밖(`/tmp`, OS 임시 폴더 같은 자동화 실행 위치)에서는 훅이 아무것도 하지 않는다. 한 프로젝트에서만 쓰려면 아래 "프로젝트 하나에만 설치"를 따른다.
 
+한 번에 설치하려면 1·2번 뒤 `tools/install-harnesses.sh` 를 실행한다(`--dry-run` 으로 먼저 확인). 이 스크립트는 홈 아래에 있는 Claude Code·Codex·Antigravity CLI(agy, `~/.gemini/config/mcp_config.json`)·Hermes·Pi 와 skill 링크를 홈 단일 뱅크 기준으로 연결하고, 바꾸는 파일은 먼저 백업한다. `git pull` 뒤에 다시 실행하면 Hermes·Pi 사본도 갱신된다. 나머지 번호는 직접 설치하거나 결과를 확인할 때 쓴다.
+
 아래에서 `<REPO>` 는 이 저장소를 clone 한 **절대 경로**, `<HOME>` 은 사용자 홈의 절대 경로, `<BANK>` 는 뱅크 이름(예: `agents`)이다. `<ALC_HOME>` 은 저장 위치(기본 `~/.agent-longterm-context`)다.
 
 1. 저장소 받기 (사용자 프로그램 폴더 예: `~/.agents/tools`)
