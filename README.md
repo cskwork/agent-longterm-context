@@ -8,6 +8,8 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
+> **New in 0.8.3.** Reading a stored event by ID preserves the indentation, tabs and spaces needed to reuse code. A model restored files with the expected behavior in 11 of 12 tasks, up from 3. First recall now asks for alternative search terms alongside the question. Later prompts show up to three matching state records, giving priority to directly named files and symbols. [Paired evaluation](bench/coding-values/README.md)
+
 > **New in 0.8.1.** State recall gives more weight to distinctive names and title matches. Follow-up prompts can recover decisions omitted by an earlier output budget. Held-out identifier lookup at rank one improved from 11/33 to 21/33. [Evaluation](bench/migrated-history/state-navigation.md)
 
 > **New in 0.8.0:** domain-specific coding memory overhaul (`camelCase`/Korean-English compounds, global-bank project isolation `60.5% → 0%`, confirmed-constraint auto-injection, universal log noise sanitizer, failed `tool_result` error signatures, `inferred` staleness badges, and `focus @8k` out-of-the-box defaults). Full benchmark report (LongMemEval-S 470q + Haiku 5.5 + `gpt-6-luna` + domain coding EXP-1..10): [docs/domain-coding-benchmark.ko.md](docs/domain-coding-benchmark.ko.md) · [changelog](CHANGELOG.md).

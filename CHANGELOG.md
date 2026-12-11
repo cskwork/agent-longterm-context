@@ -2,6 +2,13 @@
 
 Each release links to its evaluation. Public LongMemEval answer runs include the question, reference answer, generated answer and verdict. [LongMemEval results](bench/longmemeval/results/)
 
+## [0.8.3] — 2026-12-12
+
+- Reading a stored event by ID now preserves newlines, tabs, repeated spaces and boundaries. Formatting-sensitive text appears in a fenced block. Truncation notices appear outside it.
+- Stdio MCP reproduced 280/400 real stored events before the fix and 400/400 afterward. The reproducible public fixtures went from 2/14 to 14/14. In the generated-file evaluation, correct file behavior increased from 3/12 to 11/12. [Evaluation](bench/coding-values/README.md)
+- The first `context_recall` call now asks for the original question plus alternative terms, following kimseungdae v0.9.2. The 430-question replay reproduced 213 → 377 complete first ledgers on paraphrases at 8k. With live agents, correct answers were 18/24 in both fork versions and recall calls fell from 41 to 35. [Upstream comparison](bench/coding-values/README.md#what-changed-upstream)
+- Later prompts prefer exact code names and distinct topic words, and show up to three full state records. Generic requests triggered unrelated full records in 0/16 public cases (previously 12/16). All 24 named and natural requests delivered their expected full record. [Follow-up evaluation](bench/coding-values/README.md#follow-up-prompts-in-a-coding-session)
+
 ## [0.8.2] — 2026-12-12
 
 - Windows: a `project` given to `context_apply`, `context_state`, `context_recall` or the CLI is now stored and matched in the same form the hooks use (`/` separators, no trailing `/`, lowercase on Windows). Before, an item stamped `C:\Users\me\repo` never matched the hook's `c:/users/me/repo`, so project-scoped confirmed constraints, continuation and project-preferred recall silently dropped it. Banks written by earlier versions are corrected when opened. Windows `npm test`: 3 failures → 0 (168 pass, 4 skipped). macOS and Linux keys are unchanged except backslashes and trailing slashes.

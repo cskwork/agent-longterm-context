@@ -69,7 +69,7 @@ def _schema(name: str, description: str, props: dict[str, Any], required: list[s
 TOOL_SCHEMAS = [
     _schema("alc_recall",
             "Search long-term memory (past conversations, coding sessions, decisions, notes). Lexical search: "
-            "if nothing matches, retry with queries (synonym/bilingual sets) and skip_sessions. Returns a dated ledger of matching messages.",
+            "send the original question with 2-3 short synonym or bilingual sets in queries on the first call. Read clipped hits with alc_read. Returns a dated ledger of matching messages.",
             {"query": {"type": "string", "description": "What to look for; the question itself works."},
              "queries": {"type": "array", "items": {"type": "string"}, "description": "Optional alternative keyword sets (synonyms, Korean/English)."},
              "skip_sessions": {"type": "array", "items": {"type": "string"}, "description": "Optional already-seen session names to exclude."},

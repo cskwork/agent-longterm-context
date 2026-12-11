@@ -23,7 +23,7 @@ import { AlcError } from './errors.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 import { normalizeProjectKey } from './project.mjs';
 import { bankFile, validateName } from './paths.mjs';
-import { countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
+import { MAX_SEARCH_TERMS, countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
 import { chunkText, passageHash } from './passages.mjs';
 import { sanitizeText } from './sanitize.mjs';
 import { estimateTokens } from './tokens.mjs';
@@ -41,7 +41,7 @@ const SCHEMA_VERSION = 3;
 /** 검색어 하나당 모으는 후보 수 상한 */
 export const CANDIDATES_PER_TERM = 1000;
 /** 순위 검색에 쓰는 검색어 최대 개수(질문 앞쪽부터). 긴 붙여넣기에서 회상 시간을 묶어 둔다 */
-export const MAX_SEARCH_TERMS = 32;
+export { MAX_SEARCH_TERMS };
 /** 회상에서 세션으로 묶기 전에 모으는 원문 수 */
 export const SESSION_POOL = 200;
 /** 인용 줄 빼기(stripQuotedLines): 비교할 이 세션의 최근 에이전트 답 수, 인용으로 볼 최소 글자 수(서식을 걷어 낸 뒤) */

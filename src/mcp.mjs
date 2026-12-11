@@ -31,7 +31,7 @@ const INSTRUCTIONS = [
   '장기 맥락 저장소. 세션 시작에 context_state 로 현재 이해 상태를 읽는다.',
   '결정·제약·정정·선호·목표·미해결 질문이 생기면 context_apply 로 기록한다(사용자가 말함 = confirmed, 에이전트 추론 = inferred).',
   '사용자가 추론을 확인하면 CONFIRM, 틀렸다고 하면 REJECT, 내용이 바뀌면 UPDATE.',
-  '상태로 답할 수 없으면 context_recall(질문 문장 그대로 가능), 발췌가 잘렸으면 context_read, 끝내 못 찾았거나 틀렸던 질문은 context_probe 로 남긴다.',
+  '상태로 답할 수 없으면 context_recall 에 원래 질문과 대체 검색어 묶음 2~3개(queries)를 함께 보낸다. 근거 발췌가 잘렸으면 context_read 로 펼치고, 끝내 못 찾았거나 틀렸던 질문은 context_probe 로 남긴다.',
 ].join(' ');
 
 /**

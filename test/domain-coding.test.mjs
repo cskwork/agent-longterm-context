@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { packFocus } from '../src/ledger.mjs';
 import { bankFile } from '../src/paths.mjs';
 import { extractErrorSignature, sanitizeText } from '../src/sanitize.mjs';
-import { expandAliasQuery, expandIndexText, passageTerms } from '../src/search.mjs';
+import { expandAliasQuery, expandIndexText, passageTerms, selectLaterItems } from '../src/search.mjs';
 import { Store } from '../src/store.mjs';
 import { extractArtifacts, importTranscript } from '../src/transcript.mjs';
 import { renderRead, renderRecall, renderState } from '../src/tools.mjs';
@@ -526,4 +526,13 @@ test('project 표기 통일: 역슬래시·끝 슬래시·Windows 대소문자�
   t.after(() => reopened.close());
   assert.deepEqual(reopened.db.prepare('SELECT DISTINCT project FROM item_meta').all().map((r) => r.project), [asked]);
   assert.deepEqual(reopened.db.prepare('SELECT DISTINCT project FROM session_meta').all().map((r) => r.project), [asked]);
+});
+
+test('later items keep an exact body identifier and leave incidental prose matches as pointers', () => {
+  const items = [
+    { subject: 'Release notes', body: 'Continue with ArchivePrunerLegacy.' },
+    { subject: 'Release calendar', body: 'The approved job is ArchivePruner.' },
+  ];
+  assert.deepEqual(selectLaterItems(items, 'Please continue with the current approach.'), []);
+  assert.deepEqual(selectLaterItems(items, 'Please run ArchivePruner again.'), [items[1]]);
 });

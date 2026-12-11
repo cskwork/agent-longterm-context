@@ -8,6 +8,8 @@
 
 Node 22 내장 `node:sqlite` 위에서 MCP 서버(stdio)나 CLI 로 돈다. 원문은 덧붙이기만 하는 방식으로 보존하고 어휘로 검색한다. 그 위에 "현재 이해 상태"를 두고 명시적인 원자 연산(`ADD / UPDATE / CONFIRM / REJECT / LINK / BRANCH / MERGE`)으로 갱신하며, 사용자가 확정한 지시와 에이전트가 추론한 것을 따로 둔다.
 
+> **0.8.3 변경 사항.** ID로 원문을 다시 읽으면 들여쓰기·탭·연속 공백을 보존합니다. 모델이 복원한 파일이 기대대로 동작한 경우는 12개 중 3개에서 11개로 늘었습니다. 첫 검색부터 질문과 관련 검색어를 함께 보냅니다. 후속 요청에서는 파일명·식별자가 맞는 항목을 우선해 본문을 최대 3개 표시합니다. [비교 평가](bench/coding-values/README.md)
+
 > **0.8.1 변경 사항.** 드문 검색어와 제목 일치에 가중치를 주어 프로젝트의 결정을 찾기 쉬워졌습니다. 앞선 응답의 길이 제한으로 생략된 결정도 다음 질문에서 다시 찾을 수 있습니다. 별도로 남겨둔 식별자 질문 33개에서 첫 결과 적중이 11개에서 21개로 늘었습니다. [평가 결과](bench/migrated-history/state-navigation.md)
 
 > **0.8.0 새 소식:** 도메인 특화 코딩 메모리 전면 개선(`camelCase`·한영 복합어·코딩 별칭 회상 80→100%, 전역 뱅크 프로젝트 오염 60.5→0%, 확정 제약 자동 주입, 범용 로그 소음 정제, 실패 `tool_result` 에러 시그니처, `inferred` 노후화 배지, `focus @8k` 기본값 적용). 전체 실측 보고서(LongMemEval-S 470문항 + Haiku 5.5 + `gpt-6-luna` + 도메인 코딩 EXP-1..10): [docs/domain-coding-benchmark.ko.md](docs/domain-coding-benchmark.ko.md) · [변경 기록](CHANGELOG.md).

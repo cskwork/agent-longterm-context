@@ -47,7 +47,7 @@
      }
    }
    ```
-   자동 회상은 세션마다 첫 프롬프트에서 한 번 크게 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 이 대화에 없는 새 기억이 강하게 맞거나(뱅크 크기에 맞춰 자동 정규화, `laterMinWeight` 로 고정 가능) 확정된 상태 제약·결정이 맞을 때 `laterBudget`(기본 8000)으로 붙인다. 붙일 것이 없으면 후보 제목(`Possible matches`, `laterMode: "pointers"`)과 함께 한 줄 안내만 붙인다(`reminder`). 첫 프롬프트에는 질의와 상관없이 같은 프로젝트(git 저장소, 워크트리 우선)의 직전 사람 세션 끝부분·수정 파일/명령 요약(`continuation`, `continuationBudget` 1400)과 현재 프로젝트·전역의 확정 제약(`injectConfirmed`, 최대 400토큰)을 `budget` 안에서 먼저 붙인다. 전역 단일 뱅크에서는 `projectScope`(기본 `"prefer"`)로 현재 프로젝트 세션을 우선한다. 도메인 코딩 약어·한영 교차 별칭(`aliases`, 기본 켬, `<ALC_HOME>/aliases.json` 확장 가능)이 자동 적용된다. 동작과 측정: [bench/session-recall/README.md](bench/session-recall/README.md).
+   자동 회상은 세션마다 첫 프롬프트에서 한 번 크게 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 이 대화에 없는 새 기억이 강하게 맞거나(뱅크 크기에 맞춰 자동 정규화, `laterMinWeight` 로 고정 가능) 코드 이름이나 주제어가 저장된 상태 항목과 맞을 때(본문은 최대 3개) `laterBudget`(기본 8000)으로 붙인다. 붙일 것이 없으면 후보 제목(`Possible matches`, `laterMode: "pointers"`)과 함께 한 줄 안내만 붙인다(`reminder`). 첫 프롬프트에는 질의와 상관없이 같은 프로젝트(git 저장소, 워크트리 우선)의 직전 사람 세션 끝부분·수정 파일/명령 요약(`continuation`, `continuationBudget` 1400)과 현재 프로젝트·전역의 확정 제약(`injectConfirmed`, 최대 400토큰)을 `budget` 안에서 먼저 붙인다. 전역 단일 뱅크에서는 `projectScope`(기본 `"prefer"`)로 현재 프로젝트 세션을 우선한다. 도메인 코딩 약어·한영 교차 별칭(`aliases`, 기본 켬, `<ALC_HOME>/aliases.json` 확장 가능)이 자동 적용된다. 동작과 측정: [bench/session-recall/README.md](bench/session-recall/README.md).
 7. Claude Code — MCP 를 사용자 범위로 등록한다. `--bank` 를 주지 않으면 작업 폴더의 연결로 뱅크가 정해진다.
    ```sh
    claude mcp add --scope user agent-longterm-context -- node <REPO>/src/mcp.mjs
@@ -131,7 +131,7 @@
 3. **확정과 추론을 구분한다**: 사용자가 직접 말하거나 확인한 것만 `confirmed`. 에이전트가 짐작한 의도·선호는 `inferred`.
 4. **사용자가 추론을 확인하면** `CONFIRM`, 부정하면 `REJECT`(이유 필수). 지우지 않는다.
 5. **내용이 바뀌면** 새로 ADD 하지 말고 기존 항목을 `UPDATE` 한다(이력이 이어진다). 대체된 항목 id 로 UPDATE 하면 오류가 현재 버전 id 를 알려 준다.
-6. **상태만으로 답할 수 없으면** `context_recall`. 질문 문장을 그대로 넣어도 된다(bm25 순위). 발췌가 잘렸거나 앞뒤 맥락이 필요하면 `context_read` 로 펼친다. 개수를 세거나 여러 세션을 합쳐야 하면 낱말을 바꿔 다시 찾아 빠진 것이 없는지 확인한다. 다시 찾을 때는 `queries` 에 다른 낱말 묶음(동의어·상위어·관련 고유명사) 3~5개를 한 번에 주고, 이미 본 세션은 `skip_sessions` 로 뺀다(빼지 않으면 같은 세션이 다시 나온다).
+6. **상태만으로 답할 수 없으면** `context_recall`. 개수를 세거나 여러 세션을 합쳐야 하면 낱말을 바꿔 다시 찾아 빠진 것이 없는지 확인한다. 첫 호출부터 원래 질문과 함께 `queries` 에 짧은 대체 낱말 묶음 2~3개를 보낸다. 다시 찾을 때 이미 확인한 세션은 `skip_sessions` 로 뺄 수 있다. 근거가 있는 세션에서 발췌만 잘렸으면 `context_read` 로 펼친다.
 7. **상태로 답하지 못했거나 틀렸던 질문**은 `context_probe` 로 남기고, 답이 있던 항목·원문 id 를 `items`/`events` 로 연결한다. 끝내 못 찾았으면 연결 없이 남긴다(상태에 "답 못 찾은 probe"로 보인다).
 8. **저장하지 않는 것**: 인사, 잡담, 일회성 정보, 비밀번호·토큰 같은 비밀.
 9. **기억으로 답할 때**는 [skills/agent-longterm-context/SKILL.md](skills/agent-longterm-context/SKILL.md) 의 "기억으로 답할 때" 규칙을 따른다. 요점: 하나의 답을 단정한다, 기록에 없는 것은 0 이 아니라 "기록에 없음"이다, 세는 질문은 사례를 날짜와 함께 나열한 뒤 계산한다, 상대 날짜는 그 세션 날짜가 기준이다, 바뀐 값은 가장 최근 세션이 현재 값이다.

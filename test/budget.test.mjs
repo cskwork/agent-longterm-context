@@ -83,3 +83,26 @@ test('context_recall queries·skip_sessions: 묶음으로 넓히고 본 세션�
   assert.equal(r.data.diagnostics.skippedSessions, 1);
   assert.throws(() => runTool('context_recall', { query: 'puppy', queries: Array(7).fill('dog') }, ctx), /최대 6개/);
 });
+
+test('context_read preserves significant whitespace and keeps clipped text inside a closed fence', (t) => {
+  const ctx = toolCtx(t);
+  const source = ['viewer:', '\tname: "blue  green"', '', '\x60\x60\x60', '~~~', '  레이블 😀', ''].join('\n');
+  const { data: entry } = runTool('context_log', { role: 'agent', text: source }, ctx);
+  const { text } = runTool('context_read', { ids: [entry.id], around: 0 }, ctx);
+  assert.ok(text.includes('\n\x60\x60\x60\x60\n' + source + '\n\x60\x60\x60\x60'));
+
+  const long = source + '  메모 😀\n'.repeat(150);
+  const { data: longer } = runTool('context_log', { role: 'agent', text: long }, ctx);
+  const { text: clipped } = runTool('context_read', { ids: [longer.id], budget: 180, around: 0 }, ctx);
+  assert.ok(estimateTokens(clipped) <= 180);
+  assert.match(clipped, /\n\x60{4}\n… \[\d+자 중 일부\]$/);
+});
+
+test('context_read reports unshown requests when many IDs share a small budget', (t) => {
+  const ctx = toolCtx(t);
+  const ids = Array.from({ length: 20 }, (_, i) =>
+    runTool('context_log', { role: 'agent', text: `record ${i}\n  value = "  🌿"\n`.repeat(20) }, ctx).data.id);
+  const { text } = runTool('context_read', { ids, around: 0, budget: 120 }, ctx);
+  assert.ok(estimateTokens(text) <= 120);
+  assert.match(text, /생략: 요청 원문 [1-9]\d*건/);
+});

@@ -19,7 +19,7 @@ description: 장기 맥락 저장소(agent-longterm-context MCP) 사용 규칙. 
 | 내용이 바뀜·정정 | `context_apply` UPDATE | 새 버전이 생기고 이전 버전은 superseded |
 | 대안을 따로 검토 | BRANCH → (분기 안에서 ADD/UPDATE) → MERGE 또는 REJECT branch | |
 | 원인·의존 관계 | LINK (`causes`, `depends_on`, `supports`, `contradicts`, `related`) | |
-| 상태만으로 답할 수 없음 | `context_recall` | 질문 문장 그대로 가능. 못 찾으면 `queries` 에 다른 낱말 묶음을 넣어 다시 |
+| 상태만으로 답할 수 없음 | `context_recall` | 원래 질문은 `query`, 동의어나 관련 이름으로 만든 대체 낱말 묶음 2~3개는 첫 호출부터 `queries` 로 전달 |
 | 발췌가 잘림·앞뒤 맥락 필요 | `context_read` | 원문 id 로 전문과 앞뒤 발화 |
 | 왜 바뀌었나, 전엔 뭐였나 | `context_history` | |
 | 지난주 이후 무엇이 바뀌었나 | `context_diff` | |

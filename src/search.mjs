@@ -11,6 +11,7 @@
 import { AlcError } from './errors.mjs';
 
 export const MAX_TERMS = 12;
+export const MAX_SEARCH_TERMS = 32;
 
 // 긴 조사부터 맞춰 본다.
 const JOSA = [
@@ -139,6 +140,42 @@ export function rankTerms(query) {
     out.push(w);
   }
   return out;
+}
+
+/**
+ * Select up to three full state items for a later turn. Match code names literally.
+ * Ordinary words need independent support in the title or body. Weak candidates
+ * remain available to the caller for pointers and explicit recall.
+ * @template {{subject: string, body: string}} T
+ * @param {T[]} items unseen active items in recall order
+ * @param {string} query the cleaned prompt
+ */
+export function selectLaterItems(items, query) {
+  if (!items.length) return [];
+  const words = rankTerms(query).slice(0, MAX_SEARCH_TERMS);
+  const tokens = query.match(/\.?[a-zA-Z][a-zA-Z0-9]*(?:[._/-][a-zA-Z0-9]+)*(?:\+\+|#)?/g) ?? [];
+  const names = tokens.filter(t => /[._/+#-]|[a-z][A-Z]|[A-Z]{2,}[a-z]|^[A-Z]{2,}\d*$/.test(t)).slice(0, MAX_SEARCH_TERMS);
+  const nameMatch = names.length ? new RegExp(
+    '(?<![a-zA-Z0-9_])(?:' + [...new Set(names)].map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')(?![a-zA-Z0-9_])', 'i',
+  ) : null;
+  const matches = [];
+  for (const item of items) {
+    let priority = 0;
+    if (nameMatch?.test(item.subject)) priority = 3;
+    else if (nameMatch?.test(item.body)) priority = 2;
+    else {
+      const titleWords = new Set(passageTerms(item.subject));
+      const inTitle = words.some(w => titleWords.has(w));
+      const bodyWords = new Set(item.body.trim() ? passageTerms(item.body) : []);
+      const matched = words.filter(w => titleWords.has(w) || bodyWords.has(w)).length;
+      const topicMatch = inTitle && (matched >= 2 || words.length === 1);
+      const bodyMatch = matched >= 3 && matched >= words.length / 2;
+      if (topicMatch || bodyMatch) priority = 1;
+    }
+    if (priority) matches.push({ item, priority });
+  }
+  // Stable sort preserves the recall ranking within each evidence tier.
+  return matches.sort((a, b) => b.priority - a.priority).slice(0, 3).map(m => m.item);
 }
 
 /** 한글이 들어 있는가 (낱말 색인 대신 trigram/LIKE 로 찾을 낱말) @param {string} term */
