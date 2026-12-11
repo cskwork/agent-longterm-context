@@ -1,0 +1,80 @@
+name: Portable memory evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'eval/**']
+    paths: ['bench/portable/**', 'bench/longmemeval/data.mjs', 'bin/**', 'src/**', 'package.json', '.github/workflows/portable-eval.yml']
+  pull_request:
+    paths: ['bench/portable/**', 'bench/longmemeval/data.mjs', 'bin/**', 'src/**', 'package.json', '.github/workflows/portable-eval.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: ${{ matrix.os }} on Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, node: '22.16.0'}
+          - {os: ubuntu-24.04, node: '22.22.3'}
+          - {os: macos-26, node: '22.22.3'}
+          - {os: windows-2025, node: '22.22.3'}
+          - {os: ubuntu-24.04, node: '24.11.1'}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {path: candidate, persist-credentials: false}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {ref: 6ab2a9ab94029b5de44159737bc422c9b77abada, path: baseline, persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Evaluate the checkout
+        shell: bash
+        run: |
+          expected=$(tr -d '[:space:]' < candidate/bench/portable/reference.sha256)
+          node candidate/bench/portable/run.mjs --candidate candidate --baseline baseline --expect "$expected" --out checkout.json
+      - name: Unpack the distributable package
+        shell: bash
+        run: |
+          mkdir packed
+          file=$(cd candidate && npm pack --ignore-scripts --silent --pack-destination ../packed)
+          tar -xzf "packed/$file" -C packed
+      - name: Build the offline kit from the unpacked npm package
+        run: >-
+          node packed/package/bench/portable/make-kit.mjs --baseline baseline --candidate packed/package --reference checkout.json --out "standalone # kit"
+      - name: Evaluate the bundled package in a new process
+        run: >-
+          node "standalone # kit/run.mjs" --out packaged.json
+      - name: Verify the two reports
+        run: node -e "const fs=require('node:fs'),a=require('node:assert/strict');a.equal(JSON.parse(fs.readFileSync('checkout.json')).fingerprint,JSON.parse(fs.readFileSync('packaged.json')).fingerprint)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: portable-${{ matrix.os }}-${{ matrix.node }}
+          path: |
+            checkout.json
+            packaged.json
+          if-no-files-found: error
+  compare:
+    needs: evaluate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {pattern: 'portable-*', path: reports}
+      - name: Compare the checkout and packaged fingerprints from all five environments
+        run: |
+          node <<'JS'
+          const fs=require('node:fs'), assert=require('node:assert/strict')
+          const directories=fs.readdirSync('reports')
+          assert.equal(directories.length,5)
+          const fingerprints=new Set()
+          for(const directory of directories) for(const file of ['checkout.json','packaged.json']) {
+            const r=JSON.parse(fs.readFileSync('reports/'+directory+'/'+file))
+            console.log(directory,file,r.fingerprint)
+            fingerprints.add(r.fingerprint)
+          }
+          assert.equal(fingerprints.size,1)
+          JS

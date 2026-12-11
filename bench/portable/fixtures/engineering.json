@@ -1,0 +1,2542 @@
+[
+  {
+    "repo": "pallets/click",
+    "sampledPulls": 250,
+    "history": [
+      {
+        "pr": 2417,
+        "title": "Fix parameterless command with custom class",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2023-06-30T19:29:14Z",
+        "commit": "6ae94287ef5aac3b0dc7c37706548f32e5994d3b"
+      },
+      {
+        "pr": 2421,
+        "title": "Fix return value and type signature of `shell_completion.add_completion_class` function",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-05-08T04:01:21Z",
+        "commit": "e002dbc40ceb6a7e78dbe5e5868744690ba3120f"
+      },
+      {
+        "pr": 2453,
+        "title": "core.py: Make error messages more verbose",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-10-26T15:38:39Z",
+        "commit": "8fa833e33599fcb7a8ead3f7d9ce80e5037d906c"
+      },
+      {
+        "pr": 2462,
+        "title": "quote `BASH_VERSION` to avoid special characters on Windows",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-06-29T19:29:54Z",
+        "commit": "bdb81e4693c3ca79ab85149964022933235234bf"
+      },
+      {
+        "pr": 2470,
+        "title": "Fix typo",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2023-03-20T22:47:16Z",
+        "commit": "fceeed14cfddade189ff653a49f5c4f77556de7f"
+      },
+      {
+        "pr": 2496,
+        "title": "Correct some typos",
+        "paths": [
+          "src/click/core.py",
+          "src/click/parser.py"
+        ],
+        "merged": "2023-05-07T15:51:18Z",
+        "commit": "d19d0def9a2a5979312b705bbfd53725aa1d5081"
+      },
+      {
+        "pr": 2509,
+        "title": "Hide default value when show_default is False",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-11-02T23:11:55Z",
+        "commit": "a6e0d2936891030f5092c9869c7391104f6721d9"
+      },
+      {
+        "pr": 2517,
+        "title": "Split generation of help extra items and rendering",
+        "paths": [
+          "src/click/core.py",
+          "src/click/types.py"
+        ],
+        "merged": "2024-11-02T23:35:57Z",
+        "commit": "948d7a707a0abda8ce0a1b39ba87390f11ffcd5e"
+      },
+      {
+        "pr": 2523,
+        "title": "Keep track of `<stderr>` and `<stdout>` mix in `CliRunner` results",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2024-11-03T01:52:09Z",
+        "commit": "0e0c00324a5af35f8995c7ff88df67b0f5594a58"
+      },
+      {
+        "pr": 2544,
+        "title": "fix zsh completion loaded from fpath",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-06-30T18:31:39Z",
+        "commit": "df9ad4085d60710b507b54c8fc369ee186eb1d64"
+      },
+      {
+        "pr": 2550,
+        "title": "allow `multiple=True` with flags",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2023-07-03T16:31:19Z",
+        "commit": "c77966e092edc9b8835e7327294b9177059fc90e"
+      },
+      {
+        "pr": 2553,
+        "title": "`format_filename` replaces invalid bytes",
+        "paths": [
+          "src/click/_compat.py",
+          "src/click/exceptions.py",
+          "src/click/types.py",
+          "src/click/utils.py"
+        ],
+        "merged": "2023-07-05T18:33:06Z",
+        "commit": "af1e8d44d64181484a60dd63044da706bcc13439"
+      },
+      {
+        "pr": 2554,
+        "title": "remove msys2 and app engine detection",
+        "paths": [
+          "src/click/_compat.py"
+        ],
+        "merged": "2023-07-06T15:50:03Z",
+        "commit": "9a536eebd958558c2cd24c17fb66fac112f1ac91"
+      },
+      {
+        "pr": 2555,
+        "title": "echo doesn't fail with no streams",
+        "paths": [
+          "src/click/_compat.py",
+          "src/click/_termui_impl.py",
+          "src/click/utils.py"
+        ],
+        "merged": "2023-07-06T17:05:33Z",
+        "commit": "549947111c4af2191dd4b245e1de2c25d20c36d6"
+      },
+      {
+        "pr": 2556,
+        "title": "completion doesn't fail with `expose_value=False`",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-07-06T18:14:09Z",
+        "commit": "b67fe5f70a8c88bf54d6c7058b1154a81d32815c"
+      },
+      {
+        "pr": 2557,
+        "title": "release version 8.1.4",
+        "paths": [
+          "src/click/__init__.py"
+        ],
+        "merged": "2023-07-06T18:27:58Z",
+        "commit": "f20395dfe397be7746380bd8768553ce4065752b"
+      },
+      {
+        "pr": 2562,
+        "title": "Fix types, introduce type tests",
+        "paths": [
+          "src/click/decorators.py"
+        ],
+        "merged": "2023-07-13T14:56:13Z",
+        "commit": "449d38f517845f39b0ffd4df64f90403933b0e0e"
+      },
+      {
+        "pr": 2563,
+        "title": "Deduplicate `--help` option definition",
+        "paths": [
+          "src/click/__init__.py",
+          "src/click/core.py",
+          "src/click/decorators.py"
+        ],
+        "merged": "2024-11-02T14:44:24Z",
+        "commit": "26aa7bf3189e19a8a63890b1c2cc7eca24312d6f"
+      },
+      {
+        "pr": 2564,
+        "title": "release version 8.1.5",
+        "paths": [
+          "src/click/__init__.py"
+        ],
+        "merged": "2023-07-13T15:08:12Z",
+        "commit": "aca9f753afd9877ae8ee86609ace18eadf3ea116"
+      },
+      {
+        "pr": 2565,
+        "title": "Fix `group` overload",
+        "paths": [
+          "src/click/decorators.py"
+        ],
+        "merged": "2023-07-18T19:59:01Z",
+        "commit": "1a15373bf35e004dbf31826df8d7fe1765aafb77"
+      },
+      {
+        "pr": 2568,
+        "title": "release version 8.1.6",
+        "paths": [
+          "src/click/__init__.py"
+        ],
+        "merged": "2023-07-18T20:05:29Z",
+        "commit": "f3d92029d37be17f03a60edc6af252c2f7e8c128"
+      },
+      {
+        "pr": 2570,
+        "title": "completion(fish): add back ; as line endings in fish script",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-08-17T17:20:13Z",
+        "commit": "6e1f6d3052b6459fa3e43392d728376c423a7d4c"
+      },
+      {
+        "pr": 2576,
+        "title": "Replace bash shell completion version error with warning",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-08-17T17:13:30Z",
+        "commit": "a260ca6fa7675a87dc55c4c79cebad3de2d9ed6d"
+      },
+      {
+        "pr": 2581,
+        "title": "Fix incorrect passing of flags to re.sub",
+        "paths": [
+          "src/click/_compat.py",
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-08-17T17:05:42Z",
+        "commit": "22b9b1ce7945518fa7838321d991f5e766bceb32"
+      },
+      {
+        "pr": 2586,
+        "title": "Break up arguments section",
+        "paths": [
+          "src/click/types.py"
+        ],
+        "merged": "2024-12-05T07:12:29Z",
+        "commit": "8e7bed0466fd49acf8bcf1399f54d7dc783fd6a1"
+      },
+      {
+        "pr": 2587,
+        "title": "release version 8.1.7",
+        "paths": [
+          "src/click/__init__.py"
+        ],
+        "merged": "2023-08-17T17:29:38Z",
+        "commit": "6986b08a7e4107e23f81ec7101d862e7116bc574"
+      },
+      {
+        "pr": 2588,
+        "title": "drop support for python 3.7",
+        "paths": [
+          "src/click/decorators.py",
+          "src/click/types.py"
+        ],
+        "merged": "2023-08-17T22:45:59Z",
+        "commit": "f5e47a6fc29c515c5c23bab297e1454c054844cb"
+      },
+      {
+        "pr": 2591,
+        "title": "deprecate base classes `BaseCommand` and `MultiCommand`",
+        "paths": [
+          "src/click/__init__.py",
+          "src/click/core.py",
+          "src/click/shell_completion.py",
+          "src/click/testing.py"
+        ],
+        "merged": "2023-08-19T20:07:36Z",
+        "commit": "edcd2dc240f7f97ca5ef5b3c1f43c34234e2fee3"
+      },
+      {
+        "pr": 2592,
+        "title": "deprecate `OptionParser`",
+        "paths": [
+          "src/click/__init__.py",
+          "src/click/core.py",
+          "src/click/formatting.py",
+          "src/click/parser.py",
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2023-08-20T16:16:55Z",
+        "commit": "988c683963b14ced1b32a8cda9f9b466c32d9df1"
+      },
+      {
+        "pr": 2599,
+        "title": "deprecate `__version__` attribute",
+        "paths": [
+          "src/click/__init__.py"
+        ],
+        "merged": "2023-08-30T15:44:22Z",
+        "commit": "b63ace28d50b53e74b5260f6cb357ccfe5560133"
+      },
+      {
+        "pr": 2604,
+        "title": "remove suffixes from generated command name",
+        "paths": [
+          "src/click/decorators.py"
+        ],
+        "merged": "2023-09-01T21:17:53Z",
+        "commit": "9c5e989d52509498ce78a4015ebc7d9408f70c56"
+      },
+      {
+        "pr": 2607,
+        "title": "Fix colored output on Windows ( )",
+        "paths": [
+          "src/click/utils.py"
+        ],
+        "merged": "2024-10-26T13:43:32Z",
+        "commit": "afc86c748c214939e2293ec00879d85293bcd9fa"
+      },
+      {
+        "pr": 2622,
+        "title": "feat: new method for choice fail",
+        "paths": [
+          "src/click/types.py"
+        ],
+        "merged": "2024-11-03T14:54:03Z",
+        "commit": "4271fe283dc9365563aebb369ada8d20eee015a8"
+      },
+      {
+        "pr": 2630,
+        "title": "Specialize `progressbar(length=...)` as `ProgressBar[int]`",
+        "paths": [
+          "src/click/termui.py"
+        ],
+        "merged": "2024-11-08T23:57:43Z",
+        "commit": "2cabbe3175026695210fe0bf9b179fd62d52634f"
+      },
+      {
+        "pr": 2639,
+        "title": "More robust check of bash version",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2024-11-09T21:57:12Z",
+        "commit": "273fb90106726daa16e1033eca0d677de76345eb"
+      },
+      {
+        "pr": 2656,
+        "title": "use pip-compile and dependabot grouped updates",
+        "paths": [
+          "src/click/decorators.py"
+        ],
+        "merged": "2023-12-28T17:13:57Z",
+        "commit": "93b7ab57817311eb0c24b6112759f2f90507ea4c"
+      },
+      {
+        "pr": 2658,
+        "title": "use ruff lint and format",
+        "paths": [
+          "src/click/_compat.py",
+          "src/click/_termui_impl.py",
+          "src/click/_winconsole.py",
+          "src/click/core.py",
+          "src/click/parser.py",
+          "src/click/termui.py",
+          "src/click/testing.py",
+          "src/click/types.py",
+          "src/click/utils.py"
+        ],
+        "merged": "2023-12-29T16:16:59Z",
+        "commit": "1a3baf77d4882f23c9f50995073c6c916c07dff0"
+      },
+      {
+        "pr": 2660,
+        "title": "use positional-only arg instead of `__self`",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2023-12-29T19:38:05Z",
+        "commit": "cab9483a30379f9b8e3ddb72d5a4e88f88d517b6"
+      },
+      {
+        "pr": 2680,
+        "title": "Fix closing of callbacks on CLI exit",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-11-03T12:35:15Z",
+        "commit": "c326df95e9e3da0425360e030413f6a3ee25fdee"
+      },
+      {
+        "pr": 2696,
+        "title": "show env var in error hint",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-11-03T12:21:04Z",
+        "commit": "1b524bb30d0bd39528369c7029b9296e7663cf19"
+      },
+      {
+        "pr": 2704,
+        "title": "add missing backticks in `format_filename` docs",
+        "paths": [
+          "src/click/utils.py"
+        ],
+        "merged": "2024-05-22T21:19:36Z",
+        "commit": "396c1b9a8e48f391f52c7c166cec2914becc36c9"
+      },
+      {
+        "pr": 2724,
+        "title": "Fix printing of default option value to handle empty strings",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-05-21T22:24:08Z",
+        "commit": "d3e3852eba45a6f7ce0ae5e02ca49106e228add6"
+      },
+      {
+        "pr": 2725,
+        "title": "adjust type hint for filename parameter in open_file to also take an os.PathLike",
+        "paths": [
+          "src/click/utils.py"
+        ],
+        "merged": "2024-05-20T21:10:45Z",
+        "commit": "74ab60ac623c70cf28a572d0a4943eda90957627"
+      },
+      {
+        "pr": 2727,
+        "title": "Add functionality to hide the progress bar Issue",
+        "paths": [
+          "src/click/_termui_impl.py",
+          "src/click/termui.py"
+        ],
+        "merged": "2024-11-03T13:12:06Z",
+        "commit": "fcd85032cff78aa536a6d2b455fb83bfcc02b228"
+      },
+      {
+        "pr": 2728,
+        "title": "Prevent multiline error message on invalid path",
+        "paths": [
+          "src/click/types.py"
+        ],
+        "merged": "2024-05-21T14:46:21Z",
+        "commit": "c021f05c838c1d0401ebc340d1de9b663c7fb578"
+      },
+      {
+        "pr": 2729,
+        "title": "fix color handling in test runner",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2024-05-21T23:18:10Z",
+        "commit": "5b1624bf09947d6f10eaffd63d6fb737dfe7656a"
+      },
+      {
+        "pr": 2730,
+        "title": "fix bug in show defaults when using a flag option and a default map",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-05-22T21:13:00Z",
+        "commit": "bc16dbf788861266177661b576291a1b264fb5de"
+      },
+      {
+        "pr": 2733,
+        "title": "Fix missing reset in isolation function",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2024-12-04T17:39:25Z",
+        "commit": "fdc6b020465751d26f9e74a707f2c058b0dd251f"
+      },
+      {
+        "pr": 2775,
+        "title": "Improve echo_via_pager behaviour in face of errors",
+        "paths": [
+          "src/click/_termui_impl.py"
+        ],
+        "merged": "2024-11-09T00:22:59Z",
+        "commit": "3b06e0b75aaa68533c7fbd4f89053309f2e4ed8a"
+      },
+      {
+        "pr": 2788,
+        "title": "Added functionality to set flag_value correctly when using envvar",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-11-03T14:40:46Z",
+        "commit": "1787497713fa389435ed732c9b26274c3cdc458d"
+      },
+      {
+        "pr": 2796,
+        "title": "Expand `Choice` token normalization + make generic",
+        "paths": [
+          "src/click/core.py",
+          "src/click/exceptions.py",
+          "src/click/types.py"
+        ],
+        "merged": "2025-01-12T14:59:58Z",
+        "commit": "4ece17a107d7b2e8bc3bd14356c2b53038fe41cf"
+      },
+      {
+        "pr": 2799,
+        "title": "Merge stable into main",
+        "paths": [
+          "src/click/__init__.py",
+          "src/click/core.py",
+          "src/click/decorators.py",
+          "src/click/exceptions.py",
+          "src/click/utils.py"
+        ],
+        "merged": "2024-11-05T00:08:37Z",
+        "commit": "d791537317947448a3960662d00acf160eff2602"
+      },
+      {
+        "pr": 2800,
+        "title": "Close contexts created during shell completion .",
+        "paths": [
+          "src/click/core.py",
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2024-11-03T20:38:31Z",
+        "commit": "0ef55fda47bb3d0dece21197d81d8d72a4250e73"
+      },
+      {
+        "pr": 2803,
+        "title": "Improve typing on Windows",
+        "paths": [
+          "src/click/_compat.py",
+          "src/click/_termui_impl.py",
+          "src/click/_winconsole.py"
+        ],
+        "merged": "2024-12-22T20:37:44Z",
+        "commit": "45f89cd5d39db37b9aa1a014da000f12da532ddc"
+      },
+      {
+        "pr": 2804,
+        "title": "Correct click.edit typing",
+        "paths": [
+          "src/click/_termui_impl.py",
+          "src/click/termui.py"
+        ],
+        "merged": "2024-12-22T20:34:46Z",
+        "commit": "4ffa1ef3b6d23208f65ac54f688f02856aa0d660"
+      },
+      {
+        "pr": 2811,
+        "title": "Fix eagerness of help option generated by `help_option_names`",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-11-30T00:45:29Z",
+        "commit": "70c673d37eb91ba42a129be9037caf3ebed62f3e"
+      },
+      {
+        "pr": 2816,
+        "title": "show correct auto complete value for nargs option in combination with flag option",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2025-08-07T05:57:15Z",
+        "commit": "4f936ac1981645488f396953bc59e50445de00b6"
+      },
+      {
+        "pr": 2818,
+        "title": "Add CliRunner default `catch_exceptions` parameter",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2024-12-19T16:54:32Z",
+        "commit": "88328fc8743d43566081d9f17acad5f5552f5a87"
+      },
+      {
+        "pr": 2826,
+        "title": "release version 8.1.8",
+        "paths": [
+          "src/click/__init__.py"
+        ],
+        "merged": "2024-12-21T18:39:32Z",
+        "commit": "4cef9665faf0bbbec97d8919382e28d16e160f07"
+      },
+      {
+        "pr": 2829,
+        "title": "Only try to set flag_value if is_flag is true",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2024-12-22T20:25:57Z",
+        "commit": "b5464b7e065bdfd952b1532880941f1be07e4e2b"
+      },
+      {
+        "pr": 2840,
+        "title": "Move `--help` option defaults from its class to its decorator",
+        "paths": [
+          "src/click/__init__.py",
+          "src/click/core.py",
+          "src/click/decorators.py"
+        ],
+        "merged": "2025-03-18T17:59:13Z",
+        "commit": "c9f7d9d8a02f0cf9b24db6210b083e687a5cf020"
+      },
+      {
+        "pr": 2846,
+        "title": "Fix Zsh completions with colons",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2025-07-21T19:35:04Z",
+        "commit": "a1235aacb1be55dc66ddcfefbf64dec44b6ab54d"
+      },
+      {
+        "pr": 2855,
+        "title": "Fix compatibility with pyright 1.1.394",
+        "paths": [
+          "src/click/_winconsole.py"
+        ],
+        "merged": "2025-05-11T13:17:30Z",
+        "commit": "af73ce4793bf38edf11a16e959ef0d8a0dbf6c1f"
+      },
+      {
+        "pr": 2873,
+        "title": "Merge `stable` into `main`; Release 8.2.0",
+        "paths": [
+          "src/click/_termui_impl.py",
+          "src/click/core.py",
+          "src/click/shell_completion.py",
+          "src/click/testing.py",
+          "src/click/types.py"
+        ],
+        "merged": "2025-04-24T18:14:11Z",
+        "commit": "b7c0ab471c339488766d9413349947b2a7b21543"
+      },
+      {
+        "pr": 2884,
+        "title": "Minimal fix to CI",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-04-12T08:09:45Z",
+        "commit": "f84395c517c3c3c9e793f7988fd3f954da293ec6"
+      },
+      {
+        "pr": 2893,
+        "title": "drop end of life python versions",
+        "paths": [
+          "src/click/core.py",
+          "src/click/types.py"
+        ],
+        "merged": "2025-05-10T22:08:21Z",
+        "commit": "498f8826040fd6644d0f410c4d574df09c35d4b2"
+      },
+      {
+        "pr": 2930,
+        "title": "Fix flag value set when is_flag=True and type is provided",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-05-20T14:55:39Z",
+        "commit": "884af5c20fdc95c9c7352df35c37273391464fb9"
+      },
+      {
+        "pr": 2933,
+        "title": "Flush `sys.stderr` when `CliRunner` finalizes",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2025-05-20T22:22:09Z",
+        "commit": "cfa6f4ad3e0078db43f866246b483544afa33ed3"
+      },
+      {
+        "pr": 2934,
+        "title": "Raise an exception on end of input in CliRunner",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2025-05-20T23:07:15Z",
+        "commit": "262bdf02288daf9a37b9e815b44acafd62b5c6fe"
+      },
+      {
+        "pr": 2935,
+        "title": "fix shell completion for nested groups",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2025-05-20T20:14:37Z",
+        "commit": "b7cf06970e40a3144eb963ff34ed7c38934afb40"
+      },
+      {
+        "pr": 2940,
+        "title": "testing/CliRunner: Fix regression related to EOF introduced in 262bdf0",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2025-09-13T04:36:16Z",
+        "commit": "2a0e3ba907927ade6951d5732b775f11b54cb766"
+      },
+      {
+        "pr": 2944,
+        "title": "Fix _pipepager()/_tempfilepage() to work with multi-call binaries",
+        "paths": [
+          "src/click/_termui_impl.py"
+        ],
+        "merged": "2025-10-02T05:54:15Z",
+        "commit": "5f86603a84e12bdec1584c15c9f982740e613c45"
+      },
+      {
+        "pr": 2956,
+        "title": "Fix reconciliation of envvar with `default`, `flag_value` and `type` parameters for flag options",
+        "paths": [
+          "src/click/core.py",
+          "src/click/types.py"
+        ],
+        "merged": "2025-07-01T14:46:39Z",
+        "commit": "565f36d5bc4a15d304337b749e113fb4477b1843"
+      },
+      {
+        "pr": 2972,
+        "title": "Don't include envvar in error hint when envvar not configured",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-07-23T04:29:00Z",
+        "commit": "0be2bd385064053bb75f92db317de128db729d52"
+      },
+      {
+        "pr": 2990,
+        "title": "Using correct typing for `param_hint`",
+        "paths": [
+          "src/click/exceptions.py"
+        ],
+        "merged": "2025-07-22T08:05:44Z",
+        "commit": "7b72bfb8cd3a0cec38197f6786ed583b5b3737e7"
+      },
+      {
+        "pr": 2991,
+        "title": "fix a race in `click.testing.StreamMixer`'s finalization, seen in a multi-threaded context",
+        "paths": [
+          "src/click/testing.py"
+        ],
+        "merged": "2025-07-22T08:28:36Z",
+        "commit": "737bfbd3122d96d41924323a3f45a8021c30d4c8"
+      },
+      {
+        "pr": 3001,
+        "title": "Merge stable into main",
+        "paths": [
+          "src/click/core.py",
+          "src/click/types.py"
+        ],
+        "merged": "2025-07-16T06:23:50Z",
+        "commit": "834e04a75c5693be55f3cd8b8d3580f74086a353"
+      },
+      {
+        "pr": 3004,
+        "title": "Fix rendering of Enum choices' default",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-07-22T07:30:29Z",
+        "commit": "eaf33a957975e7d0943fad8d2b4b905b6bd98cb9"
+      },
+      {
+        "pr": 3006,
+        "title": "Merge Stable into master",
+        "paths": [
+          "src/click/core.py",
+          "src/click/exceptions.py",
+          "src/click/shell_completion.py",
+          "src/click/testing.py"
+        ],
+        "merged": "2025-07-22T09:42:51Z",
+        "commit": "1f8a4435f68a631bfbba821b47e3d21b4f8163e2"
+      },
+      {
+        "pr": 3007,
+        "title": "Revert \"Merge Stable into master\"",
+        "paths": [
+          "src/click/core.py",
+          "src/click/exceptions.py",
+          "src/click/shell_completion.py",
+          "src/click/testing.py"
+        ],
+        "merged": "2025-07-22T10:05:13Z",
+        "commit": "da4e9237ced80f42a133e13501eb6c28df8eb692"
+      },
+      {
+        "pr": 3008,
+        "title": "Revert \"Revert \"Merge Stable into master\"\"",
+        "paths": [
+          "src/click/core.py",
+          "src/click/exceptions.py",
+          "src/click/shell_completion.py",
+          "src/click/testing.py"
+        ],
+        "merged": "2025-07-22T10:23:06Z",
+        "commit": "a8b41c077b225c30921a78190507a463a20ebb1b"
+      },
+      {
+        "pr": 3013,
+        "title": "Fix completions for quoted/escaped parameters in Fish",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2025-08-09T13:43:46Z",
+        "commit": "701b313160be12752e49b3f7cea32402c0969a69"
+      },
+      {
+        "pr": 3021,
+        "title": "Fix rendering when `prompt_suffix` is empty",
+        "paths": [
+          "src/click/termui.py"
+        ],
+        "merged": "2025-10-02T05:56:42Z",
+        "commit": "8533c966b84783718e74286aa7b098f3ff1e9221"
+      },
+      {
+        "pr": 3023,
+        "title": "Properly lazily import shutil",
+        "paths": [
+          "src/click/_termui_impl.py",
+          "src/click/formatting.py",
+          "src/click/testing.py"
+        ],
+        "merged": "2025-08-08T19:59:24Z",
+        "commit": "1f4002096439d6661f1df5ceff7eccd3862153ac"
+      },
+      {
+        "pr": 3029,
+        "title": "Merge stable into main",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-08-06T06:37:52Z",
+        "commit": "5926f83c3d84675b30905e8d37ef2ba6a0142f73"
+      },
+      {
+        "pr": 3030,
+        "title": "Differentiate absence of value and value of absence for `default` and `flag_value` arguments",
+        "paths": [
+          "src/click/_utils.py",
+          "src/click/core.py",
+          "src/click/parser.py"
+        ],
+        "merged": "2025-08-24T06:56:13Z",
+        "commit": "2170eecdfd69bbda55e160ae9212848e1ec33525"
+      },
+      {
+        "pr": 3031,
+        "title": "Merge stable into main",
+        "paths": [
+          "src/click/shell_completion.py"
+        ],
+        "merged": "2025-08-07T23:13:47Z",
+        "commit": "6965a6a56d7996e571671bea8ee70114a335f8b3"
+      },
+      {
+        "pr": 3037,
+        "title": "Merge stable into main",
+        "paths": [
+          "src/click/_termui_impl.py",
+          "src/click/formatting.py",
+          "src/click/shell_completion.py",
+          "src/click/testing.py"
+        ],
+        "merged": "2025-08-16T03:48:27Z",
+        "commit": "2b01f81965bc3c254a1a8ab373f5fac5a6ec1c6e"
+      },
+      {
+        "pr": 3048,
+        "title": "Regroup sentinels",
+        "paths": [
+          "src/click/_utils.py",
+          "src/click/core.py",
+          "src/click/parser.py"
+        ],
+        "merged": "2025-08-26T03:38:30Z",
+        "commit": "0afce31f3b6a8f803acd09cb94e1c40c1a73eb16"
+      },
+      {
+        "pr": 3049,
+        "title": "Tone-down the case of `default=True` for flags in documentation",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-08-28T05:45:29Z",
+        "commit": "10b77f98f2b2334943cd80b14717a935650cb3d6"
+      },
+      {
+        "pr": 3055,
+        "title": "`Popen()` list-argument pager process without shell=True",
+        "paths": [
+          "src/click/_termui_impl.py"
+        ],
+        "merged": "2025-09-24T02:54:10Z",
+        "commit": "7d7183604158f064390539d83d4a19a978c6b08a"
+      },
+      {
+        "pr": 3058,
+        "title": "Forward exception information to resources registered in a context",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-09-12T17:16:56Z",
+        "commit": "36deba8a95a2585de1a2aa4475b7f054f52830ac"
+      },
+      {
+        "pr": 3068,
+        "title": "Hide `Sentinel.UNSET` values for defaults processed by `Context.invoke`",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-09-24T13:35:05Z",
+        "commit": "6a1c0d077311f180b356965914e2de5b9e0fdb44"
+      },
+      {
+        "pr": 3072,
+        "title": "Make `uv run --all-extras pyright --verifytypes click` pass",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-10-30T02:11:51Z",
+        "commit": "e27b307462b725722f620c69dd1d5509c032d18a"
+      },
+      {
+        "pr": 3079,
+        "title": "Fix default handling to defer `UNSET` normalization",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-09-24T17:07:42Z",
+        "commit": "27aaed3fe5bcd6adedd6e91de234914af9859cf1"
+      },
+      {
+        "pr": 3083,
+        "title": "Merge Stable into Main",
+        "paths": [
+          "src/click/_termui_impl.py"
+        ],
+        "merged": "2025-09-24T03:29:00Z",
+        "commit": "309ce9178707e1efaf994f191d062edbdffd5ce6"
+      },
+      {
+        "pr": 3090,
+        "title": "Ensure that `type_cast_value` never gets `UNSET`",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-10-09T02:41:28Z",
+        "commit": "8d4051e9e57be1bfb5421e3eb5a93b4b42077b0c"
+      },
+      {
+        "pr": 3114,
+        "title": "Merge Stable into Main",
+        "paths": [
+          "src/click/_termui_impl.py",
+          "src/click/core.py",
+          "src/click/termui.py"
+        ],
+        "merged": "2025-10-20T19:32:21Z",
+        "commit": "bfea3cddb42af03ead6bec270d61feed65de6405"
+      },
+      {
+        "pr": 3137,
+        "title": "Provide altered context to callbacks to hide `UNSET` values as `None`",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-11-12T20:06:02Z",
+        "commit": "b91bb9548a5617b1197add95e084d569f57149c3"
+      },
+      {
+        "pr": 3152,
+        "title": "Fix handling of options which set both is_flag=False and flag_value=...",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-11-20T03:49:38Z",
+        "commit": "ebcd548d50662bc8fa4f8b9ec7fe13cb8310bfaa"
+      },
+      {
+        "pr": 3159,
+        "title": "Stable",
+        "paths": [
+          "src/click/core.py"
+        ],
+        "merged": "2025-11-25T07:35:48Z",
+        "commit": "6c894ebd8c63cc481e40cb0ca8745a5996b9f410"
+      }
+    ],
+    "questions": [
+      {
+        "issue": 2461,
+        "query": "bash completion not working in git-for-windows",
+        "pr": 2462
+      },
+      {
+        "issue": 2516,
+        "query": "Split extra help item computing with help record rendering",
+        "pr": 2517
+      },
+      {
+        "issue": 2522,
+        "query": "`CliRunner`: restrict `mix_stderr` influence to `<output>`; keep `<stderr>` and `<stdout>` stable",
+        "pr": 2523
+      },
+      {
+        "issue": 2395,
+        "query": "click.format_filename regression in click 8 for non-unicode paths",
+        "pr": 2553
+      },
+      {
+        "issue": 2355,
+        "query": "Incorrect platform detection when using MSYS2 MINGW64",
+        "pr": 2554
+      },
+      {
+        "issue": 2415,
+        "query": "Error in click.utils.echo() when console is unavailable",
+        "pr": 2555
+      },
+      {
+        "issue": 2336,
+        "query": "`expose_value=false` causes crash when auto-completing.",
+        "pr": 2556
+      },
+      {
+        "issue": 2558,
+        "query": "Typing changes in 8.1.4 cause failure of mypy check",
+        "pr": 2562
+      },
+      {
+        "issue": 2589,
+        "query": "deprecate `BaseCommand`, merge into `Command`",
+        "pr": 2591
+      },
+      {
+        "issue": 2598,
+        "query": "deprecate `__version__` attribute",
+        "pr": 2599
+      },
+      {
+        "issue": 2322,
+        "query": "strip \"_command\" suffix when generating command name",
+        "pr": 2604
+      },
+      {
+        "issue": 2621,
+        "query": "Allow customizing fail message for invalid choice in `click.types.Choice`",
+        "pr": 2622
+      },
+      {
+        "issue": 2626,
+        "query": "Make ProgressBar type available in public interface",
+        "pr": 2630
+      },
+      {
+        "issue": 2638,
+        "query": "Shell completion bash version check fail in git-bash on windows",
+        "pr": 2639
+      },
+      {
+        "issue": 2695,
+        "query": "show envvar in error hint",
+        "pr": 2696
+      },
+      {
+        "issue": 2500,
+        "query": "Empty string default values are not displayed",
+        "pr": 2724
+      },
+      {
+        "issue": 2609,
+        "query": "`progressbar(hide=True)` option for hiding the progress bar",
+        "pr": 2727
+      },
+      {
+        "issue": 2705,
+        "query": "Setting color=True in runner.invoke on windows strips ansi codes",
+        "pr": 2729
+      },
+      {
+        "issue": 2632,
+        "query": "Flag option with secondary opts: show_default=True does not show value from default_map in \"help\" output",
+        "pr": 2730
+      },
+      {
+        "issue": 2674,
+        "query": "echo_via_pager with generators leaves terminal in broken state",
+        "pr": 2775
+      },
+      {
+        "issue": 2746,
+        "query": "`flag_value` is not taken into account with `envvar`",
+        "pr": 2788
+      },
+      {
+        "issue": 605,
+        "query": "Python Enum support for click.Choice",
+        "pr": 2796
+      },
+      {
+        "issue": 2644,
+        "query": "Click doesn't close file options during shell completion",
+        "pr": 2800
+      },
+      {
+        "issue": 2813,
+        "query": "_is_incomplete_option incorrectly processes last_option in loop",
+        "pr": 2816
+      },
+      {
+        "issue": 2817,
+        "query": "Set the `catch_exceptions` value for the whole runner",
+        "pr": 2818
+      },
+      {
+        "issue": 2832,
+        "query": "Regression: Help option subclassing no longer works with verion 8.1.8",
+        "pr": 2840
+      },
+      {
+        "issue": 2703,
+        "query": "zsh completion still misbehaving in the presence of `:`",
+        "pr": 2846
+      },
+      {
+        "issue": 2856,
+        "query": "Incompatibility with pyright 1.1.394",
+        "pr": 2855
+      },
+      {
+        "issue": 2789,
+        "query": "v8.2.0: Release Plan",
+        "pr": 2873
+      },
+      {
+        "issue": 2682,
+        "query": "Revisiting stderr flush in CLIRunner",
+        "pr": 2933
+      },
+      {
+        "issue": 2939,
+        "query": "Click 8.2.1 CliRunner raises SystemExit(1) when using click.File's stdin support",
+        "pr": 2940
+      },
+      {
+        "issue": 2943,
+        "query": "_pipepager() fails with mutli-call binaries",
+        "pr": 2944
+      },
+      {
+        "issue": 2971,
+        "query": "Error hint shows env var when one doesn't exist",
+        "pr": 2972
+      },
+      {
+        "issue": 2777,
+        "query": "Incorrect type hint for `param_hint` in `BadParameter` exception",
+        "pr": 2990
+      },
+      {
+        "issue": 824,
+        "query": "ValueError: I/O operation on closed file in testing",
+        "pr": 2991
+      },
+      {
+        "issue": 2995,
+        "query": "Incorrect handling of quoted & escaped parameters for Fish completions",
+        "pr": 3013
+      },
+      {
+        "issue": 3019,
+        "query": "click.prompt and click.confirm argument prompt_suffix no longer works when suffix is empty",
+        "pr": 3021
+      },
+      {
+        "issue": 1992,
+        "query": "Binary flags vs `default=None`: semantics and issue with prompt",
+        "pr": 3030
+      },
+      {
+        "issue": 3039,
+        "query": "Pager Popen() should not use `shell=True` now that the command is a list",
+        "pr": 3055
+      },
+      {
+        "issue": 2447,
+        "query": "Exception information isn't passed through to context.with_resource managed resources",
+        "pr": 3058
+      },
+      {
+        "issue": 3066,
+        "query": "`ctx.invoke` passes `Sentinel` to command",
+        "pr": 3068
+      },
+      {
+        "issue": 3067,
+        "query": "`pyright --verifytypes` reports incomplete coverage",
+        "pr": 3072
+      },
+      {
+        "issue": 3071,
+        "query": "`default=True` on feature flags is order-sensitive",
+        "pr": 3079
+      },
+      {
+        "issue": 3136,
+        "query": "Sentinel available in context during option callbacks",
+        "pr": 3137
+      },
+      {
+        "issue": 3084,
+        "query": "Bug: Optional value not optional anymore",
+        "pr": 3152
+      }
+    ]
+  },
+  {
+    "repo": "pallets/flask",
+    "sampledPulls": 250,
+    "history": [
+      {
+        "pr": 4666,
+        "title": "new preserve context implementation",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/ctx.py",
+          "src/flask/scaffold.py",
+          "src/flask/testing.py"
+        ],
+        "merged": "2022-07-01T19:35:24Z",
+        "commit": "6916697a982df775a66a1ac9971985e5fa213f2b"
+      },
+      {
+        "pr": 4667,
+        "title": "Remove deprecated code",
+        "paths": [
+          "src/flask/ctx.py",
+          "src/flask/helpers.py"
+        ],
+        "merged": "2022-07-01T21:14:37Z",
+        "commit": "c99f07d3e4b463174d1b25cc813e2df76c182773"
+      },
+      {
+        "pr": 4672,
+        "title": "Allow to return list as JSON",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/typing.py"
+        ],
+        "merged": "2022-07-03T04:48:06Z",
+        "commit": "559a8458c4187b3cc12b1ea5a92a393c7fbdc765"
+      },
+      {
+        "pr": 4675,
+        "title": "Document serialization of Decimal in JSONEncoder",
+        "paths": [
+          "src/flask/json/__init__.py"
+        ],
+        "merged": "2022-07-06T12:33:05Z",
+        "commit": "cafe68e1edb8902f2dab977af9d848928ce1ecc6"
+      },
+      {
+        "pr": 4676,
+        "title": "Improve decorator typing",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/scaffold.py",
+          "src/flask/typing.py",
+          "src/flask/views.py"
+        ],
+        "merged": "2022-07-06T21:05:20Z",
+        "commit": "9b44bf2818d8e3cde422ad7f43fb33dfc6737289"
+      },
+      {
+        "pr": 4682,
+        "title": "remove use of `LocalStack`",
+        "paths": [
+          "src/flask/__init__.py",
+          "src/flask/app.py",
+          "src/flask/cli.py",
+          "src/flask/ctx.py",
+          "src/flask/debughelpers.py",
+          "src/flask/globals.py",
+          "src/flask/helpers.py",
+          "src/flask/scaffold.py",
+          "src/flask/templating.py",
+          "src/flask/testing.py"
+        ],
+        "merged": "2022-07-08T18:58:44Z",
+        "commit": "cbebdae698272eeea2739988ccce54b1f14a1a67"
+      },
+      {
+        "pr": 4685,
+        "title": "Change _cv_req -> _cv_request",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/ctx.py",
+          "src/flask/globals.py",
+          "src/flask/helpers.py",
+          "src/flask/templating.py",
+          "src/flask/testing.py"
+        ],
+        "merged": "2022-07-09T12:44:53Z",
+        "commit": "5775d1e9b1a031c7bc3bf1463acb3289594ab3e4"
+      },
+      {
+        "pr": 4692,
+        "title": "add JSON provider interface",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/ctx.py",
+          "src/flask/json/__init__.py",
+          "src/flask/json/provider.py",
+          "src/flask/scaffold.py",
+          "src/flask/testing.py"
+        ],
+        "merged": "2022-07-13T16:55:01Z",
+        "commit": "67310ab49613be97a121053dfbbced14657b96eb"
+      },
+      {
+        "pr": 4693,
+        "title": "error message for `render_template` outside app context",
+        "paths": [
+          "src/flask/templating.py"
+        ],
+        "merged": "2022-07-13T20:50:05Z",
+        "commit": "a7859c6947ffc3e74007c23646cf74518230f0fb"
+      },
+      {
+        "pr": 4694,
+        "title": "release version 2.1.3",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2022-07-13T20:54:33Z",
+        "commit": "187d7179f605d28c3d24e9f4d65d3295fb099afe"
+      },
+      {
+        "pr": 4710,
+        "title": "release version 2.2.0",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2022-08-02T00:12:10Z",
+        "commit": "b17bb9ed563ab2857c0db9a07ec4e6407404c7be"
+      },
+      {
+        "pr": 4718,
+        "title": "remove `--eager-loader/--lazy-loader` options",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/cli.py"
+        ],
+        "merged": "2022-08-01T17:44:32Z",
+        "commit": "633f421031c9c18b56177b0d42adcb505b4627b1"
+      },
+      {
+        "pr": 4719,
+        "title": "remove `__traceback_hide__`",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2022-08-01T17:56:15Z",
+        "commit": "3e5ca2902e1de0ceb8dc83d087274db61070b17d"
+      },
+      {
+        "pr": 4720,
+        "title": "deprecate `FLASK_ENV` and `app.env`",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/cli.py",
+          "src/flask/helpers.py"
+        ],
+        "merged": "2022-08-01T22:19:17Z",
+        "commit": "98ca00d54532bfdf858fe663f8fb3cc260c2048b"
+      },
+      {
+        "pr": 4722,
+        "title": "deprecate config attributes",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/helpers.py",
+          "src/flask/scaffold.py",
+          "src/flask/sessions.py"
+        ],
+        "merged": "2022-08-02T00:04:13Z",
+        "commit": "cfd5783a984c81828e79641b5d761a56633fa0e8"
+      },
+      {
+        "pr": 4735,
+        "title": "show deprecation warning when using json_encoder/decoder",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/json/provider.py",
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2022-08-03T17:02:18Z",
+        "commit": "723a3a6ffdb2c84eb7883d0852ec7d41fed751c0"
+      },
+      {
+        "pr": 4736,
+        "title": "release version 2.2.1",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2022-08-03T23:51:23Z",
+        "commit": "85f79e1a2360c3589b228410c39e208b8514b5b9"
+      },
+      {
+        "pr": 4742,
+        "title": "fix default value of app.env",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2022-08-04T14:27:50Z",
+        "commit": "45b2c99c1f6a884376d54bbb25223edad65596c5"
+      },
+      {
+        "pr": 4749,
+        "title": "remove env from shell banner",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2022-08-05T18:35:15Z",
+        "commit": "e3eaafb56e3914676755fce6f67256599fb3fc64"
+      },
+      {
+        "pr": 4754,
+        "title": "require werkzeug >= 2.2.2",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2022-08-08T23:19:32Z",
+        "commit": "e9af7c23ae19fcc50781b7711f4672c113636892"
+      },
+      {
+        "pr": 4755,
+        "title": "release version 2.2.2",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2022-08-08T23:24:25Z",
+        "commit": "a1c478bc93d3dc018a6e7a1ba3cf5409553c9df3"
+      },
+      {
+        "pr": 4757,
+        "title": "Fix typo in deprecation warning",
+        "paths": [
+          "src/flask/globals.py"
+        ],
+        "merged": "2022-08-09T14:03:39Z",
+        "commit": "5b2e9e946bd1e024795d54b9daa489ead6b7a995"
+      },
+      {
+        "pr": 4779,
+        "title": "Add `--debug` option to flask run",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2022-12-24T22:28:21Z",
+        "commit": "229dcbb5ce3fd935974d923be84ad1bf9efb61e8"
+      },
+      {
+        "pr": 4780,
+        "title": "Fix misrendered docstring",
+        "paths": [
+          "src/flask/config.py"
+        ],
+        "merged": "2022-08-21T14:56:09Z",
+        "commit": "56a95f6ff6b14d26a8aad124bf08484e2b4be21f"
+      },
+      {
+        "pr": 4801,
+        "title": "Add missing .dev to version",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2022-09-02T15:52:14Z",
+        "commit": "e7b2ce9a50c4a3a1ff5d032f201ed43d8cd39f17"
+      },
+      {
+        "pr": 4821,
+        "title": "Fix docstring of test_request_context",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2022-09-18T11:53:47Z",
+        "commit": "0d8c8ba71bc6362e6ea9af08146dc97e1a0a8abc"
+      },
+      {
+        "pr": 4840,
+        "title": "Add .svg to select_jinja_autoescape",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2022-10-30T14:55:51Z",
+        "commit": "cc66213e579d6b35d9951c21b685d0078f373c44"
+      },
+      {
+        "pr": 4879,
+        "title": "update requirements",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/ctx.py",
+          "src/flask/helpers.py",
+          "src/flask/testing.py",
+          "src/flask/wrappers.py"
+        ],
+        "merged": "2022-11-25T15:43:47Z",
+        "commit": "618fdc86000d161d29bd8de70f998780474cfa28"
+      },
+      {
+        "pr": 4921,
+        "title": "Allow pathlib.Path for template_folder",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2022-12-24T18:20:57Z",
+        "commit": "631b6dd54619f5e71134297e3daa9bdbd1bc123b"
+      },
+      {
+        "pr": 4935,
+        "title": "Fix subdomain inheritance for nested blueprints",
+        "paths": [
+          "src/flask/blueprints.py"
+        ],
+        "merged": "2023-01-04T21:06:36Z",
+        "commit": "836866dc19218832cf02f8b04911060ac92bfc0b"
+      },
+      {
+        "pr": 4942,
+        "title": "Clarify the docstring for `View.as_view`.",
+        "paths": [
+          "src/flask/views.py"
+        ],
+        "merged": "2023-01-09T19:11:02Z",
+        "commit": "8bfc0581e7b81240b3d672da73e9a0a2e848c3b3"
+      },
+      {
+        "pr": 4971,
+        "title": "point to app-scoped blueprint methods",
+        "paths": [
+          "src/flask/blueprints.py",
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2023-02-10T18:42:48Z",
+        "commit": "129568f7f4197bdcec9b8eb96f1f4d55f9519c83"
+      },
+      {
+        "pr": 4980,
+        "title": "release version 2.2.3",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-02-15T22:44:24Z",
+        "commit": "6a392afbb6404236897ce7c0d02ac78b199e31bb"
+      },
+      {
+        "pr": 4992,
+        "title": "add file mode parameter to handle .toml config files in flask.Config.…",
+        "paths": [
+          "src/flask/config.py"
+        ],
+        "merged": "2023-02-23T19:13:18Z",
+        "commit": "2ad4d8d717dfe1e15b8205a825a5d3a8cb106acc"
+      },
+      {
+        "pr": 4995,
+        "title": "remove previously deprecated code",
+        "paths": [
+          "src/flask/__init__.py",
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/globals.py",
+          "src/flask/helpers.py",
+          "src/flask/json/__init__.py",
+          "src/flask/json/provider.py",
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2023-02-23T16:45:39Z",
+        "commit": "1ee22e1736ffd12c2222cd6215ed04ec1592adaa"
+      },
+      {
+        "pr": 4996,
+        "title": "deprecate markupsafe exports",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-02-23T16:59:38Z",
+        "commit": "704b68948f7bb94a3a4fa15e99243d4ed82081c5"
+      },
+      {
+        "pr": 4997,
+        "title": "deprecate `got_first_request`",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py"
+        ],
+        "merged": "2023-02-23T17:34:18Z",
+        "commit": "c690f529f28a8fd7ecdac90939944475613760a5"
+      },
+      {
+        "pr": 4998,
+        "title": "deprecate `locked_cached_property`",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/helpers.py",
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2023-02-23T18:59:28Z",
+        "commit": "4c288bc97ea371817199908d0d9b12de9dae327e"
+      },
+      {
+        "pr": 5014,
+        "title": "Require a non empty name for blueprints",
+        "paths": [
+          "src/flask/blueprints.py"
+        ],
+        "merged": "2023-03-11T16:34:56Z",
+        "commit": "7ed89d3f9d2207c9a607f5dcdce106c0278e1332"
+      },
+      {
+        "pr": 5026,
+        "title": "replace `werkzeug.urls` with `urllib.parse`",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/testing.py"
+        ],
+        "merged": "2023-03-11T16:21:58Z",
+        "commit": "cac56a2b537d9ea4f4766d686f6a2f7639ad737a"
+      },
+      {
+        "pr": 5034,
+        "title": "Allow Response subclasses to set default_mimetype as None",
+        "paths": [
+          "src/flask/wrappers.py"
+        ],
+        "merged": "2023-04-12T20:43:24Z",
+        "commit": "e1e4e82096efbf25aa3c65b706aec60f1b00dec7"
+      },
+      {
+        "pr": 5049,
+        "title": "support async signal subscribers",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/ctx.py",
+          "src/flask/helpers.py",
+          "src/flask/templating.py"
+        ],
+        "merged": "2023-04-13T15:08:28Z",
+        "commit": "59f81950fe4fb059ad58b8b8c171831ae5214460"
+      },
+      {
+        "pr": 5053,
+        "title": "update test cookie handling for Werkzeug 2.3",
+        "paths": [
+          "src/flask/testing.py"
+        ],
+        "merged": "2023-04-12T17:57:14Z",
+        "commit": "694183ce22a0f63f5e5020dd799c2bd4dd5272a1"
+      },
+      {
+        "pr": 5054,
+        "title": "no cookie domain by default",
+        "paths": [
+          "src/flask/helpers.py",
+          "src/flask/sessions.py"
+        ],
+        "merged": "2023-04-12T20:10:35Z",
+        "commit": "c9a5660cfd0be150b598325697f6f19019af0ef8"
+      },
+      {
+        "pr": 5058,
+        "title": "blinker is required, signals are always available",
+        "paths": [
+          "src/flask/__init__.py",
+          "src/flask/signals.py"
+        ],
+        "merged": "2023-04-13T14:51:11Z",
+        "commit": "a05c0c6b7232aac38899234a6c4f071f9005a502"
+      },
+      {
+        "pr": 5063,
+        "title": "show subdomain or host in routes output",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2023-04-14T16:45:20Z",
+        "commit": "6931b252935188744415b301ab2e3d3bd5ee5498"
+      },
+      {
+        "pr": 5071,
+        "title": "use postponed evaluation of annotations",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/cli.py",
+          "src/flask/config.py",
+          "src/flask/ctx.py",
+          "src/flask/debughelpers.py",
+          "src/flask/globals.py",
+          "src/flask/helpers.py",
+          "src/flask/json/provider.py",
+          "src/flask/json/tag.py",
+          "src/flask/logging.py",
+          "src/flask/scaffold.py",
+          "src/flask/sessions.py",
+          "src/flask/templating.py",
+          "src/flask/testing.py",
+          "src/flask/typing.py",
+          "src/flask/views.py",
+          "src/flask/wrappers.py"
+        ],
+        "merged": "2023-04-20T16:36:51Z",
+        "commit": "a4ea5df5d565128118b6ceaaf372233eef23e238"
+      },
+      {
+        "pr": 5072,
+        "title": "drop support for Python 3.7",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/helpers.py",
+          "src/flask/sessions.py"
+        ],
+        "merged": "2023-04-20T18:11:52Z",
+        "commit": "b4345cb4eb692c58d00579543228946ee5ad7510"
+      },
+      {
+        "pr": 5081,
+        "title": "release version 2.2.4",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-04-25T17:53:09Z",
+        "commit": "ddc7accaa2e83b328f969c120af2ce0804876b4a"
+      },
+      {
+        "pr": 5082,
+        "title": "update minimum requirements",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2023-04-25T18:33:30Z",
+        "commit": "eb33b8c8096322becac743fb6eb466aebf7af6b9"
+      },
+      {
+        "pr": 5083,
+        "title": "release version 2.3.0",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-04-25T18:42:22Z",
+        "commit": "5f4072423ec6ee0c71d5995bec41e59d044e7737"
+      },
+      {
+        "pr": 5085,
+        "title": "Fix importing Markup from flask",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-04-25T20:06:22Z",
+        "commit": "0867dce42c1a193bfe7fb5f92f0ccaa622643f48"
+      },
+      {
+        "pr": 5086,
+        "title": "release version 2.3.1",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-04-25T21:21:37Z",
+        "commit": "f07fb2b607c1eaa724ca9bfe43e2dc20d97d34de"
+      },
+      {
+        "pr": 5101,
+        "title": "update werkzeug to >=2.3.3",
+        "paths": [
+          "src/flask/testing.py"
+        ],
+        "merged": "2023-05-01T15:22:59Z",
+        "commit": "adedb2a64ea7703369bc89021710b439ee79f8dc"
+      },
+      {
+        "pr": 5102,
+        "title": "release version 2.3.2",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-05-01T15:42:27Z",
+        "commit": "4cf8b78c6c674048a393acf0280f08761a5cb2a5"
+      },
+      {
+        "pr": 5108,
+        "title": "werkzeug 2.3.3 compatibility",
+        "paths": [
+          "src/flask/testing.py"
+        ],
+        "merged": "2023-05-02T14:12:59Z",
+        "commit": "a6367dac747c1e149c60767eee7e8aa9c281c58e"
+      },
+      {
+        "pr": 5109,
+        "title": "backport 2.2.x: set `Vary: Cookie` header consistently for session",
+        "paths": [
+          "src/flask/sessions.py"
+        ],
+        "merged": "2023-05-02T14:18:08Z",
+        "commit": "afd63b16170b7c047f5758eb910c416511e9c965"
+      },
+      {
+        "pr": 5110,
+        "title": "release version 2.2.5",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-05-02T14:43:49Z",
+        "commit": "bda08b11c692a5c94124b11749c1af6fa5c0e003"
+      },
+      {
+        "pr": 5111,
+        "title": "update tests",
+        "paths": [
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2023-05-02T17:41:41Z",
+        "commit": "859d63902e5c9549fda4c167e9787a42c0136413"
+      },
+      {
+        "pr": 5126,
+        "title": "Allow for PathLike types for config file variables",
+        "paths": [
+          "src/flask/config.py"
+        ],
+        "merged": "2023-05-14T16:43:35Z",
+        "commit": "b80baaf35985a9a48f2db903a21b6ee7e7cc7340"
+      },
+      {
+        "pr": 5127,
+        "title": "Split the App and Blueprint into Sansio and IO parts",
+        "paths": [
+          "src/flask/__init__.py",
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/debughelpers.py",
+          "src/flask/json/provider.py",
+          "src/flask/logging.py",
+          "src/flask/sansio/app.py",
+          "src/flask/sansio/blueprints.py",
+          "src/flask/sansio/scaffold.py",
+          "src/flask/templating.py",
+          "src/flask/typing.py"
+        ],
+        "merged": "2023-08-20T16:32:09Z",
+        "commit": "1d8b53f782570b56296d7682cbbf104b6737e805"
+      },
+      {
+        "pr": 5157,
+        "title": "Python 3.12 compatibility",
+        "paths": [
+          "src/flask/helpers.py",
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2023-06-07T20:21:49Z",
+        "commit": "9930b0fe8e739ceb312f9554f9d41b73c2aaa733"
+      },
+      {
+        "pr": 5161,
+        "title": "fix use of `importlib.util.find_spec`",
+        "paths": [
+          "src/flask/helpers.py",
+          "src/flask/scaffold.py"
+        ],
+        "merged": "2023-06-09T16:38:59Z",
+        "commit": "4be9f521425b7ad659b182c319dc3afb8fe64f53"
+      },
+      {
+        "pr": 5215,
+        "title": "Pass maxsplit via kwarg to re.split",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2023-08-16T20:35:14Z",
+        "commit": "6d266f63633f5f127165d4ef836db14a59bbc106"
+      },
+      {
+        "pr": 5223,
+        "title": "remove deprecated code",
+        "paths": [
+          "src/flask/__init__.py",
+          "src/flask/app.py",
+          "src/flask/globals.py",
+          "src/flask/helpers.py",
+          "src/flask/signals.py"
+        ],
+        "merged": "2023-08-16T22:08:53Z",
+        "commit": "0e0e8ddcdc2bd572cdecd371bc0f309ac62ee9c4"
+      },
+      {
+        "pr": 5231,
+        "title": "bump werkzeug 2.3.7",
+        "paths": [
+          "src/flask/cli.py",
+          "src/flask/testing.py"
+        ],
+        "merged": "2023-08-21T16:42:21Z",
+        "commit": "90967ccb9ab1f757c2637a68ea2e16b8da2605f4"
+      },
+      {
+        "pr": 5232,
+        "title": "release version 2.3.3",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-08-21T19:52:54Z",
+        "commit": "a6007373b5c521297e2ec24f820b9c7c32659af8"
+      },
+      {
+        "pr": 5238,
+        "title": "Remove print left in by accident",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2023-08-27T14:12:04Z",
+        "commit": "65271c105f7c247ecffc9a7121815276e092bd10"
+      },
+      {
+        "pr": 5242,
+        "title": "deprecate `__version__` attribute",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2023-08-29T13:09:59Z",
+        "commit": "faef9a0fcef307f1a1c380a477b392fa4371d83d"
+      },
+      {
+        "pr": 5264,
+        "title": "Allow self as an argument to url_for",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2023-09-30T14:25:31Z",
+        "commit": "438edcdf01c392619449a6bdbb18f6cf72ef7bb9"
+      },
+      {
+        "pr": 5270,
+        "title": "Don't set the cli attribute in the sansio scaffold",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/sansio/app.py",
+          "src/flask/sansio/scaffold.py"
+        ],
+        "merged": "2024-04-07T19:16:22Z",
+        "commit": "5e22cc9eec0d1da2da706ccf724fde702b30d5f2"
+      },
+      {
+        "pr": 5331,
+        "title": "use ruff linter and formatter",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/helpers.py",
+          "src/flask/json/provider.py",
+          "src/flask/sansio/app.py",
+          "src/flask/sessions.py",
+          "src/flask/views.py"
+        ],
+        "merged": "2023-11-09T21:29:21Z",
+        "commit": "9a12f34bbee68a14301bc234f50c4a9fea9003fd"
+      },
+      {
+        "pr": 5336,
+        "title": "type hint fix for flask.send_file",
+        "paths": [
+          "src/flask/helpers.py"
+        ],
+        "merged": "2023-11-15T20:55:44Z",
+        "commit": "b97165db75c6f4e99c3307b4a5a1f3b0d9f4de25"
+      },
+      {
+        "pr": 5344,
+        "title": "fix missing quote in `--key` error message",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2023-12-13T23:06:37Z",
+        "commit": "05eebe36abe923d065133792f14d4ab6c07336a0"
+      },
+      {
+        "pr": 5351,
+        "title": "Bump the python-requirements group in /requirements with 3 updates",
+        "paths": [
+          "src/flask/helpers.py"
+        ],
+        "merged": "2023-12-13T23:01:14Z",
+        "commit": "399aa8531c60faee26333bcdae5a70b01bae2d54"
+      },
+      {
+        "pr": 5377,
+        "title": "[pre-commit.ci] pre-commit autoupdate",
+        "paths": [
+          "src/flask/helpers.py"
+        ],
+        "merged": "2024-01-15T15:52:57Z",
+        "commit": "7b5e176d1ab23e183d0403573358299ed6562dce"
+      },
+      {
+        "pr": 5382,
+        "title": "untag without `object_hook`",
+        "paths": [
+          "src/flask/json/tag.py"
+        ],
+        "merged": "2024-01-15T15:52:35Z",
+        "commit": "5a48a0fe6b02f62f9a0d90257c6a14d280bc9d23"
+      },
+      {
+        "pr": 5383,
+        "title": "address mypy strict findings",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/cli.py",
+          "src/flask/config.py",
+          "src/flask/ctx.py",
+          "src/flask/debughelpers.py",
+          "src/flask/helpers.py",
+          "src/flask/json/__init__.py",
+          "src/flask/json/provider.py",
+          "src/flask/json/tag.py",
+          "src/flask/logging.py",
+          "src/flask/sansio/app.py",
+          "src/flask/sansio/blueprints.py",
+          "src/flask/sansio/scaffold.py",
+          "src/flask/sessions.py",
+          "src/flask/templating.py",
+          "src/flask/testing.py",
+          "src/flask/typing.py",
+          "src/flask/views.py",
+          "src/flask/wrappers.py"
+        ],
+        "merged": "2024-01-18T17:16:53Z",
+        "commit": "bae6ee888f647f15fabb91d21bf28314737be1c6"
+      },
+      {
+        "pr": 5389,
+        "title": "Fix jinja_loader typehint",
+        "paths": [
+          "src/flask/sansio/scaffold.py"
+        ],
+        "merged": "2024-02-03T20:18:40Z",
+        "commit": "3435d2ff1589eb0c1a85cc294a20985910a1a606"
+      },
+      {
+        "pr": 5393,
+        "title": "fix super call in list comprehension",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2024-02-03T20:39:33Z",
+        "commit": "d7209a957004d4758f32fd8b2f89da11f5fe5718"
+      },
+      {
+        "pr": 5457,
+        "title": "update project files",
+        "paths": [
+          "src/flask/cli.py",
+          "src/flask/config.py",
+          "src/flask/json/tag.py"
+        ],
+        "merged": "2024-04-07T17:24:40Z",
+        "commit": "87d5f5b9a9697434e6d972b021201105eabb54e6"
+      },
+      {
+        "pr": 5460,
+        "title": "support FIPS builds without SHA-1",
+        "paths": [
+          "src/flask/sessions.py"
+        ],
+        "merged": "2024-04-07T18:42:24Z",
+        "commit": "b73939095564ec5c088c53e7595b00d174a018f5"
+      },
+      {
+        "pr": 5476,
+        "title": "Bump the python-requirements group across 1 directory with 6 updates",
+        "paths": [
+          "src/flask/helpers.py"
+        ],
+        "merged": "2024-05-06T17:24:44Z",
+        "commit": "d64ecfb244d38b5f31d6dd8f6a9f55731038c093"
+      },
+      {
+        "pr": 5485,
+        "title": "Added python type annotation and return type.",
+        "paths": [
+          "src/flask/sansio/app.py"
+        ],
+        "merged": "2024-05-25T18:32:16Z",
+        "commit": "6d126e1013dd9966dc510612a4b97f8f15fca2c4"
+      },
+      {
+        "pr": 5496,
+        "title": "Provide a configuration option to control automatic option responses",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/sansio/app.py"
+        ],
+        "merged": "2024-06-07T19:04:18Z",
+        "commit": "d718ecf6d3dfc4656d262154c59672437c1ea075"
+      },
+      {
+        "pr": 5499,
+        "title": "add SESSION_COOKIE_PARTITIONED config",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/sessions.py"
+        ],
+        "merged": "2024-11-01T23:26:38Z",
+        "commit": "ce08bc704e24c01582052f5c544fae181d08386f"
+      },
+      {
+        "pr": 5526,
+        "title": "Add encoding parameter to open resource",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py"
+        ],
+        "merged": "2024-07-11T02:16:46Z",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1"
+      },
+      {
+        "pr": 5599,
+        "title": "update helpers.send_from_directory docstring",
+        "paths": [
+          "src/flask/helpers.py"
+        ],
+        "merged": "2024-11-06T17:47:58Z",
+        "commit": "6c44dd4bb8e4f2ca5f135f172de4725b2cada155"
+      },
+      {
+        "pr": 5620,
+        "title": "fix pyright type errors",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py",
+          "src/flask/cli.py",
+          "src/flask/helpers.py",
+          "src/flask/sansio/app.py",
+          "src/flask/testing.py",
+          "src/flask/views.py",
+          "src/flask/wrappers.py"
+        ],
+        "merged": "2024-10-24T21:54:53Z",
+        "commit": "e8b91cd38aadafdf733558bbcea4810fa65bb849"
+      },
+      {
+        "pr": 5623,
+        "title": "drop support for Python 3.8",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/config.py",
+          "src/flask/helpers.py",
+          "src/flask/sansio/scaffold.py",
+          "src/flask/typing.py"
+        ],
+        "merged": "2024-10-31T19:32:11Z",
+        "commit": "99ce7ed0e40686ec2583f90bd1cca37a207b4ea7"
+      },
+      {
+        "pr": 5626,
+        "title": "add config and docs for limits",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/wrappers.py"
+        ],
+        "merged": "2024-11-01T20:21:36Z",
+        "commit": "6f2014d353d514e404c1f40e8f0a24e2bf62b941"
+      },
+      {
+        "pr": 5630,
+        "title": "update env file precedence",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2024-11-07T19:56:27Z",
+        "commit": "7522c4bcdb10449dc919e0ffbdebb92fe66822b5"
+      },
+      {
+        "pr": 5632,
+        "title": "enable secret key rotation",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/sessions.py"
+        ],
+        "merged": "2024-11-08T16:16:04Z",
+        "commit": "a20bcff8dc4e263312cfd74c11e432bfe8c194c1"
+      },
+      {
+        "pr": 5634,
+        "title": "setting `SERVER_NAME` does not restrict routing for both `subdomain_matching` and `host_matching`",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2024-11-12T18:13:39Z",
+        "commit": "10bdf61a0f751f3cb000f8f8ac5ac5b4bb535677"
+      },
+      {
+        "pr": 5637,
+        "title": "configure and check `request.trusted_hosts`",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2024-11-13T05:03:23Z",
+        "commit": "7b21d43d4c763b874bc86d4c2d69a48ee492dc22"
+      },
+      {
+        "pr": 5638,
+        "title": "use generic bases for session",
+        "paths": [
+          "src/flask/sessions.py"
+        ],
+        "merged": "2024-11-13T16:27:13Z",
+        "commit": "2eab96a32a92ceb4b6947102626f896816a0291d"
+      },
+      {
+        "pr": 5647,
+        "title": "fix type hint for `cli_runner.invoke`",
+        "paths": [
+          "src/flask/testing.py"
+        ],
+        "merged": "2024-11-24T01:52:56Z",
+        "commit": "f2674c5bb4f7a79f836069859a346b81771eeee5"
+      },
+      {
+        "pr": 5648,
+        "title": "remove previously deprecated code",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2024-11-23T23:59:30Z",
+        "commit": "d5b7a05ab2a053c617149cfd4f7e3379bfd279e5"
+      },
+      {
+        "pr": 5649,
+        "title": "update `__version__` deprecation",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2024-11-24T00:06:37Z",
+        "commit": "ea08f155d8d37d515559534bbe0f80ef5185466c"
+      },
+      {
+        "pr": 5659,
+        "title": "Async Iterable Response",
+        "paths": [
+          "src/flask/typing.py"
+        ],
+        "merged": "2025-03-30T20:15:54Z",
+        "commit": "e7851665071cb93b3c70b1e7103f82d1e6d01f5d"
+      },
+      {
+        "pr": 5674,
+        "title": "Handle help arg by itself the same as no args",
+        "paths": [
+          "src/flask/cli.py"
+        ],
+        "merged": "2025-03-29T22:15:04Z",
+        "commit": "5ea0ab8ea21b0c11ee6098e6b052463687af602a"
+      },
+      {
+        "pr": 5700,
+        "title": "better type checking during deprecation",
+        "paths": [
+          "src/flask/__init__.py"
+        ],
+        "merged": "2025-03-29T22:28:27Z",
+        "commit": "315ebc11765ed3b9da8b5271602e89a403376c24"
+      },
+      {
+        "pr": 5727,
+        "title": "use uv",
+        "paths": [
+          "src/flask/app.py"
+        ],
+        "merged": "2025-05-12T01:04:35Z",
+        "commit": "941efd4a36ed0f27e13758874f95e3aa1d3ee163"
+      },
+      {
+        "pr": 5731,
+        "title": "drop end of life python versions",
+        "paths": [
+          "src/flask/cli.py",
+          "src/flask/json/provider.py",
+          "src/flask/sansio/app.py",
+          "src/flask/typing.py"
+        ],
+        "merged": "2025-05-13T15:35:41Z",
+        "commit": "a5f9742398c9429ef84ac8a57b0f3eb418394d9e"
+      },
+      {
+        "pr": 5736,
+        "title": "support call template_filter without parens",
+        "paths": [
+          "src/flask/sansio/app.py",
+          "src/flask/sansio/blueprints.py"
+        ],
+        "merged": "2025-08-19T19:36:01Z",
+        "commit": "ed1c9e953e2d67c0994e32e6c8d878291e36d4f7"
+      },
+      {
+        "pr": 5777,
+        "title": "use IO[bytes] instead of BinaryIO for wider compatibility",
+        "paths": [
+          "src/flask/helpers.py"
+        ],
+        "merged": "2025-08-18T17:26:12Z",
+        "commit": "1dfd7cd5555d9e62a2e198a131c366242e724b35"
+      },
+      {
+        "pr": 5797,
+        "title": "push preserved contexts in correct order",
+        "paths": [
+          "src/flask/testing.py"
+        ],
+        "merged": "2025-08-18T16:56:39Z",
+        "commit": "24824ff666e096c4c07d0b75a889088571afe4a6"
+      },
+      {
+        "pr": 5799,
+        "title": "refactor stream_with_context for async views",
+        "paths": [
+          "src/flask/helpers.py"
+        ],
+        "merged": "2025-08-19T15:23:51Z",
+        "commit": "38b4c1e19b50494cfcdc9332899e09b7fed34979"
+      },
+      {
+        "pr": 5812,
+        "title": "merge app and request context",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/cli.py",
+          "src/flask/ctx.py",
+          "src/flask/debughelpers.py",
+          "src/flask/globals.py",
+          "src/flask/helpers.py",
+          "src/flask/json/__init__.py",
+          "src/flask/sansio/app.py",
+          "src/flask/sansio/scaffold.py",
+          "src/flask/templating.py",
+          "src/flask/testing.py"
+        ],
+        "merged": "2025-09-19T23:45:27Z",
+        "commit": "adf363679da2d9a5ddc564bb2da563c7ca083916"
+      },
+      {
+        "pr": 5818,
+        "title": "pass context through dispatch methods",
+        "paths": [
+          "src/flask/app.py",
+          "src/flask/ctx.py",
+          "src/flask/templating.py"
+        ],
+        "merged": "2025-11-17T16:49:53Z",
+        "commit": "70d04b5a2620705011e65f79ccfd52caa86f5d6a"
+      }
+    ],
+    "questions": [
+      {
+        "issue": 2836,
+        "query": "request points to wrong object in debugger when threading is enabled",
+        "pr": 4666
+      },
+      {
+        "issue": 4715,
+        "query": "remove ability to toggle lazy/eager loading",
+        "pr": 4718
+      },
+      {
+        "issue": 4714,
+        "query": "deprecate `FLASK_ENV`",
+        "pr": 4720
+      },
+      {
+        "issue": 4716,
+        "query": "deprecate most config attributes",
+        "pr": 4722
+      },
+      {
+        "issue": 4732,
+        "query": "Flask 2.2.0 not compatible with flask-mongoengine 1.0.0",
+        "pr": 4735
+      },
+      {
+        "issue": 4740,
+        "query": "Wrong default value for FLASK_ENV",
+        "pr": 4742
+      },
+      {
+        "issue": 4777,
+        "query": "CLI flask run describes that uses --debug to enable debugger and reloader, but flask run does not have the -- debug option",
+        "pr": 4779
+      },
+      {
+        "issue": 4831,
+        "query": "Automatically escape text in .svg files",
+        "pr": 4840
+      },
+      {
+        "issue": 4834,
+        "query": "Nested blueprints are not respected when mounted on subdomains",
+        "pr": 4935
+      },
+      {
+        "issue": 4989,
+        "query": "Add a file mode parameter to flask.Config.from_file()",
+        "pr": 4992
+      },
+      {
+        "issue": 4993,
+        "query": "remove `locked_cached_property`",
+        "pr": 4998
+      },
+      {
+        "issue": 5010,
+        "query": "Require a non-empty name for Blueprints",
+        "pr": 5014
+      },
+      {
+        "issue": 5051,
+        "query": "refactor session cookie domain handling",
+        "pr": 5054
+      },
+      {
+        "issue": 5056,
+        "query": "make blinker a required dependency",
+        "pr": 5058
+      },
+      {
+        "issue": 5004,
+        "query": "Flask routes to return domain/sub-domains information",
+        "pr": 5063
+      },
+      {
+        "issue": 5084,
+        "query": "Cannot import Markup from flask",
+        "pr": 5085
+      },
+      {
+        "issue": 5160,
+        "query": "Switch to importlib breaks scripts with `app.run()`",
+        "pr": 5161
+      },
+      {
+        "issue": 5230,
+        "query": "deprecate `__version__`",
+        "pr": 5242
+      },
+      {
+        "issue": 5258,
+        "query": "TypeError: Flask.url_for() got multiple values for argument 'self'",
+        "pr": 5264
+      },
+      {
+        "issue": 5320,
+        "query": "flask.send_file() with Pylance in strict mode shows reportUnknownMemberType",
+        "pr": 5336
+      },
+      {
+        "issue": 5342,
+        "query": "The double quote is missing in the string",
+        "pr": 5344
+      },
+      {
+        "issue": 5381,
+        "query": "Session data is not untagged properly when using other JSON providers",
+        "pr": 5382
+      },
+      {
+        "issue": 5388,
+        "query": "jinja_loader type bug",
+        "pr": 5389
+      },
+      {
+        "issue": 5472,
+        "query": "Add support for partitioned session cookies",
+        "pr": 5499
+      },
+      {
+        "issue": 5504,
+        "query": "allow setting encoding in open_resource()",
+        "pr": 5526
+      },
+      {
+        "issue": 5625,
+        "query": "extend config for Request form memory settings",
+        "pr": 5626
+      },
+      {
+        "issue": 5628,
+        "query": "dotenv file arg should take precedence over default dotenv files",
+        "pr": 5630
+      },
+      {
+        "issue": 1574,
+        "query": "support for rotating secret keys?",
+        "pr": 5632
+      },
+      {
+        "issue": 5553,
+        "query": "Revisit SERVER_NAME's impact on routing and external URL generation",
+        "pr": 5634
+      },
+      {
+        "issue": 5636,
+        "query": "configure and check `request.trusted_hosts`",
+        "pr": 5637
+      },
+      {
+        "issue": 5322,
+        "query": "ResponseValue Typing issue",
+        "pr": 5659
+      },
+      {
+        "issue": 5729,
+        "query": "The `template_filter` decorator doesn't work if you don't pass an argument",
+        "pr": 5736
+      },
+      {
+        "issue": 5776,
+        "query": "Looser type annotations for send_file() path_or_file argument",
+        "pr": 5777
+      },
+      {
+        "issue": 5639,
+        "query": "merge app and request contexts into a single context",
+        "pr": 5812
+      },
+      {
+        "issue": 5815,
+        "query": "pass context internally instead of using contextvars",
+        "pr": 5818
+      }
+    ]
+  }
+]

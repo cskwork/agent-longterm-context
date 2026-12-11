@@ -2,8 +2,11 @@
 
 Each release links to its evaluation. Public LongMemEval answer runs include the question, reference answer, generated answer and verdict. [LongMemEval results](bench/longmemeval/results/)
 
-## [Unreleased]
+## [0.8.5] — 2026-12-12
 
+- Added a self-contained Node evaluation with frozen public inputs, independent PR/file labels, a BM25 comparator, matched abstention controls, per-case JSON and a checked result fingerprint. Run `npm run eval:portable` from a checkout or `node run.mjs` from the standalone archive.
+- Across 80 real Click and Flask issues, the GitHub-linked fix appeared in the first three results for 70. Full LongMemEval-S evidence coverage was 424/470 at 8k. Two actual readers answered the same held-out code questions twice. The report separates correct PR/file selections, unsupported claims, abstentions and malformed output. [Empirical results](bench/portable/RESULTS.md)
+- Corrected the Node package requirement for built-in SQLite FTS5 and added the official Node 22.16.0 release to the evaluation matrix.
 - `tools/install-harnesses.sh` wires this checkout into Claude Code, Codex, Antigravity CLI (agy), Hermes, Pi and the shared skill links in one idempotent run, with backups and `--dry-run`. Re-run it after `git pull` so the copied Hermes and Pi integrations stay current. agy reads MCP servers from `~/.gemini/config/mcp_config.json`.
 
 ## [0.8.4] — 2026-12-12
