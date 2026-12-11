@@ -29,6 +29,7 @@ const INJECTED_PREFIXES = ['<local-command-caveat>', '<local-command-stdout>', '
 
 /**
  * @typedef {{role: 'user'|'agent'|'tool'|'note', text: string, ts: string}} Turn
+ * @typedef {{kind: 'ask'|'plan'|'reject', subject: string, body: string, source: Turn}} Decision
  */
 
 /** auto-recall --log 가 남기는 사용자 발화 길이 상한(bin/alc.mjs 와 같아야 한다) */
@@ -39,7 +40,7 @@ const CONTINUATION_PREFIX = 'This session is being continued from a previous con
 /** 응답할 것이 없을 때 에이전트가 남기는 자리표시 글 */
 const NO_RESPONSE = /^No response requested\.?$/i;
 /** 도구 거절 때 사용자가 남긴 말 */
-const USER_SAID = /the user said:\s*([\s\S]+)$/i;
+const USER_SAID = /^(?:the user (?:doesn't want to proceed with|rejected) this tool use|tool use rejected by (?:the )?user)\b[\s\S]*?\bthe user said:\s*([\s\S]+)$/i;
 
 /** 선택지 질문 → 에이전트 발화 한 덩어리 @param {any} input */
 function questionText(input) {
@@ -55,6 +56,7 @@ function answerText(answers, fallback) {
   const list = answers && typeof answers === 'object' ? Object.entries(answers).filter(([, a]) => typeof a === 'string' && a.trim()) : [];
   if (list.length === 1) return list[0][1].trim();
   if (list.length > 1) return list.map(([q, a]) => `${q.slice(0, 80)} → ${a.trim()}`).join('\n');
+  if (!/^(?:User has answered your questions|(?:Your |The )?questions? (?:has|have) been answered):\s*\S/i.test(fallback)) return '';
   return fallback.replace(/^.*?have been answered:\s*/s, '').trim();
 }
 
@@ -134,6 +136,7 @@ export function claudeToolState(recs) {
   const toolNames = new Map();
   const plansShown = new Set();
   const askTexts = new Map();
+  const askLabels = new Map();
   const planTexts = new Map();
   for (const r of recs) {
     if (!r || r.isSidechain === true || r.isMeta === true || r.type !== 'assistant') continue;
@@ -142,25 +145,28 @@ export function claudeToolState(recs) {
     for (const b of content) {
       if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
       toolNames.set(b.id, b.name);
-      if (b.name === 'AskUserQuestion' && questionText(b.input)) askTexts.set(b.id, questionText(b.input));
+      if (b.name === 'AskUserQuestion' && questionText(b.input)) {
+        askTexts.set(b.id, questionText(b.input));
+        askLabels.set(b.id, (b.input.questions ?? []).map(q => q?.question ?? q?.title));
+      }
       if (b.name === 'ExitPlanMode' && typeof b.input?.plan === 'string' && b.input.plan.trim()) {
         plansShown.add(b.id);
         planTexts.set(b.id, b.input.plan.trim());
       }
     }
   }
-  return { toolNames, plansShown, askTexts, planTexts };
+  return { toolNames, plansShown, askTexts, askLabels, planTexts };
 }
 
 /**
  * Claude Code 대화 기록 줄들 → 발화. 하위 에이전트(isSidechain)와 메타 줄(isMeta)은 뺀다.
  * @param {any[]} recs @param {{toolNames?: Map<string, string>, plansShown?: Set<string>}} [prior]
- * @returns {{session: string|null, turns: Turn[], firstUser: string|null, decisions: {kind: 'ask'|'plan'|'reject', subject: string, body: string}[]}}
+ * @returns {{session: string|null, turns: Turn[], firstUser: string|null, decisions: Decision[]}}
  */
 export function parseClaude(recs, prior) {
   /** @type {Turn[]} */
   const turns = [];
-  /** @type {{kind: 'ask'|'plan'|'reject', subject: string, body: string}[]} */
+  /** @type {Decision[]} */
   const decisions = [];
   let session = null;
   /** 첫 사용자 글(기계 프롬프트를 걸러 내기 전). 세션 종류를 정한다. @type {string|null} */
@@ -171,6 +177,7 @@ export function parseClaude(recs, prior) {
   const plansShown = new Set(prior?.plansShown ?? []);
   /** tool_use id → 질문/계획 텍스트(자동 상태 포착용) */
   const askTexts = new Map(prior?.askTexts ?? []);
+  const askLabels = new Map(prior?.askLabels ?? []);
   const planTexts = new Map(prior?.planTexts ?? []);
   for (const r of recs) {
     if (!r || r.isSidechain === true || r.isMeta === true) continue;
@@ -197,33 +204,47 @@ export function parseClaude(recs, prior) {
       const t = cleanUserText(raw);
       if (t) turns.push({ role: 'user', text: t, ts });
       // 선택지 질문의 답·계획 승인·도구 거절 때 남긴 말은 도구 결과로 온다
-      if (Array.isArray(content)) for (const b of content) {
-        if (b?.type !== 'tool_result') continue;
+      const toolResults = Array.isArray(content) ? content.filter(b => b?.type === 'tool_result') : [];
+      const asks = toolResults.filter(b => toolNames.get(b.tool_use_id) === 'AskUserQuestion');
+      const plans = toolResults.filter(b => toolNames.get(b.tool_use_id) === 'ExitPlanMode');
+      for (const b of toolResults) {
         const name = toolNames.get(b.tool_use_id);
         const res = textOf(b.content, ['text']);
-        if (name === 'AskUserQuestion') {
-          const a = answerText(r.toolUseResult?.answers, res);
-          if (a) {
-            turns.push({ role: 'user', text: a, ts });
-            const qFirst = Object.keys(r.toolUseResult?.answers ?? {})[0] ?? askTexts.get(b.tool_use_id) ?? '사용자 선택 결정';
-            const subj = String(qFirst).replace(/\s+/g, ' ').trim().slice(0, 180) || '사용자 선택 결정';
-            decisions.push({ kind: 'ask', subject: subj, body: a.slice(0, 3000) });
+        const failed = b.is_error === true || r.toolUseResult?.is_error === true;
+        if (name === 'AskUserQuestion' && !failed) {
+          let answers = r.toolUseResult?.answers;
+          if (answers && asks.length > 1) {
+            // Batch metadata belongs to the message. Assign only a label unique to this call.
+            answers = Object.fromEntries(Object.entries(answers).filter(([label]) => {
+              const owners = asks.filter(result => askLabels.get(result.tool_use_id)?.includes(label));
+              return owners.length === 1 && owners[0] === b;
+            }));
           }
-        } else if (name === 'ExitPlanMode' && /^User has approved/.test(res)) {
+          const a = answerText(answers, res);
+          if (a) {
+            const source = { role: /** @type {const} */ ('user'), text: a, ts };
+            turns.push(source);
+            const qFirst = Object.keys(answers ?? {})[0] ?? askTexts.get(b.tool_use_id) ?? '사용자 선택 결정';
+            const subj = String(qFirst).replace(/\s+/g, ' ').trim().slice(0, 180) || '사용자 선택 결정';
+            decisions.push({ kind: 'ask', subject: subj, body: a.slice(0, 3000), source });
+          }
+        } else if (name === 'ExitPlanMode' && !failed && /^User has approved (?:your|the) plan\b/i.test(res)) {
           // 계획을 파일로 넘겨 도구 입력이 비었으면 결과에 실린 계획 본문을 앞 맥락으로 넣는다
-          const plan = r.toolUseResult?.plan ?? planTexts.get(b.tool_use_id);
+          const plan = planTexts.get(b.tool_use_id) ?? (plans.length === 1 ? r.toolUseResult?.plan : undefined);
           if (!plansShown.has(b.tool_use_id) && typeof plan === 'string' && plan.trim()) turns.push({ role: 'agent', text: plan.trim(), ts });
-          turns.push({ role: 'user', text: '계획 승인', ts });
+          const source = { role: /** @type {const} */ ('user'), text: '계획 승인', ts };
+          turns.push(source);
           if (typeof plan === 'string' && plan.trim()) {
             const firstLine = plan.trim().split('\n')[0].replace(/^#+\s*/, '').slice(0, 180) || '승인된 작업 계획';
-            decisions.push({ kind: 'plan', subject: firstLine, body: plan.trim().slice(0, 3000) });
+            decisions.push({ kind: 'plan', subject: firstLine, body: plan.trim().slice(0, 3000), source });
           }
-        } else {
+        } else if (name && failed) {
           const said = USER_SAID.exec(res)?.[1];
           const u = said ? cleanUserText(said) : '';
           if (u) {
-            turns.push({ role: 'user', text: u, ts });
-            decisions.push({ kind: 'reject', subject: `도구 실행 제한 (${name ?? 'tool'})`, body: u.slice(0, 3000) });
+            const source = { role: /** @type {const} */ ('user'), text: u, ts };
+            turns.push(source);
+            decisions.push({ kind: 'reject', subject: `도구 실행 제한 (${name})`, body: u.slice(0, 3000), source });
           }
         }
       }
@@ -239,6 +260,7 @@ export function parseClaude(recs, prior) {
       if (b.name === 'AskUserQuestion' && questionText(b.input)) {
         const qt = questionText(b.input);
         askTexts.set(b.id, qt);
+        askLabels.set(b.id, (b.input.questions ?? []).map(q => q?.question ?? q?.title));
         turns.push({ role: 'agent', text: qt, ts });
       } else if (b.name === 'ExitPlanMode') {
         // 계획 본문이 입력에 없으면(파일로 넘김) 승인 결과에 실린 본문을 쓴다
@@ -430,14 +452,64 @@ export function extractArtifacts(recs, fmt) {
   return { files: [...files].slice(0, 50), commands: [...commands].slice(0, 30), errors: [...errors].slice(0, 15) };
 }
 
+/** Produce the same event identity during import and subsequent source repair. */
+function transcriptRows(turn, session) {
+  if (typeof turn.ts !== 'string' || Number.isNaN(Date.parse(turn.ts))) return [];
+  const ts = new Date(turn.ts).toISOString();
+  const rows = [];
+  for (let start = 0; start < turn.text.length;) {
+    let end = Math.min(start + LIMITS.text, turn.text.length);
+    if (end < turn.text.length && /[\uD800-\uDBFF]/.test(turn.text[end - 1])) end--;
+    const text = turn.text.slice(start, end);
+    if (text.trim()) rows.push({ role: turn.role, text, ts, ...(session ? { session } : {}) });
+    start = end;
+  }
+  return rows;
+}
+
+function decisionKey(decision, session) {
+  const sha = crypto.createHash('sha1').update(`${decision.subject}\0${decision.body}`).digest('hex');
+  return { key: `transcript:${decision.kind}:${session ?? 'nosess'}:${sha.slice(0, 12)}`, sha };
+}
+
+/** Old cursors may predate source links. Only a unique occurrence can identify an old creation. */
+function captureDecisions(store, all, fresh, session, project) {
+  const entries = new Map();
+  for (const decision of all) {
+    const origin = decisionKey(decision, session);
+    const entry = entries.get(origin.key);
+    if (entry) {
+      if (Date.parse(entry.decision.source.ts) !== Date.parse(decision.source.ts) || entry.decision.source.text !== decision.source.text) entry.unique = false;
+    } else {
+      entries.set(origin.key, { origin, decision, unique: true, fresh: false });
+    }
+  }
+  for (const decision of fresh) {
+    const entry = entries.get(decisionKey(decision, session).key);
+    if (entry && !entry.fresh) {
+      entry.fresh = true;
+      entry.decision = decision;
+    }
+  }
+  const batch = [];
+  for (const entry of entries.values()) {
+    const { kind, subject, body, source } = entry.decision;
+    const rows = transcriptRows(source, session);
+    if (!rows.length) continue;
+    batch.push({ origin: entry.origin, fresh: entry.fresh, unique: entry.unique, rows,
+      kind: kind === 'reject' ? 'constraint' : 'decision', subject, body, project });
+  }
+  return batch.length ? store.captureTranscriptDecisions(batch) : 0;
+}
+
 /**
  * 대화 기록 파일의 새 줄을 뱅크에 넣는다.
  * @param {import('./store.mjs').Store} store
  * 세션 메타(프로젝트·종류·마지막 활동·작업 폴더·수정 파일·명령)도 남긴다. 작업 폴더는 기록 안의 cwd, 없으면 훅이 준 cwd.
- * @param {{home: string, file: string, format?: 'claude'|'codex', sessionId?: string, cwd?: string, autoState?: boolean}} o
- * @returns {{added: number, lines: number, session: string|null, skipped: number}}
+ * @param {{home: string, file: string, format?: 'claude'|'codex', sessionId?: string, cwd?: string, autoState?: boolean, sourcesOnly?: boolean}} o
+ * @returns {{added: number, lines: number, session: string|null, skipped: number, repaired?: number}}
  */
-export function importTranscript(store, { home, file, format, sessionId, cwd, autoState = true }) {
+export function importTranscript(store, { home, file, format, sessionId, cwd, autoState = true, sourcesOnly = false }) {
   if (!fs.existsSync(file)) throw new AlcError('INVALID_INPUT', `대화 기록 파일이 없음: ${file}`);
   const cfile = cursorFile(home, store.bank, file);
   const raw = fs.readFileSync(file, 'utf8');
@@ -458,13 +530,28 @@ export function importTranscript(store, { home, file, format, sessionId, cwd, au
   const fmt = format ?? detectFormat(all.slice(0, 50));
   // 세션 id·Codex 이벤트·Claude 도구 상태(커서 앞쪽)는 파일 전체로 정하고, 넣는 것은 새 줄만
   const whole = fmt === 'codex' ? parseCodex(all.slice(0, 50)) : parseClaude(all);
-  const priorTools = fmt === 'claude' && start > 0 ? claudeToolState(all.slice(0, start)) : undefined;
-  const fresh = fmt === 'codex' ? parseCodex([...all.slice(0, start).filter((r) => r?.type === 'session_meta'), ...all.slice(start)], codexItemUsers(all)) : parseClaude(all.slice(start), priorTools);
+  let fresh = whole;
+  if (!sourcesOnly && fmt === 'codex') {
+    fresh = parseCodex([...all.slice(0, start).filter(r => r?.type === 'session_meta'), ...all.slice(start)], codexItemUsers(all));
+  } else if (!sourcesOnly && start > 0) {
+    fresh = parseClaude(all.slice(start), claudeToolState(all.slice(0, start)));
+  }
   const id = sessionId ?? whole.session ?? fresh.session;
   // auto-recall --log 가 이 세션의 사용자 발화를 훅의 session_id 그대로 이미 남겼으면, 그 세션 이름을 이어 쓰고
   // 이미 남은 사용자 발화는 다시 넣지 않는다(--log 를 쓰던 뱅크에 대화 기록을 넣어도 같은 발화가 두 세션 이름으로 겹치지 않게).
   const logged = id ? store.userTexts(id.slice(0, LIMITS.session)) : null;
-  const session = id ? (logged ? id : `conversation:${id}`).slice(0, LIMITS.session) : null;
+  const rawSession = id ? id.slice(0, LIMITS.session) : null;
+  const transcriptSession = id ? `conversation:${id}`.slice(0, LIMITS.session) : null;
+  const sameCursor = start > 0 && (cursor.session === rawSession || cursor.session === transcriptSession);
+  const session = sameCursor ? cursor.session : logged ? rawSession : transcriptSession;
+  if (sourcesOnly) {
+    let repaired = 0;
+    for (const name of new Set([rawSession, transcriptSession])) {
+      if (name) repaired += captureDecisions(store, whole.decisions ?? [], [], name, null);
+    }
+    return { added: 0, lines: 0, session, skipped: 0, repaired };
+  }
+  const decisionTurns = new Set((fresh.decisions ?? []).map(d => d.source));
   const rows = [];
   let bad = 0;
   let alreadyLogged = 0;
@@ -473,15 +560,11 @@ export function importTranscript(store, { home, file, format, sessionId, cwd, au
       bad++;
       continue;
     }
-    if (logged && t.role === 'user' && (logged.has(t.text.trim()) || logged.has(sanitizeText(t.text).trim()) || logged.has(t.text.slice(0, LOGGED_PROMPT_CHARS).trim()) || logged.has(sanitizeText(t.text.slice(0, LOGGED_PROMPT_CHARS)).trim()))) {
+    if (session === rawSession && logged && t.role === 'user' && !decisionTurns.has(t) && (logged.has(t.text.trim()) || logged.has(sanitizeText(t.text).trim()) || logged.has(t.text.slice(0, LOGGED_PROMPT_CHARS).trim()) || logged.has(sanitizeText(t.text.slice(0, LOGGED_PROMPT_CHARS)).trim()))) {
       alreadyLogged++;
       continue;
     }
-    const ts = new Date(t.ts).toISOString();
-    for (let i = 0; i < t.text.length; i += LIMITS.text) {
-      const chunk = t.text.slice(i, i + LIMITS.text);
-      if (chunk.trim()) rows.push({ role: t.role, text: chunk, ts, ...(session ? { session } : {}) });
-    }
+    rows.push(...transcriptRows(t, session));
   }
   const r = store.importEventsOnce(rows);
   const recCwd = fmt === 'codex' ? all.find((x) => x?.type === 'session_meta')?.payload?.cwd : all.find((x) => typeof x?.cwd === 'string')?.cwd;
@@ -500,27 +583,8 @@ export function importTranscript(store, { home, file, format, sessionId, cwd, au
       try { fs.unlinkSync(mfile); } catch { /* ignore ENOENT */ }
     }
   }
-  // 명시적 사용자 결정(AskUserQuestion 답·ExitPlanMode 승인·도구 거절 지시문)을 확정 상태 항목으로 자동 포착(멱등)
-  if (autoState && fmt === 'claude' && fresh.decisions?.length) {
-    const existingKeys = new Set(store.origins('transcript:').map((o) => o.origin?.key).filter(Boolean));
-    const ops = [];
-    for (const d of fresh.decisions) {
-      const sha = crypto.createHash('sha1').update(`${d.subject}\0${d.body}`).digest('hex');
-      const key = `transcript:${d.kind}:${session ?? 'nosess'}:${sha.slice(0, 12)}`;
-      if (existingKeys.has(key)) continue;
-      existingKeys.add(key);
-      ops.push({
-        op: 'ADD',
-        kind: d.kind === 'reject' ? 'constraint' : 'decision',
-        subject: d.subject,
-        body: d.body,
-        certainty: 'confirmed',
-        ...(project ? { project } : {}),
-        reason: '대화 기록에서 확정된 사용자 결정 자동 포착',
-        origin: { key, sha },
-      });
-    }
-    if (ops.length) store.apply({ ops });
+  if (autoState && fmt === 'claude' && whole.decisions?.length) {
+    captureDecisions(store, whole.decisions, fresh.decisions, session, project);
   }
   writeCursor(cfile, { file: path.resolve(file), bank: store.bank, lines: complete, prefix: prefixHash(complete), session, format: fmt });
   return { added: r.added, lines: complete - start, session, skipped: r.skipped + bad + alreadyLogged };

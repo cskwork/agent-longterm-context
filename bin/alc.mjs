@@ -46,6 +46,7 @@ const HELP = `alc — agent-longterm-context CLI
         [--later-min-weight n] [--later-budget n]: 이후 프롬프트의 기준·예산(--later-budget 0 이면 이후 프롬프트는 다시 검색하지 않음).
         뱅크·예산(8000)·원장(focus)·maxChars(9500)·projectScope(prefer)·injectConfirmed(true)·laterMode(pointers)·firstPromptOnly·reminder·laterMinWeight·laterBudget(8000) 기본값은 <ALC_HOME>/config.json 에서 읽는다(작업 폴더 연결이 있으면 연결된 폴더에서만 동작).
   import-transcript [--file 경로] [--format claude|codex] [--cwd 폴더] [--verbose]
+      --sources-only    기존 결정의 원문 링크만 복구
         대화 기록(JSONL)의 새 줄에서 사람이 쓴 글, 그 앞의 에이전트 최종 답, 대화 압축 요약만 원문으로 넣는다(도구 실행·중간 발화는 넣지 않음). --file 이 없으면 표준입력의 훅 JSON(transcript_path, cwd, session_id)을 읽는다(Stop 훅).
         사용자 발화도 여기서 들어가므로 auto-recall 의 --log 와 같이 쓰지 말 것(세션 이름이 달라 두 번 남는다).
   migrate <claude-memory|hindsight|transcripts|all> [--apply] [--include-automated]
@@ -85,7 +86,7 @@ const SPECS = {
   history: { budget: { type: 'string' } },
   read: { around: { type: 'string' }, budget: { type: 'string' } },
   'auto-recall': { prompt: { type: 'string' }, log: { type: 'boolean' }, budget: { type: 'string' }, limit: { type: 'string' }, ledger: { type: 'string' }, 'exclude-roles': { type: 'string' }, 'hook-json': { type: 'boolean' }, 'min-weight': { type: 'string' }, session: { type: 'string' }, cwd: { type: 'string' }, 'project-scope': { type: 'string' }, 'later-mode': { type: 'string' }, 'first-prompt-only': { type: 'boolean' }, 'every-prompt': { type: 'boolean' }, 'no-reminder': { type: 'boolean' }, 'later-min-weight': { type: 'string' }, 'later-budget': { type: 'string' }, 'max-chars': { type: 'string' } },
-  'import-transcript': { file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
+  'import-transcript': { 'sources-only': { type: 'boolean' }, file: { type: 'string' }, format: { type: 'string' }, cwd: { type: 'string' }, verbose: { type: 'boolean' } },
   probe: { id: { type: 'string' }, question: { type: 'string' }, note: { type: 'string' }, item: { type: 'string', multiple: true }, event: { type: 'string', multiple: true } },
   migrate: { apply: { type: 'boolean' }, 'include-automated': { type: 'boolean' }, map: { type: 'string', multiple: true }, 'hindsight-url': { type: 'string' }, 'hindsight-file': { type: 'string' }, 'claude-dir': { type: 'string' }, 'codex-dir': { type: 'string' } },
   diff: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, budget: { type: 'string' } },
@@ -459,7 +460,16 @@ async function importTranscriptCmd(args) {
   try {
     const bank = await hookBank(v, ctx.config, cwd);
     if (bank === null) return 0;
-    const r = importTranscript(ctx.store(bank), { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId, cwd });
+    if (v['sources-only']) {
+      const { bankFile } = await import('../src/paths.mjs');
+      if (!fs.existsSync(bankFile(ctx.home, bank))) throw new AlcError('NOT_FOUND', `출처를 복구할 뱅크가 없음: ${bank}`);
+    }
+    const r = importTranscript(ctx.store(bank), { home: ctx.home, file, format: /** @type {any} */ (v.format), sessionId, cwd, sourcesOnly: v['sources-only'] });
+    if (v['sources-only']) {
+      const repaired = r.repaired ?? 0;
+      process.stdout.write(v.json || v.verbose ? `${JSON.stringify({bank, repaired})}\n` : `연결한 기존 결정 ${repaired}건\n`);
+      return 0;
+    }
     const cpu = process.cpuUsage(c0);
     telemetry(ctx, 'import', { bank, file, ...r, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
     if (v.verbose) process.stdout.write(`${JSON.stringify({ bank, ...r })}\n`);

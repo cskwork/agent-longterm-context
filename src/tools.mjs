@@ -436,13 +436,13 @@ export const TOOLS = [
     title: '상태 연산 적용',
     readOnly: false,
     description:
-      '대화에서 결정·제약·정정·선호·목표·미해결 질문이 생기면 부른다. 상태 연산(ADD/UPDATE/CONFIRM/REJECT/LINK/BRANCH/MERGE) 여러 개를 한 트랜잭션으로 적용하며, 하나라도 실패하면 아무것도 반영되지 않는다. 사용자가 직접 말한 것은 certainty=confirmed, 에이전트가 짐작한 것은 inferred. event 를 주면 근거 발언을 원문으로 함께 남기고 출처로 연결한다. 같은 호출 안에서 ADD 에 ref 를 붙이면 뒤 연산에서 "$ref" 로 가리킬 수 있다.',
+      '대화에서 결정·제약·정정·선호·목표·미해결 질문이 생기면 부른다. 상태 연산(ADD/UPDATE/CONFIRM/REJECT/LINK/BRANCH/MERGE) 여러 개를 한 트랜잭션으로 적용하며, 하나라도 실패하면 아무것도 반영되지 않는다. 사용자가 직접 말한 것은 certainty=confirmed, 에이전트가 짐작한 것은 inferred. 이미 저장된 사용자 발화에 근거하면 해당 연산의 events 에 그 ev# 번호를 넣는다. 아직 기록되지 않은 새 발언은 event 에 그대로 인용하고 해석은 reason 에 쓴다. 같은 호출 안에서 ADD 에 ref 를 붙이면 뒤 연산에서 "$ref" 로 가리킬 수 있다.',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['ops'],
       properties: {
         bank,
         ops: { type: 'array', minItems: 1, maxItems: 50, items: { oneOf: opSchemas } },
-        event: { ...eventInput, description: '근거가 된 발언(원문). 같은 트랜잭션에 기록되고, events 를 따로 주지 않은 연산의 출처가 된다.' },
+        event: { ...eventInput, description: '새로 받은 발언의 원문. 같은 트랜잭션에 기록된다. 이미 존재하는 발언은 그 원문 번호를 ops[].events 에 쓴다.' },
       },
     },
     run(a, ctx) {

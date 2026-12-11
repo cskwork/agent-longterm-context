@@ -1,5 +1,6 @@
 // 대화 기록 가져오기(import-transcript), 작업 폴더 → 뱅크 연결, 코딩용 회상 튜닝
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -416,3 +417,66 @@ test('recall until: 세션을 펼칠 때도 기준 시각 뒤 발화는 싣지 �
   assert.doesNotMatch(renderRecall(r, 'raw', 4000, store), /600초/);
 });
 
+
+test('a captured choice cites its exact user turn even when an earlier hook logged the same words', t => {
+  const home = tmpHome(t);
+  const store = Store.open({ home, bank: 'source-test' });
+  t.after(() => store.close());
+  const session = 'formatting';
+  const ask = { type: 'tool_use', name: 'AskUserQuestion', id: 'pick', input: { questions: [{ question: 'Indent?' }] } };
+  const at = '2026-12-01T08:02:00.000Z';
+  store.importEvents([{ role: 'user', session, ts: '2026-12-01T08:00:00.000Z', text: 'Tabs' }]);
+  const file = path.join(home, 'formatting.jsonl');
+  const call = { type: 'assistant', sessionId: session, timestamp: '2026-12-01T08:01:00Z', message: { content: [ask] } };
+  fs.writeFileSync(file, JSON.stringify(call) + '\n');
+  importTranscript(store, { home, file });
+  const reply = { type: 'user', sessionId: session, timestamp: at, toolUseResult: { answers: { 'Indent?': 'Tabs' } },
+    message: { content: [{ type: 'tool_result', tool_use_id: 'pick', content: 'Choice received' }] } };
+  fs.appendFileSync(file, JSON.stringify(reply) + '\n');
+  importTranscript(store, { home, file });
+  importTranscript(store, { home, file });
+  const [item] = store.state().items;
+  assert.deepEqual(store.history(item.id).events.map(e => [e.session, e.ts, e.role, e.text]), [[session, at, 'user', 'Tabs']]);
+});
+
+test('source repair leaves an ambiguous historical origin uncited and preserves its cursor', t => {
+  const home = tmpHome(t);
+  const store = Store.open({ home, bank: 'legacy' });
+  t.after(() => store.close());
+  const file = path.join(home, 'decisions.jsonl');
+  const sessionId = 'workflow';
+  const subject = 'Which parser?';
+  const body = 'stable';
+  const stamp = i => `2026-12-01T08:0${i}:00.000Z`;
+  const transcript = [];
+  for (const i of [0, 2]) {
+    transcript.push({ type:'assistant', sessionId, timestamp:stamp(i), message:{content:[{
+      type:'tool_use', id:'q'+i, name:'AskUserQuestion', input:{questions:[{question:subject}]}
+    }] } }, { type:'user', sessionId, timestamp:stamp(i+1), toolUseResult:{answers:{[subject]:body}},
+      message:{content:[{type:'tool_result', tool_use_id:'q'+i, content:'Received'}]} });
+  }
+  fs.writeFileSync(file, transcript.map(r => JSON.stringify(r)).join('\n')+'\n');
+  importTranscript(store, {home, file, autoState:false});
+  const sha = createHash('sha1').update(subject+'\0'+body).digest('hex');
+  const {results} = store.apply({ops:[{op:'ADD',kind:'decision',certainty:'confirmed',subject,body,
+    reason:'대화 기록에서 확정된 사용자 결정 자동 포착',origin:{key:'transcript:ask:conversation:'+sessionId+':'+sha.slice(0,12),sha}}]});
+  const cursor = path.join(home, 'cursors', fs.readdirSync(path.join(home,'cursors'))[0]);
+  const prior = fs.readFileSync(cursor, 'utf8');
+  const r = importTranscript(store, {home,file,sourcesOnly:true});
+  assert.equal(r.repaired,0);
+  assert.deepEqual(store.history(results[0].item).events,[]);
+  assert.equal(fs.readFileSync(cursor,'utf8'),prior);
+});
+
+test('batched question tools bind each structured answer to its own question; ordinary output stays data', () => {
+  const questions=['Which cache?','Which queue?'];
+  const sessionId='batch';
+  const call={type:'assistant',sessionId,timestamp:'2026-12-01T09:00:00Z',message:{content:questions.map((question,i)=>({
+    type:'tool_use',id:'ask'+i,name:'AskUserQuestion',input:{questions:[{question}]}
+  }))}};
+  const reply={type:'user',sessionId,timestamp:'2026-12-01T09:01:00Z',
+    toolUseResult:{answers:{'Which cache?':'disk','Which queue?':'fifo'}},
+    message:{content:questions.map((q,i)=>({type:'tool_result',tool_use_id:'ask'+i,content:'Choice received'}))}};
+  assert.deepEqual(parseClaude([call,reply]).decisions.map(d=>[d.subject,d.source.text]),
+    [['Which cache?','disk'],['Which queue?','fifo']]);
+});

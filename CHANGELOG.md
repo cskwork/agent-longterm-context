@@ -2,6 +2,11 @@
 
 Each release links to its evaluation. Public LongMemEval answer runs include the question, reference answer, generated answer and verdict. [LongMemEval results](bench/longmemeval/results/)
 
+## [0.8.4] — 2026-12-12
+
+- Captured Claude Code selections, approvals and rejection feedback now cite the original user event. Existing decisions with a unique matching original can recover missing evidence during import or with `import-transcript --sources-only`.
+- On a paired replay of 25 choices from 13 real sessions, correct source readback rose from 0/25 to 25/25. On a same-title coding task a live agent recovered the correct command and date in 12/12 cases, up from 0/12, in each of two runs. The distinct-name task remained at ceiling. [Evaluation](bench/decision-sources/README.md)
+
 ## [0.8.3] — 2026-12-12
 
 - Reading a stored event by ID now preserves newlines, tabs, repeated spaces and boundaries. Formatting-sensitive text appears in a fenced block. Truncation notices appear outside it.

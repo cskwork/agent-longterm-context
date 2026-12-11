@@ -1,10 +1,10 @@
 # 구조·원리·실험 개요 PDF
 
-[alc-overview.pdf](alc-overview.pdf) 는 이 저장소의 구조와 원리를 다이어그램으로 설명하고, 지금까지 한 실험과 비교표를 모은 문서다(한국어, A4 24쪽). 원본은 [alc-overview.html](alc-overview.html) 이고 PDF 는 그 출력이다.
+[alc-overview.pdf](alc-overview.pdf) 는 이 저장소의 구조와 원리를 다이어그램으로 설명하고, 지금까지 한 실험과 비교표를 모은 문서다(한국어, A4 25쪽). 원본은 [alc-overview.html](alc-overview.html) 이고 PDF 는 그 출력이다.
 
 - 1–9장: 구성 요소, 쓰기·읽기 경로, 원장, 세션 인지 회상, 상태 층, 예산·probe, 한계
 - 10장: 버전 타임라인. 원조 ALC(≤ `cd27c0b`)와 그 뒤 추가분(`포크 추가`, `upstream 추가`)을 나눠 강조
-- 11장: 전체 실험 기록 E1–E25. 넣지 않은 실험 포함
+- 11장: 전체 실험 기록 E1–E26. 넣지 않은 실험 포함
 - 12장: 비교표 (ALC 대 Hindsight, 자동 회상 방식, 원장 종류, 접근별)
 
 ## 언제 갱신하나

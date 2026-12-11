@@ -654,6 +654,54 @@ export class Store {
       .map((r) => ({ item: Number(r.item), status: String(r.status), origin: r.origin ? JSON.parse(String(r.origin)) : null, reason: r.reason === null ? null : String(r.reason), touched: Boolean(r.touched) }));
   }
 
+  /**
+   * Attach a human tool response to its creating operation. Lookup, origin deduplication,
+   * and insertion share a write transaction so concurrent Stop hooks see the same state.
+   * @returns {number} existing decisions whose original operation gained its source
+   */
+  captureTranscriptDecisions(entries) {
+    return this.tx(() => {
+      const reason = '대화 기록에서 확정된 사용자 결정 자동 포착';
+      const old = this.db.prepare(`SELECT o.id, o.reason, i.subject, i.body, o.detail,
+          EXISTS (SELECT 1 FROM op_sources s WHERE s.op_id=o.id) AS cited
+        FROM ops o JOIN items i ON i.created_op=o.id
+        WHERE o.op='ADD' AND json_extract(o.detail, '$.origin.key') IN
+          (SELECT value FROM json_each(?))`).all(JSON.stringify(entries.map(e => e.origin.key)));
+      let repaired = 0;
+      const previous = new Map();
+      for (const op of old) {
+        const { origin } = JSON.parse(String(op.detail));
+        previous.set(origin.key, previous.has(origin.key) ? null : { ...op, sha: origin.sha });
+      }
+      const lookup = this.db.prepare(`SELECT id FROM events WHERE session IS ? AND ts=? AND role='user'
+        AND text IN (?, ?) LIMIT 2`);
+      const link = this.db.prepare('INSERT INTO op_sources (op_id, event_id) VALUES (?, ?)');
+      const ctx = { batch: randomUUID(), ts: this.now(), ev: null, refs: new Map() };
+      for (const { origin, kind, subject, body, project, rows, fresh, unique } of entries) {
+        const op = previous.get(origin.key);
+        if (op === null || op?.cited || (!op && !fresh)) continue;
+        if (op && (!unique || !rows[0].session || op.reason !== reason || op.sha !== origin.sha || op.subject !== subject || op.body !== body)) continue;
+        const events = [];
+        // Without a session the file can still produce a decision, but cannot identify a transcript source across files.
+        const identifiable = rows[0].session ? rows : [];
+        for (const row of identifiable) {
+          const matches = lookup.all(row.session ?? null, row.ts, row.text, sanitizeText(row.text));
+          if (matches.length !== 1) break;
+          events.push(Number(matches[0].id));
+        }
+        if (events.length !== identifiable.length || new Set(events).size !== events.length) continue;
+        if (op) {
+          for (const id of events) link.run(op.id, id);
+          repaired++;
+        } else {
+          this.#opAdd({ kind, subject, body, certainty: 'confirmed', project: project ?? undefined,
+            reason, origin, events }, ctx);
+        }
+      }
+      return repaired;
+    });
+  }
+
   // ───────────────────────── 상태 연산 ─────────────────────────
 
   /**
