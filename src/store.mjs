@@ -21,6 +21,7 @@ import path from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
+import { normalizeProjectKey } from './project.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
 import { chunkText, passageHash } from './passages.mjs';
@@ -358,6 +359,13 @@ export class Store {
           ins.run(a.session, expandIndexText(parse(a.files).join(' ')), expandIndexText(parse(a.commands).join(' ')), expandIndexText(parse(a.errors).join(' ')));
         }
       }
+      // 0.8.2 전에는 도구·CLI 로 받은 project 를 그대로 저장했다. 훅이 찾는 표기(normalizeProjectKey)로 맞춘다(바뀐 값만 고침)
+      for (const table of ['item_meta', 'session_meta']) {
+        for (const r of /** @type {{project: string|null}[]} */ (this.db.prepare(`SELECT DISTINCT project FROM ${table} WHERE project IS NOT NULL`).all())) {
+          const norm = normalizeProjectKey(r.project);
+          if (norm !== r.project) this.db.prepare(`UPDATE ${table} SET project = ? WHERE project = ?`).run(norm, r.project);
+        }
+      }
       // 기존 뱅크에 상태 항목이 이미 있으면 items_words·items_ko 색인을 채운다
       const missing = /** @type {any[]} */ (this.db.prepare('SELECT id, subject, body FROM items WHERE id NOT IN (SELECT rowid FROM items_words)').all());
       for (const it of missing) {
@@ -524,6 +532,7 @@ export class Store {
    * @param {{session: string, project: string, kind: 'main'|'worker'|'automation', lastTs: string, cwd?: string|null, files?: string[], commands?: string[], errors?: string[]}} o
    */
   noteSession({ session, project, kind, lastTs, cwd = null, files = [], commands = [], errors = [] }) {
+    project = normalizeProjectKey(project);
     const normCwd = cwd ? path.resolve(cwd).replace(/\\/g, '/').replace(/\/+$/, '') : null;
     const prev = /** @type {any} */ (this.db.prepare('SELECT cwd, files, commands, errors FROM session_meta WHERE session = ?').get(session));
     const parseArr = (raw) => {
@@ -555,6 +564,7 @@ export class Store {
    * @returns {{text: string, ids: number[], session: string} | null}
    */
   continuation({ project, cwd = null, exclude = [], budget = 1400 }) {
+    project = normalizeProjectKey(project);
     const rows = /** @type {{session: string, last_ts: string, cwd: string|null, files: string|null, commands: string|null, errors: string|null}[]} */ (this.db
       .prepare("SELECT session, last_ts, cwd, files, commands, errors FROM session_meta WHERE project = ? AND kind = 'main' ORDER BY last_ts DESC LIMIT ?")
       .all(project, exclude.length + 6)).filter((r) => !exclude.includes(r.session));
@@ -851,6 +861,7 @@ export class Store {
   }
 
   #insertItem({ kind, subject, body, certainty, branch, prevId, ts, project = null }) {
+    project = normalizeProjectKey(project);
     const id = Number(
       this.db
         .prepare("INSERT INTO items (kind, subject, body, certainty, status, branch, prev_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)")
@@ -1054,6 +1065,7 @@ export class Store {
    * @param {{branch?: string, at?: string, project?: string|null}} [o]
    */
   state({ branch = MAIN, at, project = null } = {}) {
+    project = normalizeProjectKey(project);
     const when = at === undefined ? undefined : isoTime('at', at);
     const br = this.#branchRow(branch);
     if (when === undefined && br.status !== 'open') throw new AlcError('CONFLICT', `분기 ${branch} 는 ${br.status} 상태. 과거를 보려면 at 을 줄 것`);
@@ -1350,6 +1362,7 @@ export class Store {
    * @param {{query: string, queries?: string[], skipSessions?: string[], since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}, passages?: boolean}} o
    */
   recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false, project = null, projectScope = 'prefer', aliases = true, customAliases }) {
+    project = normalizeProjectKey(project);
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
     // 앞쪽 MAX_SEARCH_TERMS 개만 쓴다.
@@ -1573,6 +1586,7 @@ export class Store {
    * @param {{query: string, since?: string, until?: string, limit?: number}} o
    */
   searchPassages({ query, since, until, limit = 20, skipSessions = new Set(), project = null, projectOnly = false }) {
+    project = normalizeProjectKey(project);
     const terms = passageTerms(query).slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
@@ -1710,6 +1724,7 @@ export class Store {
    * @param {{query: string, since?: string, until?: string, limit?: number, excludeRoles?: string[]}} o
    */
   search({ query, since, until, limit = 20, excludeRoles = [], skipSessions = new Set(), project = null, projectOnly = false }) {
+    project = normalizeProjectKey(project);
     for (const r of excludeRoles) if (!ROLES.includes(r) || r === 'user') throw new AlcError('INVALID_INPUT', `excludeRoles 에는 ${ROLES.filter((x) => x !== 'user').join('|')} 만 쓸 수 있음: ${r}`);
     const skip = new Set(excludeRoles);
     /** @type {Set<string>} */

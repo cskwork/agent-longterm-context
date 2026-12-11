@@ -505,3 +505,25 @@ test('later hook can retrieve a state item omitted by the previous output budget
   const i = names.findIndex((name, index) => !visible.includes(`item#${index + 1}`));
   assert.match(ask(names[i], 1500), new RegExp(`palette ${names[i]}`));
 });
+
+test('project 표기 통일: 역슬래시·끝 슬래시·Windows 대소문자가 달라도 같은 프로젝트, 0.8.2 이전에 저장된 표기도 다시 열 때 맞춘다', (t) => {
+  const home = tmpHome(t);
+  const win = process.platform === 'win32';
+  const stored = win ? 'C:\\Work\\Repo-A\\' : '/work/repo-a/';
+  const asked = win ? 'c:/work/repo-a' : '/work/repo-a';
+  const store = Store.open({ home, bank: 'b-key', now: () => '2026-12-12T00:00:00.000Z' });
+  store.apply({ ops: [{ op: 'ADD', kind: 'constraint', subject: '키 표기 규칙', body: 'KEY_SPELLING_RULE', certainty: 'confirmed', project: stored }] });
+  assert.ok(store.state({ project: asked }).items.some((it) => it.body === 'KEY_SPELLING_RULE'), '저장 표기와 조회 표기가 달라도 찾는다');
+  store.noteSession({ session: 's-key', project: stored, kind: 'main', lastTs: '2026-12-12T00:00:00Z' });
+  store.importEvents([{ ts: '2026-12-12T00:00:00Z', role: 'user', session: 's-key', text: 'KEY_SESSION_TEXT 작업' }]);
+  assert.ok(store.continuation({ project: asked })?.text.includes('KEY_SESSION_TEXT'), '이어하기도 같은 프로젝트로 찾는다');
+
+  // 0.8.2 이전 뱅크: 받은 표기 그대로 남은 행을 흉내 내고, 다시 열 때 맞춰지는지 본다
+  store.db.prepare('UPDATE item_meta SET project = ?').run(stored);
+  store.db.prepare('UPDATE session_meta SET project = ?').run(stored);
+  store.close();
+  const reopened = Store.open({ home, bank: 'b-key' });
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.db.prepare('SELECT DISTINCT project FROM item_meta').all().map((r) => r.project), [asked]);
+  assert.deepEqual(reopened.db.prepare('SELECT DISTINCT project FROM session_meta').all().map((r) => r.project), [asked]);
+});

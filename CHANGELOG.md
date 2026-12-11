@@ -2,6 +2,10 @@
 
 Each release links to its evaluation. Public LongMemEval answer runs include the question, reference answer, generated answer and verdict. [LongMemEval results](bench/longmemeval/results/)
 
+## [0.8.2] — 2026-12-12
+
+- Windows: a `project` given to `context_apply`, `context_state`, `context_recall` or the CLI is now stored and matched in the same form the hooks use (`/` separators, no trailing `/`, lowercase on Windows). Before, an item stamped `C:\Users\me\repo` never matched the hook's `c:/users/me/repo`, so project-scoped confirmed constraints, continuation and project-preferred recall silently dropped it. Banks written by earlier versions are corrected when opened. Windows `npm test`: 3 failures → 0 (168 pass, 4 skipped). macOS and Linux keys are unchanged except backslashes and trailing slashes.
+
 ## [0.8.1] — 2026-12-12
 
 - State recall now weighs distinctive terms and title matches when ordering eligible items. Code agents can find the decision for a named repository even when several longer notes share the release vocabulary.
