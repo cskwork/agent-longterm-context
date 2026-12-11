@@ -1,6 +1,6 @@
 # Portable memory evaluation
 
-Run the published evaluation with Node 22.13 or newer. Extract the standalone release archive, change into its directory, and run the following command. The archive includes both memory engines, fixtures, scorer, licenses and frozen reader outputs. It works offline.
+Run the published evaluation with an official Node 22 LTS build from 22.16 onward or Node 24 LTS. Both memory engines and the BM25 comparison use built-in SQLite FTS5. Extract the standalone release archive, change into its directory, and run the following command. The archive includes both engines, fixtures, scorer, licenses and frozen reader outputs. It works offline.
 
 ```sh
 node run.mjs --out report.json
@@ -14,6 +14,8 @@ node bench/portable/run.mjs --baseline ../v0.8.3 --candidate . --seed 91007 --ou
 ```
 
 The report records input hashes, the evaluator and implementation source hashes, Node/SQLite/OS, row-level expected and observed results, paired gains and losses, and elapsed time. The semantic fingerprint covers scored observations and arm identities. Time, processor and operating-system labels are recorded separately. Use `--expect <fingerprint>` to make a changed result exit unsuccessfully.
+
+CI compares the results from each platform to the reviewed fingerprint in [reference.sha256](reference.sha256). When changing an engine or the evaluation, review the per-question differences before updating that reference.
 
 ## Use another reader
 
@@ -45,3 +47,5 @@ node bench/portable/run.mjs --baseline ../v0.8.3 --full-data /path/to/longmemeva
 ```
 
 [Protocol and limitations](PROTOCOL.md) · [Data provenance and licenses](sources/NOTICE.md)
+
+[Measured results](RESULTS.md) · [Download the standalone kit](https://github.com/cskwork/agent-longterm-context/releases/download/v0.8.5/portable-eval-v0.8.5.zip)

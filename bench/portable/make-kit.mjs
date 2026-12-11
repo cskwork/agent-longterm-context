@@ -37,7 +37,7 @@ try {
   );
   fs.cpSync(here, path.join(candidate, 'portable'), { recursive: true });
   fs.copyFileSync(path.join(here, 'bundle-main.mjs'), path.join(tmp, 'run.mjs'));
-  fs.copyFileSync(path.join(here, 'README.md'), path.join(tmp, 'README.md'));
+  fs.copyFileSync(path.join(here, 'STANDALONE.md'), path.join(tmp, 'README.md'));
   fs.copyFileSync(opt.reference, path.join(tmp, 'reference.json'));
   const files = {};
   function record(dir) {

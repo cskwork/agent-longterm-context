@@ -4,7 +4,7 @@
 
 ## 0. 전제
 
-- Node.js **22.13 이상** (`node:sqlite` 를 플래그 없이 쓰는 버전). 외부 npm 패키지는 없다. `npm install` 이 필요 없다.
+- SQLite FTS5를 내장한 Node.js가 필요하다. 공식 Node 22 LTS는 **22.16 이상**, 또는 Node 24 LTS를 쓴다. 외부 npm 의존성은 없다.
 - 저장 위치: 환경 변수 `ALC_HOME`(절대 경로). 없으면 `~/.agent-longterm-context`. 그 아래 `banks/<뱅크>.db`.
 - 뱅크 = 사용자·프로젝트 단위 격리 단위. 이름은 소문자 영문·숫자로 시작, 소문자 영문·숫자·`.` `_` `-`, 64자 이하.
 

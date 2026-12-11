@@ -6,7 +6,7 @@
   "license": "MIT",
   "author": "kimseungdae",
   "engines": {
-    "node": ">=22.13.0"
+    "node": "^22.16.0 || >=24.0.0"
   },
   "bin": {
     "alc": "bin/alc.mjs"

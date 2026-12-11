@@ -4,7 +4,16 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+
+const capabilities = new DatabaseSync(':memory:');
+try {
+  if (!capabilities.prepare("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'").get())
+    throw new Error('This evaluation requires SQLite FTS5. Use an official Node 22.16+ LTS or 24 LTS build.');
+} finally {
+  capabilities.close();
+}
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const lock = JSON.parse(fs.readFileSync(path.join(root, 'kit.json'), 'utf8'));

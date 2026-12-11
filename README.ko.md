@@ -8,6 +8,8 @@
 
 Node 22 내장 `node:sqlite` 위에서 MCP 서버(stdio)나 CLI 로 돈다. 원문은 덧붙이기만 하는 방식으로 보존하고 어휘로 검색한다. 그 위에 "현재 이해 상태"를 두고 명시적인 원자 연산(`ADD / UPDATE / CONFIRM / REJECT / LINK / BRANCH / MERGE`)으로 갱신하며, 사용자가 확정한 지시와 에이전트가 추론한 것을 따로 둔다.
 
+> **0.8.5 변경 사항.** Node만으로 공개 평가를 재현할 수 있습니다. 실제 개발 이슈 80건, LongMemEval-S, 결정 출처, 두 모델의 답을 문항별로 확인합니다. [실측 결과](bench/portable/RESULTS.md) · [오프라인 평가 묶음](https://github.com/cskwork/agent-longterm-context/releases/download/v0.8.5/portable-eval-v0.8.5.zip)
+
 > **0.8.4 변경 사항.** 대화에서 자동 저장한 결정에 실제 사용자 발화의 원문 ID를 연결합니다. 같은 제목의 결정에서 에이전트가 올바른 점검 명령과 승인 날짜를 복원한 결과는 0/12에서 12/12로 올랐습니다. [평가 결과](bench/decision-sources/README.md)
 
 > **0.8.3 변경 사항.** ID로 원문을 다시 읽으면 들여쓰기·탭·연속 공백을 보존합니다. 모델이 복원한 파일이 기대대로 동작한 경우는 12개 중 3개에서 11개로 늘었습니다. 첫 검색부터 질문과 관련 검색어를 함께 보냅니다. 후속 요청에서는 파일명·식별자가 맞는 항목을 우선해 본문을 최대 3개 표시합니다. [비교 평가](bench/coding-values/README.md)
@@ -121,7 +123,7 @@ M 세트는 문항당 약 150만 토큰으로, 여기서 쓴 모델의 컨텍스
 
 ## 빠른 설치
 
-필요한 것: **Node.js 22.13 이상**. 외부 npm 패키지 없음(`npm install` 불필요).
+SQLite FTS5를 내장한 Node.js가 필요합니다. 공식 **Node 22 LTS는 22.16 이상**, 또는 **Node 24 LTS**를 사용하세요. 외부 npm 의존성은 없습니다.
 
 ### 에이전트에게 맡길 때
 

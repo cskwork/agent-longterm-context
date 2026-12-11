@@ -8,6 +8,8 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
+> **New in 0.8.5.** Reproduce the public evaluation offline with Node. It covers 80 real engineering issues, LongMemEval-S, decision provenance and frozen answers from two readers. [Results](bench/portable/RESULTS.md) · [Download the evaluation kit](https://github.com/cskwork/agent-longterm-context/releases/download/v0.8.5/portable-eval-v0.8.5.zip)
+
 > **New in 0.8.4.** Captured decisions cite their original user turn. A live agent recovered the correct smoke command and date for 12/12 same-title decisions, up from 0/12. [Evaluation](bench/decision-sources/README.md)
 
 > **New in 0.8.3.** Reading a stored event by ID preserves the indentation, tabs and spaces needed to reuse code. A model restored files with the expected behavior in 11 of 12 tasks, up from 3. First recall now asks for alternative search terms alongside the question. Later prompts show up to three matching state records, giving priority to directly named files and symbols. [Paired evaluation](bench/coding-values/README.md)
@@ -121,7 +123,7 @@ How to reproduce, the judge prompts, and every answer of every run: [bench/longm
 
 ## Quick install
 
-Requires **Node.js 22.13+**. No npm packages (`npm install` is not needed).
+Requires Node.js with built-in SQLite FTS5. Use an official **Node 22 LTS build from 22.16 onward** or **Node 24 LTS**. The package has no external npm dependencies.
 
 ### Let your agent do it
 

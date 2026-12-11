@@ -19,8 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {os: ubuntu-24.04, node: '22.16.0'}
           - {os: ubuntu-24.04, node: '22.22.3'}
-          - {os: macos-15, node: '22.22.3'}
+          - {os: macos-26, node: '22.22.3'}
           - {os: windows-2025, node: '22.22.3'}
           - {os: ubuntu-24.04, node: '24.11.1'}
     steps:
@@ -32,7 +33,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Evaluate the checkout
-        run: node candidate/bench/portable/run.mjs --candidate candidate --baseline baseline --out checkout.json
+        shell: bash
+        run: |
+          expected=$(tr -d '[:space:]' < candidate/bench/portable/reference.sha256)
+          node candidate/bench/portable/run.mjs --candidate candidate --baseline baseline --expect "$expected" --out checkout.json
       - name: Unpack the distributable package
         shell: bash
         run: |
@@ -60,12 +64,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: {pattern: 'portable-*', path: reports}
-      - name: Compare all eight case-level fingerprints
+      - name: Compare the checkout and packaged fingerprints from all five environments
         run: |
           node <<'JS'
           const fs=require('node:fs'), assert=require('node:assert/strict')
           const directories=fs.readdirSync('reports')
-          assert.equal(directories.length,4)
+          assert.equal(directories.length,5)
           const fingerprints=new Set()
           for(const directory of directories) for(const file of ['checkout.json','packaged.json']) {
             const r=JSON.parse(fs.readFileSync('reports/'+directory+'/'+file))
