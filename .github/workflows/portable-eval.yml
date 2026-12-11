@@ -21,7 +21,7 @@ jobs:
         include:
           - {os: ubuntu-24.04, node: '22.16.0'}
           - {os: ubuntu-24.04, node: '22.22.3'}
-          - {os: macos-26, node: '22.22.3'}
+          - {os: macos-15-intel, node: '22.22.3'}
           - {os: windows-2025, node: '22.22.3'}
           - {os: ubuntu-24.04, node: '24.11.1'}
     steps:
