@@ -27,12 +27,22 @@ export function traceCounts(rows) {
   return counts;
 }
 
-export function summarize(engineering, ablation, conversation, trace) {
+export function summarize(engineering, ablation, bm25, conversation, trace) {
   const code = {};
   for (const repo of new Set(engineering.map((r) => r.repo))) {
     const selected = engineering.filter((r) => r.repo === repo);
     code[repo] = {
       normal: ranks(selected),
+      bm25: ranks(
+        bm25
+          .filter((r) => r.repo === repo)
+          .map((r) => ({ ...r, exactTitle: selected.find((v) => v.id === r.id).exactTitle })),
+      ),
+      vsBm25Top3: paired(
+        bm25.filter((r) => r.repo === repo),
+        selected,
+        (r) => r.rank !== null && r.rank <= 3,
+      ),
       pathsOnly: ranks(ablation.filter((r) => r.repo === repo)),
       differentTitles: ranks(selected.filter((r) => !r.exactTitle)),
       titleEffect: {

@@ -1,6 +1,7 @@
 import { fingerprint, now, order, sha256, shownIds, withBank } from './core.mjs';
 
-const asNote = (r) => `Merged PR #${r.pr}. ${r.title}\nChanged implementation files: ${r.paths.join(', ')}`;
+export const noteText = (r) =>
+  `Merged PR #${r.pr}. ${r.title}\nChanged implementation files: ${r.paths.join(', ')}`;
 const lite = (r) => ({ pr: r.pr, title: r.title, paths: r.paths });
 const normalize = (s) =>
   s
@@ -38,7 +39,7 @@ export function engineeringPanel(target, projects, { readers = false, pathsOnly 
       const events = records.map((r, i) => {
         const session = 'S' + String(i + 1).padStart(6, '0');
         bySession.set(session, r);
-        return { role: 'agent', ts: r.merged, session, text: asNote(pathsOnly ? { ...r, title: '' } : r) };
+        return { role: 'agent', ts: r.merged, session, text: noteText(pathsOnly ? { ...r, title: '' } : r) };
       });
       const ids = db.importEvents(events);
       const byPR = new Map(records.map((r, i) => [r.pr, { id: ids[i], record: r }]));

@@ -40,9 +40,11 @@ jobs:
           file=$(cd candidate && npm pack --ignore-scripts --silent --pack-destination ../packed)
           tar -xzf "packed/$file" -C packed
       - name: Build the offline kit from the unpacked npm package
-        run: node packed/package/bench/portable/make-kit.mjs --baseline baseline --candidate packed/package --reference checkout.json --out "standalone # kit"
+        run: >-
+          node packed/package/bench/portable/make-kit.mjs --baseline baseline --candidate packed/package --reference checkout.json --out "standalone # kit"
       - name: Evaluate the bundled package in a new process
-        run: node "standalone # kit/run.mjs" --out packaged.json
+        run: >-
+          node "standalone # kit/run.mjs" --out packaged.json
       - name: Verify the two reports
         run: node -e "const fs=require('node:fs'),a=require('node:assert/strict');a.equal(JSON.parse(fs.readFileSync('checkout.json')).fingerprint,JSON.parse(fs.readFileSync('packaged.json')).fingerprint)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

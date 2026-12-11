@@ -9,6 +9,7 @@ import { conversationPanel, engineeringPanel, inputFingerprint, readerExport } f
 import { gradePredictions } from './grade.mjs';
 import { summarize, compare, coverage, paired } from './metrics.mjs';
 import { tracePanel } from './trace.mjs';
+import { bm25Panel } from './bm25.mjs';
 import { verifyDataset, fullQuestions } from './full-data.mjs';
 
 const { values: opt } = parseArgs({
@@ -39,7 +40,7 @@ process.env.ALC_TZ = 'UTC';
 const data = fixtures();
 if (opt['full-data']) await verifyDataset(opt['full-data'], data.manifest.conversation.sourceSha256);
 const evaluatorSha256 = fingerprint(
-  ['core', 'run', 'full-data', 'grade', 'metrics', 'retrieval', 'trace'].map((name) => [
+  ['bm25', 'core', 'run', 'full-data', 'grade', 'metrics', 'retrieval', 'trace'].map((name) => [
     name,
     sha256(fs.readFileSync(path.join(here, name + '.mjs'), 'utf8').replace(/\r\n/g, '\n')),
   ]),
@@ -60,6 +61,7 @@ const report = {
   readers: {},
 };
 if (opt['full-data']) report.fixture.fullConversation = data.manifest.conversation.sourceSha256;
+const bm25 = bm25Panel(data.projects);
 const arms = opt.baseline
   ? [
       ['baseline', opt.baseline],
@@ -77,8 +79,8 @@ for (const [arm, root] of arms) {
   const full = opt['full-data'] ? conversationPanel(target, fullQuestions(opt['full-data'])) : undefined;
   if (full) assert.equal(full.length, 470, 'Incomplete LongMemEval-S');
 
-  const scores = { engineering: normal.rows, ablation, conversation, trace };
-  const summary = summarize(normal.rows, ablation, conversation, trace);
+  const scores = { engineering: normal.rows, ablation, bm25, conversation, trace };
+  const summary = summarize(normal.rows, ablation, bm25, conversation, trace);
   if (full) {
     scores.fullConversation = full;
     summary.fullConversation = { at4k: coverage(full, 4000), at8k: coverage(full, 8000) };
