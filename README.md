@@ -1,5 +1,7 @@
 # agent-longterm-context (ALC)
 
+**0.9.0** [OpenCode 2 collection, archives, verified backups and Herdr metrics](docs/maintenance.md)
+
 **Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies.**
 
 On [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) (all 500 questions) Claude Haiku 5.5 answers **92.6%** correctly with this memory, at **$0.0065 per question**. The same model reading the whole history in its prompt scored 92.0% on a 50-question sample at $0.25 per question.
@@ -307,7 +309,7 @@ Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall respo
 | Implemented | SQLite store (events, items, operations, relations, branches, probes). Ranked search and the user ledger. Auto-recall hook. Atomic application of all 7 state operations. Confirmed/inferred split. Past state and diff. Korean and English lexical search. Approximate token budget. MCP stdio server (no SDK). CLI. Install doctor |
 | Verified | 63 tests. LongMemEval-S on all 500 questions with Haiku 5.5, a 50-question sample with Sonnet 5.5, retrieval metrics on S and M |
 | Not yet verified | Whether the state operations improve judgment over raw-history search on real long-term conversations. The benchmark stores raw history only |
-| Left out | Semantic search, automatic extraction, multi-hop CAUSE/EFFECT, an operator DSL, nested branches, a raw-event retention policy ([details](docs/implementation.md)) |
+| Left out | Semantic search, automatic extraction, multi-hop CAUSE/EFFECT, an operator DSL, nested branches, automatic deletion of raw events ([details](docs/implementation.md)) |
 
 ## Roadmap
 

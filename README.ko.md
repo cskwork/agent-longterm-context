@@ -1,5 +1,7 @@
 # agent-longterm-context
 
+**0.9.0** [OpenCode 2 수집, 보관, 백업 검증과 Herdr 지표](docs/maintenance.md)
+
 [English README](README.md) · [변경 기록](CHANGELOG.md)
 
 **SQLite 파일 하나로 된 AI 에이전트용 장기 기억. 저장할 때 LLM 호출 없음, 임베딩 없음, 서버 없음, 외부 의존성 0.**

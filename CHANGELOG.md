@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 · 2026-12-12
+
+- E28 synthetic preservation against v0.8.5: 320/320 before and after, 64 negatives, FP 0, FN 0, 128/128 cold records restored.
+
+- Opt-in OpenCode 2 ingestion and daily local maintenance. See [maintenance](docs/maintenance.md).
+- Added searchable 30/90-day archives, verified snapshots and a retention evaluation.
+- Added adaptive recall budgets, idle MCP bank release and aggregate Herdr metrics.
+
 Each release links to its evaluation. Public LongMemEval answer runs include the question, reference answer, generated answer and verdict. [LongMemEval results](bench/longmemeval/results/)
 
 ## [0.8.5] — 2026-12-12

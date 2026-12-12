@@ -125,10 +125,45 @@ export function createServer({ ctx, write, log = (s) => process.stderr.write(`${
 export function main(argv = process.argv.slice(2)) {
   const { values } = parseArgs({ args: argv, options: { bank: { type: 'string' }, home: { type: 'string' } }, strict: true });
   const ctx = createContext({ home: values.home === undefined ? undefined : resolveHome({ ALC_HOME: values.home }), defaultBank: values.bank === undefined ? undefined : validateName('bank', values.bank) });
-  const server = createServer({ ctx, write: (m) => process.stdout.write(`${JSON.stringify(m)}\n`) });
+  // stdio 클라이언트마다 초기화 상태와 설정은 유지하고 SQLite 연결만 회수한다.
+  const ms = Number(process.env.ALC_MCP_IDLE_MS);
+  const idleMs = Number.isInteger(ms) && ms > 0 && ms <= 2_147_483_647 ? ms : 60_000;
+  let activeBank;
+  let timer;
+  function release() {
+    clearTimeout(timer);
+    timer = undefined;
+    ctx.close(); // stores 맵도 비우므로 다음 store() 가 다시 연다.
+    activeBank = undefined;
+  }
+  // 도구는 동기적으로 한 뱅크만 쓴다. 요청이 계속 와도 다른 뱅크를 쌓아 두지 않는다.
+  const session = {
+    ...ctx,
+    store(bank = ctx.defaultBank) {
+      if (activeBank !== undefined && activeBank !== bank) release();
+      const store = ctx.store(bank);
+      activeBank = bank;
+      clearTimeout(timer);
+      timer = undefined;
+      return store;
+    },
+  };
+  const server = createServer({ ctx: session, write: (m) => process.stdout.write(`${JSON.stringify(m)}\n`) });
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on('line', (line) => server.handleLine(line));
-  rl.on('close', () => ctx.close());
+  rl.on('line', (line) => {
+    server.handleLine(line);
+    // 실제 뱅크 접근이 끝난 뒤부터 센다. ping 등은 유휴 시간을 연장하지 않는다.
+    if (activeBank !== undefined && !timer) {
+      timer = setTimeout(() => {
+        try {
+          release();
+        } catch (err) {
+          process.stderr.write(`[alc-mcp] 유휴 뱅크 닫기 실패: ${err}\n`);
+        }
+      }, idleMs).unref();
+    }
+  });
+  rl.on('close', release);
   process.stderr.write(`[alc-mcp] ${PKG.name} ${PKG.version} 시작 (home=${ctx.home}, 기본 bank=${ctx.defaultBank})\n`);
 }
 

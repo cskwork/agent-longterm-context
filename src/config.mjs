@@ -4,6 +4,8 @@
 //   "banks":  { "/abs/project/path": "my-project" },   // 작업 폴더 → 뱅크. 하위 폴더(워크트리 포함)도 같은 뱅크. 가장 긴 경로가 이긴다.
 //   "recall": { "ledger": "focus", "budget": 8000, "laterBudget": 8000, "maxChars": 9500, "projectScope": "prefer", "injectConfirmed": true, "laterMode": "pointers" }  // v0.8.0 코딩 환경 고정 권장 기본값
 //   ledger: focus(기본, 스키마 3 패시지 검색 + 걸린 대목·에이전트 답. 도구 줄은 색인에 없어 excludeRoles 와 무관) | session(세션의 사용자 발화 전부) | hits(걸린 발화와 앞뒤)
+//   adaptiveBudget: 자동 회상 전용. 기본 false. 첫·이후 예산이 8000이고 해당 CLI 예산을 지정하지 않았을 때만
+//     2000 단위로 줄여 본다. 출력이 달라지거나 글자 상한을 넘으면 기존 8000 경로를 쓴다.
 //   firstPromptOnly: 자동 회상 전용. 기본 true. 세션(훅 JSON 의 session_id)마다 회상 결과를 처음 붙인 한 번만 붙인다. false 면 매 프롬프트 회상.
 //   laterMinWeight, laterBudget: 자동 회상 전용. 기본 10, 8000. firstPromptOnly 일 때 이후 프롬프트도 다시 검색해, 이 대화에 없고
 //     아직 붙이지 않은 기억의 가중치가 laterMinWeight 이상이면 laterBudget 으로 붙인다. laterBudget 0 이면 다시 검색하지 않는다.
@@ -30,7 +32,7 @@ export const PROJECT_SCOPES = ['prefer', 'only', 'all'];
 export const LATER_MODES = ['pointers', 'reminder'];
 
 /**
- * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number, maxChars?: number, projectScope?: 'prefer'|'only'|'all', laterMode?: 'pointers'|'reminder', injectConfirmed?: boolean, aliases?: boolean|Record<string, string[]>}} RecallDefaults
+ * @typedef {{budget?: number, adaptiveBudget?: boolean, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number, maxChars?: number, projectScope?: 'prefer'|'only'|'all', laterMode?: 'pointers'|'reminder', injectConfirmed?: boolean, aliases?: boolean|Record<string, string[]>}} RecallDefaults
  * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
  */
 
@@ -67,6 +69,7 @@ function realDir(dir) {
 function checkRecall(r, file) {
   if (r === null || typeof r !== 'object' || Array.isArray(r)) throw new AlcError('CONFIG', `${file}: recall 은 객체여야 함`);
   if (r.budget !== undefined && !(Number.isInteger(r.budget) && r.budget >= MIN_BUDGET && r.budget <= MAX_BUDGET)) throw new AlcError('CONFIG', `${file}: recall.budget 은 ${MIN_BUDGET}~${MAX_BUDGET} 정수여야 함`);
+  if (r.adaptiveBudget !== undefined && typeof r.adaptiveBudget !== 'boolean') throw new AlcError('CONFIG', `${file}: recall.adaptiveBudget 는 true/false`);
   if (r.ledger !== undefined && !LEDGER_MODES.includes(r.ledger)) throw new AlcError('CONFIG', `${file}: recall.ledger 는 ${LEDGER_MODES.join('|')} 중 하나`);
   if (r.excludeRoles !== undefined && (!Array.isArray(r.excludeRoles) || r.excludeRoles.some((x) => !ROLES.includes(x) || x === 'user'))) {
     throw new AlcError('CONFIG', `${file}: recall.excludeRoles 는 ${ROLES.filter((x) => x !== 'user').join('|')} 의 배열`);
@@ -85,7 +88,7 @@ function checkRecall(r, file) {
   if (r.laterMode !== undefined && !LATER_MODES.includes(r.laterMode)) throw new AlcError('CONFIG', `${file}: recall.laterMode 는 ${LATER_MODES.join('|')} 중 하나`);
   if (r.injectConfirmed !== undefined && typeof r.injectConfirmed !== 'boolean') throw new AlcError('CONFIG', `${file}: recall.injectConfirmed 는 true/false`);
   if (r.aliases !== undefined && typeof r.aliases !== 'boolean' && !(r.aliases && typeof r.aliases === 'object' && !Array.isArray(r.aliases))) throw new AlcError('CONFIG', `${file}: recall.aliases 는 true/false 또는 별칭 객체`);
-  return { budget: r.budget, ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, firstPromptOnly: r.firstPromptOnly, reminder: r.reminder, laterMinWeight: r.laterMinWeight, laterBudget: r.laterBudget, recency: r.recency, continuation: r.continuation, continuationBudget: r.continuationBudget, maxChars: r.maxChars, projectScope: r.projectScope, laterMode: r.laterMode, injectConfirmed: r.injectConfirmed, aliases: r.aliases };
+  return { budget: r.budget, ...(r.adaptiveBudget === undefined ? {} : {adaptiveBudget: r.adaptiveBudget}), ledger: r.ledger, excludeRoles: r.excludeRoles, minWeight: r.minWeight, firstPromptOnly: r.firstPromptOnly, reminder: r.reminder, laterMinWeight: r.laterMinWeight, laterBudget: r.laterBudget, recency: r.recency, continuation: r.continuation, continuationBudget: r.continuationBudget, maxChars: r.maxChars, projectScope: r.projectScope, laterMode: r.laterMode, injectConfirmed: r.injectConfirmed, aliases: r.aliases };
 }
 
 /**
