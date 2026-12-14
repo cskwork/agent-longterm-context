@@ -211,6 +211,8 @@ Tool output is currently written in Korean (section titles and labels such as `1
 
 Raw events are append-only: triggers forbid updating or deleting them. `context_recall` searches state items, probes, and raw events, and returns the raw events as a ledger (see *The three ideas* above). `context_read` expands a message to its full text with the neighbouring turns. Search is lexical, in English and Korean. It is not semantic.
 
+**Template lines (0.9.4).** Relay headers and session instructions that a bot repeats on every user message are not content. The auto-recall hook drops a line from the query when three or more earlier user messages start with the same words. A line right next to such a line (blank lines skipped) is also dropped when it repeats only twice, or when it is a short label such as "User comment:". When raw messages go into the recall ledger, lines of five or more words that occur in three or more of the latest 400 user messages or notes are folded into one `[N template lines folded]` marker (shown in Korean), and a message that matched only on such lines is left out. A message is not folded when nothing would remain. Stored events are unchanged; `context_read` shows the full text. Digits count as one word, so lines that differ only in a time, an id or a ticket number are the same template.
+
 ### 2. Current understanding state and state operations
 
 The state is updated incrementally when something is written, and at read time it comes first. An item is one of `constraint / goal / decision / preference / fact / intent / question`. It holds conditions, criteria, and open issues, not just conclusions.

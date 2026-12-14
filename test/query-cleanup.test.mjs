@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanUrls, rankTerms } from '../src/search.mjs';
-import { memStore } from './helpers.mjs';
+import { memStore, toolCtx } from './helpers.mjs';
+import { runTool } from '../src/tools.mjs';
 
 test('rankTerms: 한국어 지시·접속 표현은 검색어가 아니다 (이슈 #18)', () => {
   assert.deepEqual(rankTerms('그러면 어떻게 해야 할까?'), []);
@@ -51,4 +52,58 @@ test('cleanUrls: 깨진 URL 이 있어도 검색어를 만든다(예외를 던�
   assert.deepEqual(rankTerms('see http://% budget'), ['see', 'budget']);
   assert.deepEqual(rankTerms('bad https://github.com/a/repo/%E0%A4%A ledger'), ['bad', 'repo', 'ledger']);
   assert.deepEqual(rankTerms('http://[::1 broken'), ['broken']);
+});
+
+// 보드 지시처럼 틀 묶음 안에 단계마다 바뀌는 줄과 짧은 이름표 줄이 섞인 글
+const boardPrompt = (stage, ask, body) => [
+  '[티켓 세션 ME-1] 이 세션은 ME-1 지시만 맡는다. 메인 세션과 다른 티켓 세션이 같은 PC에서 동시에 돈다.',
+  '- 이 티켓의 앞선 맥락은 보드 기록과 오늘 기록 파일에서 찾는다.',
+  `질문: ${ask}`,
+  '가능한 버튼: 작업 완료, 보류, 폐기',
+  '',
+  '사용자 의견:',
+  body,
+].join('\n');
+
+test('stripTemplateLines: 강한 틀 줄 바로 옆의 두 번 반복된 줄과 이름표 줄도 뺀다', (t) => {
+  const s = memStore(t);
+  s.log({ role: 'user', session: 'a', text: boardPrompt('결정', '진행할지 정해 주세요', '배포 일정 잡아 줘') });
+  s.log({ role: 'user', session: 'b', text: boardPrompt('작업', '작업을 지시하거나 직접 진행한 뒤 알려 주세요', '노션 연결 확인') });
+  s.log({ role: 'user', session: 'c', text: boardPrompt('작업', '작업을 지시하거나 직접 진행한 뒤 알려 주세요', '빌드 오류 확인') });
+  const r = s.stripTemplateLines(boardPrompt('작업', '작업을 지시하거나 직접 진행한 뒤 알려 주세요', '결제 모듈 오류 봐줘'));
+  assert.equal(r.text.trim(), '결제 모듈 오류 봐줘');
+});
+
+test('stripTemplateLines: 틀 옆이 아닌 줄은 두 번 반복돼도, 이름표 모양이어도 그대로 둔다', (t) => {
+  const s = memStore(t);
+  for (const x of ['가', '나']) s.log({ role: 'user', session: x, text: '결제 모듈 오류를 다시 봐줘' });
+  for (const x of ['가', '나', '다']) s.log({ role: 'user', session: x, text: `사용자 의견:\n${x} 확인` });
+  assert.equal(s.stripTemplateLines('결제 모듈 오류를 다시 봐줘').text, '결제 모듈 오류를 다시 봐줘');
+  assert.equal(s.stripTemplateLines('사용자 의견:\n결제 확인').text, '사용자 의견:\n결제 확인');
+});
+
+test('foldTemplate: 3건 이상 반복된 긴 줄을 접고, 빈 줄로 나뉜 묶음은 한 표시로 합친다', (t) => {
+  const s = memStore(t);
+  for (const x of ['배포 일정', '노션 연결', '빌드 오류']) s.log({ role: 'user', session: x, text: boardPrompt('작업', '작업을 지시하거나 직접 진행한 뒤 알려 주세요', x) });
+  const f = s.foldTemplate(boardPrompt('작업', '작업을 지시하거나 직접 진행한 뒤 알려 주세요', '결제 모듈 오류 봐줘'));
+  assert.equal(f.text, '[틀 4줄 접음]\n사용자 의견:\n결제 모듈 오류 봐줘');
+  assert.equal(f.folded, 4);
+});
+
+test('foldTemplate: 접고 나면 남는 글이 없거나 짧은 명령 줄이면 접지 않는다', (t) => {
+  const s = memStore(t);
+  for (let i = 1; i <= 4; i++) s.log({ role: 'user', session: `s${i}`, text: `배포 일정 논의 ${i}: 목요일 오후 점검 시간 확인` });
+  for (let i = 1; i <= 4; i++) s.log({ role: 'user', session: `t${i}`, text: `A20-${i} dev 반영해\n다른 것도 봐줘 ${i}` });
+  assert.equal(s.foldTemplate('배포 일정 논의 9: 목요일 오후 점검 시간 확인').folded, 0, '발화 전체가 틀 모양이면 그대로');
+  assert.equal(s.foldTemplate('A20-9 dev 반영해\n결제도 봐줘').folded, 0, '5낱말 미만 줄은 접지 않는다');
+});
+
+test('context_recall: 틀 줄에만 걸린 사용자 발화는 빼고, 실린 발화의 틀 줄은 접는다', (t) => {
+  const ctx = toolCtx(t);
+  const topics = ['노션 연결 확인', '빌드 오류 확인', '결제 모듈 오류 봐줘', '보드 화면 정리'];
+  topics.forEach((x, i) => runTool('context_log', { role: 'user', session: `s${i}`, text: boardPrompt('작업', '작업을 지시하거나 직접 진행한 뒤 알려 주세요', x) }, ctx));
+  const text = runTool('context_recall', { query: '결제 모듈 보류 폐기 버튼', budget: 3000 }, ctx).text;
+  assert.match(text, /\[틀 4줄 접음\]\n?.*결제 모듈 오류 봐줘|\[틀 4줄 접음\] 사용자 의견: 결제 모듈 오류 봐줘/);
+  assert.doesNotMatch(text, /노션 연결 확인|빌드 오류 확인|보드 화면 정리/, '틀 줄("보류, 폐기")에만 걸린 발화는 싣지 않는다');
+  assert.doesNotMatch(text, /가능한 버튼/);
 });

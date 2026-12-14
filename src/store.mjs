@@ -61,7 +61,13 @@ function plainText(t) {
 // 그 머리가 TEMPLATE_MIN_TOKENS 낱말 이상이면 기계가 붙인 틀로 보고 검색어에서 뺀다. 한 프롬프트에서 앞 TEMPLATE_MAX_LINES 줄만 본다.
 export const TEMPLATE_MIN_REPEATS = 3;
 export const TEMPLATE_MIN_TOKENS = 3;
+// 강한 틀 줄 바로 옆 줄은 이만큼만 반복돼도 틀로 본다(보드 단계마다 바뀌는 안내 줄, "사용자 의견:" 같은 짧은 이름표 줄)
+export const TEMPLATE_WEAK_REPEATS = 2;
 const TEMPLATE_MAX_LINES = 60;
+// 회상 결과에 원문을 실을 때 접을 틀 줄: 최근 사용자 발화·노트 중 이만큼에서 3건 이상 반복된 줄.
+// 접는 줄은 TEMPLATE_FOLD_MIN_TOKENS 낱말 이상만 본다("A20-1 dev 반영해" 같은 짧은 명령 줄은 숫자만 다른 반복이어도 남긴다).
+const TEMPLATE_SCAN_EVENTS = 400;
+const TEMPLATE_FOLD_MIN_TOKENS = 5;
 const TEMPLATE_CANDIDATES = 200;
 /** recall 의 queries(낱말 묶음) 최대 개수 */
 export const MAX_QUERY_SETS = 6;
@@ -74,6 +80,12 @@ const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
 /** 틀 비교용 낱말: 소문자, 숫자가 든 낱말은 모두 '#'(시각·id 가 달라도 같은 틀). end 는 줄 안에서 그 낱말이 끝나는 위치 @param {string} line */
 function lineTokens(line) {
   return [...line.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ norm: /\d/.test(m[0]) ? '#' : m[0].toLowerCase(), end: m.index + m[0].length }));
+}
+
+/** 틀 줄 비교 열쇠: 낱말이 min 개 미만이면 null @param {string} line @param {number} [min] @returns {string|null} */
+export function templateKey(line, min = TEMPLATE_MIN_TOKENS) {
+  const toks = lineTokens(line);
+  return toks.length >= min ? toks.map((t) => t.norm).join(' ') : null;
 }
 
 // 틀 안의 값 칸("thread=없음" 과 "thread=1796620201.51")은 낱말 수가 달라질 수 있다. 어긋나면 양쪽을 TEMPLATE_SLOT 낱말까지 건너뛰어 다시 맞춘다.
@@ -1339,17 +1351,39 @@ export class Store {
     let removedLines = 0;
     let removedTokens = 0;
     const find = this.db.prepare(`SELECT e.text FROM events_words w JOIN events e ON e.id = w.rowid WHERE events_words MATCH ? AND e.role = 'user' ORDER BY e.id DESC LIMIT ${TEMPLATE_CANDIDATES}`);
-    lines.forEach((line, n) => {
+    // 1단계: 줄마다 틀 근거를 잰다. strong = 이전 발화 TEMPLATE_MIN_REPEATS 개에 있는 머리 길이(이것만으로 뺀다),
+    // weak = TEMPLATE_WEAK_REPEATS 개에 있는 머리 길이, 또는 짧은 줄이 통째로 TEMPLATE_MIN_REPEATS 개에 있을 때 그 줄 길이.
+    const info = lines.map((line, n) => {
       const toks = lineTokens(line);
       const probe = toks.slice(0, TEMPLATE_MIN_TOKENS).filter((t) => t.norm !== '#');
-      if (n >= TEMPLATE_MAX_LINES || toks.length < TEMPLATE_MIN_TOKENS || probe.length === 0) return kept.push(line);
-      const prefixes = find.all(probe.map((t) => ftsPhrase(t.norm)).join(' AND ')).map(({ text }) => Math.max(0, ...text.split(/\r?\n/).map((l) => {
+      if (n >= TEMPLATE_MAX_LINES || probe.length === 0) return { toks, strong: 0, weak: 0 };
+      const texts = find.all(probe.map((t) => ftsPhrase(t.norm)).join(' AND ')).map(({ text }) => String(text).split(/\r?\n/));
+      if (toks.length < TEMPLATE_MIN_TOKENS) {
+        const same = texts.filter((ls) => ls.some((l) => {
+          const o = lineTokens(l);
+          return o.length === toks.length && o.every((t, i) => t.norm === toks[i].norm);
+        })).length;
+        return { toks, strong: 0, weak: same >= TEMPLATE_MIN_REPEATS ? toks.length : 0 };
+      }
+      const prefixes = texts.map((ls) => Math.max(0, ...ls.map((l) => {
         const p = templatePrefix(toks, lineTokens(l));
         return p.matched >= TEMPLATE_MIN_TOKENS ? p.len : 0;
       })));
       prefixes.sort((a, b) => b - a);
-      const k = prefixes[TEMPLATE_MIN_REPEATS - 1] ?? 0;
-      if (k < TEMPLATE_MIN_TOKENS) return kept.push(line);
+      const at = (/** @type {number} */ r) => ((prefixes[r - 1] ?? 0) >= TEMPLATE_MIN_TOKENS ? prefixes[r - 1] : 0);
+      return { toks, strong: at(TEMPLATE_MIN_REPEATS), weak: at(TEMPLATE_WEAK_REPEATS) };
+    });
+    // 2단계: 약한 근거만 있는 줄은 바로 위·아래 줄(빈 줄 건너뜀)이 강한 틀일 때만 뺀다(틀 묶음 안의 단계별 문구·이름표 줄).
+    // 혼자 있는 줄은 두 번 반복돼도 사용자가 같은 말을 다시 한 것일 수 있어 그대로 둔다.
+    const filled = info.map((x, i) => (x.toks.length > 0 ? i : -1)).filter((i) => i >= 0);
+    const strongAround = (/** @type {number} */ i) => {
+      const at = filled.indexOf(i);
+      return [filled[at - 1], filled[at + 1]].some((j) => j !== undefined && info[j].strong > 0);
+    };
+    lines.forEach((line, i) => {
+      const { toks, strong, weak } = info[i];
+      const k = strong > 0 ? strong : weak > 0 && strongAround(i) ? weak : 0;
+      if (k === 0) return kept.push(line);
       removedTokens += k;
       const rest = k >= toks.length ? '' : line.slice(toks[k - 1].end);
       if (rest.trim() === '') removedLines++;
@@ -1361,6 +1395,64 @@ export class Store {
       return { text: prompt, removedLines: 0, removedTokens: 0 };
     }
     return { text: textOut, removedLines, removedTokens };
+  }
+
+  /**
+   * 뱅크에서 틀로 반복되는 줄의 열쇠 모음. 역할(user·note)마다 최근 TEMPLATE_SCAN_EVENTS 개 원문에서, 서로 다른
+   * TEMPLATE_MIN_REPEATS 개 이상에 들어 있는 줄(TEMPLATE_MIN_TOKENS 낱말 이상, 숫자 낱말은 같게 봄)을 모은다.
+   * 중계 머리말·세션 안내·압축 요약의 고정 문구가 여기에 든다. 마지막 원문 id 가 같으면 다시 세지 않는다.
+   * @returns {Set<string>}
+   */
+  templateLineSet() {
+    const last = /** @type {any} */ (this.db.prepare('SELECT MAX(id) AS id FROM events').get()).id ?? 0;
+    if (this.#templateCache?.last === last) return this.#templateCache.set;
+    const set = new Set();
+    for (const role of ['user', 'note']) {
+      /** @type {Map<string, number>} */
+      const count = new Map();
+      for (const { text } of /** @type {{text: string}[]} */ (this.db.prepare(`SELECT text FROM events WHERE role = ? ORDER BY id DESC LIMIT ${TEMPLATE_SCAN_EVENTS}`).all(role))) {
+        const keys = new Set(String(text).split(/\r?\n/).map((l) => templateKey(l, TEMPLATE_FOLD_MIN_TOKENS)).filter((k) => k !== null));
+        for (const k of keys) count.set(k, (count.get(k) ?? 0) + 1);
+      }
+      for (const [k, c] of count) if (c >= TEMPLATE_MIN_REPEATS) set.add(k);
+    }
+    this.#templateCache = { last, set };
+    return set;
+  }
+
+  /** @type {{last: number, set: Set<string>} | null} */
+  #templateCache = null;
+
+  /**
+   * 원문에서 틀 줄(templateLineSet)을 접는다. 이어진 틀 줄은 "[틀 N줄 접음]" 한 줄로 바꾼다.
+   * 접고 나서 남는 글이 없으면 접지 않는다(틀 모양이어도 그 발화의 내용 전부이면 그대로 보여야 찾을 수 있다).
+   * 회상 결과에 원문을 실을 때 쓴다(저장된 원문은 그대로, context_read 로 전문을 본다).
+   * @param {string} text @returns {{text: string, folded: number}}
+   */
+  foldTemplate(text) {
+    const set = this.templateLineSet();
+    const out = [];
+    let run = 0;
+    let folded = 0;
+    const flush = () => {
+      if (run > 0) out.push(`[틀 ${run}줄 접음]`);
+      run = 0;
+    };
+    for (const line of String(text).split(/\r?\n/)) {
+      // 틀 묶음 사이의 빈 줄은 묶음을 끊지 않는다(표시 한 줄로 합친다)
+      if (run > 0 && line.trim() === '') continue;
+      const k = templateKey(line, TEMPLATE_FOLD_MIN_TOKENS);
+      if (k !== null && set.has(k)) {
+        run++;
+        folded++;
+        continue;
+      }
+      flush();
+      out.push(line);
+    }
+    flush();
+    const rest = out.filter((l) => l.trim() !== '' && !/^\[틀 \d+줄 접음\]$/.test(l));
+    return folded === 0 || rest.length === 0 ? { text, folded: 0 } : { text: out.join('\n'), folded };
   }
 
   /**

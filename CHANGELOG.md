@@ -2,6 +2,19 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [0.9.4] — 2026-12-14
+
+### Changed
+
+- **Template lines in the query.** The auto-recall hook already dropped lines that three earlier user messages start the same way (#18). A board relay mixes such lines with lines that change per stage and with short labels, and those stayed in the query. Now a line right next to a dropped line (blank lines skipped) is also dropped when two earlier messages share its first words, or when the whole short line occurs in three. A line on its own is kept: the user may simply have said it again.
+- **Template lines in the recall ledger.** The same instructions were printed once per recalled message and used the budget. Before packing, user messages and notes now fold lines of five or more words that occur in three or more of the latest 400 user messages (or 400 notes) into one `[틀 N줄 접음]` line; consecutive folded lines, blank lines included, share one marker. A hit whose matched passage holds query terms only in folded lines is dropped, and a session left without hits is dropped. A message is not folded when nothing else would remain, so a one-line message that only looks like a template is still found. Stored events are unchanged.
+
+### Measured on the author's bank (copy, 2026-12-14)
+
+- A board message of 755 characters, recalled as the hook would before it was logged: the query went from 196 characters (0.9.3) to 89. The user's own sentence is all that is left, plus one stage line that had occurred only once before and a value slot.
+- Ledger at the hook budget of 8,000 tokens, `focus` ledger, four queries (the board message, a hand-written recall, a ticket task, a "why" question). Raw lines shown: 24→33, 42→42, 28→34, 30→32. Copies of the session instruction header printed: 6→1, 3→2, 3→0, 0→0. Sessions shown: 6→9, 9→8, 5→5, 7→6; up to 13 sessions per query that matched only on template lines are no longer listed as omitted.
+- Not solved: compaction summaries (notes) carry slightly reworded copies of standing rules. Only exact repeats fold (about 10% of note characters in this bank), so a long summary can still be recalled for words in its rule copy.
+
 ## [0.9.3] — 2026-12-11
 
 ### Added

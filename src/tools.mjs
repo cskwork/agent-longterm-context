@@ -193,6 +193,50 @@ export function renderState(st, limit) {
 }
 
 /** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts] */
+/** 틀 줄을 접는 역할: 중계 머리말·세션 안내(사용자)와 압축 요약의 고정 문구(노트) */
+const FOLD_ROLES = new Set(['user', 'note']);
+
+/**
+ * 회상 원장에 싣기 전에 사용자 발화·노트의 틀 줄을 접는다(store.foldTemplate). 같은 안내문이 발화마다 실려 예산을 먹는 것을 막는다.
+ * 적중(hits)은 걸린 대목(패시지)에서 틀 줄을 빼고도 검색어가 남을 때만 남긴다. 틀 줄에만 걸린 적중을 모두 잃은 세션은 뺀다.
+ * @param {any[]} sessions @param {string[]} terms @param {Store} store
+ */
+export function foldSessions(sessions, terms, store) {
+  const lowTerms = terms.map((t) => t.toLowerCase());
+  const hasTerm = (/** @type {string} */ s) => {
+    const low = s.toLowerCase();
+    return lowTerms.some((t) => low.includes(t));
+  };
+  const out = [];
+  for (const s of sessions) {
+    /** @type {Map<number, string>} */
+    const texts = new Map();
+    const turns = s.turns.map((e) => {
+      if (!FOLD_ROLES.has(e.role)) return e;
+      const f = store.foldTemplate(e.text);
+      if (f.folded === 0) return e;
+      texts.set(e.id, f.text);
+      return { ...e, text: f.text };
+    });
+    const hits = s.hits.flatMap((h) => {
+      // 원문(turns)에 접힌 줄이 없으면 그 적중도 그대로 둔다. 적중의 text 는 패시지일 수 있어 접힌 원문은 turns 에서 가져온다.
+      const full = texts.get(h.id);
+      if (full === undefined) return [h];
+      if (h.passageText === undefined) return hasTerm(full) ? [h] : [];
+      const part = store.foldTemplate(h.passageText).text;
+      // 패시지 위치(start_pos·end_pos)는 접기 전 원문 기준이라 접힌 원문에서 다시 찾는다. 못 찾으면 패시지 없이 걸린 대목을 고르게 한다.
+      const body = part.split('\n').filter((l) => !/^\[틀 \d+줄 접음\]$/.test(l)).join('\n');
+      if (!hasTerm(body)) return [];
+      const anchor = body.split('\n').find((l) => l.trim() !== '') ?? '';
+      const at = anchor ? full.indexOf(anchor) : -1;
+      return [at >= 0 ? { ...h, passageText: body, start_pos: at, end_pos: Math.min(full.length, at + body.length) } : { ...h, passageText: undefined }];
+    });
+    if (hits.length === 0) continue;
+    out.push({ ...s, turns, hits });
+  }
+  return out;
+}
+
 export function renderRecall(r, depth, limit, store, opts = {}) {
   return recallView(r, depth, limit, store, opts).text;
 }
@@ -275,7 +319,8 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   const room = limit - estimateTokens(prefix) - 2 - (skipNote ? estimateTokens(skipNote) + 1 : 0);
   // 나중에 바뀐 결정을 말한 발화에 표시를 단다(원본 r 은 건드리지 않는다)
   const changed = store.changedNotes(r.sessions.flatMap((s) => s.turns.map((e) => e.id)));
-  const sessions = changed.size === 0 ? r.sessions : r.sessions.map((s) => ({ ...s, turns: s.turns.map((e) => (changed.has(e.id) ? { ...e, changed: changed.get(e.id) } : e)) }));
+  const marked = changed.size === 0 ? r.sessions : r.sessions.map((s) => ({ ...s, turns: s.turns.map((e) => (changed.has(e.id) ? { ...e, changed: changed.get(e.id) } : e)) }));
+  const sessions = foldSessions(marked, r.searchTerms ?? r.terms, store);
   const packed = ledger === 'focus'
     ? packFocus({ sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now() })
     : packLedger({ sessions, terms: r.terms, budget: room, now: store.now(), mode: ledger });
