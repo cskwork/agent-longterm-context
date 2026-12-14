@@ -9,15 +9,29 @@ import { AlcError } from './errors.mjs';
 export const MIN_BUDGET = 100;
 export const MAX_BUDGET = 50000;
 
+/** 코드포인트 하나의 비용을 1/4 토큰 단위로 센다. @param {string} ch */
+function tokenQuarters(ch) {
+  return ch.charCodeAt(0) < 128 ? 1 : 4;
+}
+
 /** @param {string} text */
 export function estimateTokens(text) {
-  let ascii = 0;
-  let other = 0;
+  let quarters = 0;
+  for (const ch of text) quarters += tokenQuarters(ch);
+  return Math.ceil(quarters / 4);
+}
+
+/** 토큰 예산 안의 가장 긴 접두사를 코드포인트 경계에서 자른다. @param {string} text @param {number} budget */
+export function tokenPrefix(text, budget) {
+  const maxQuarters = 4 * Math.floor(budget);
+  let quarters = 0;
+  let end = 0;
   for (const ch of text) {
-    if (/** @type {number} */ (ch.codePointAt(0)) < 128) ascii++;
-    else other++;
+    quarters += tokenQuarters(ch);
+    if (quarters > maxQuarters) break;
+    end += ch.length;
   }
-  return Math.ceil(ascii / 4 + other);
+  return text.slice(0, end);
 }
 
 /** @param {unknown} budget */
@@ -26,16 +40,6 @@ export function checkBudget(budget) {
     throw new AlcError('INVALID_INPUT', `budget 은 ${MIN_BUDGET}~${MAX_BUDGET} 사이 정수여야 함: ${JSON.stringify(budget)}`);
   }
   return /** @type {number} */ (budget);
-}
-
-/** 한 줄을 남은 예산에 맞게 자른다. @param {string} line @param {number} tokens */
-function cutLine(line, tokens) {
-  let out = '';
-  for (const ch of line) {
-    if (estimateTokens(out + ch + '…') > tokens) break;
-    out += ch;
-  }
-  return out + '…';
 }
 
 /**
@@ -75,7 +79,8 @@ export function compose({ header, sections, budget, footerHint }) {
         added++;
       } else if (added === 0 && room - titleCost > 20) {
         // 첫 줄조차 넘치면 잘라서라도 하나는 싣는다(섹션 전체가 사라지지 않게).
-        const cut = cutLine(line, room - titleCost - 1);
+        const lineBudget = room - titleCost - 1;
+        const cut = tokenPrefix(line, lineBudget - estimateTokens('…')) + '…';
         out.push('', sec.title, cut);
         const c = titleCost + estimateTokens(cut) + 1;
         secUsed += c;

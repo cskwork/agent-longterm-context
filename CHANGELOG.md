@@ -2,6 +2,12 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [0.9.5] — 2026-12-14
+
+- **Scoped focus recall.** Repeated passages keep their source occurrences. Date ranges, project scoping and excluded sessions can now return an earlier matching occurrence. A commit hash in an older version of a repeated passage can also be searched directly.
+- **Existing banks.** Opening a schema 3 bank rebuilds its passage index from the original events and upgrades it to schema 4 in one transaction. Back up the bank before upgrading and restart existing MCP clients with the updated code.
+- **Reading long events.** Budget clipping now counts each code point once. On Node 24.24.0, rendering one 19,200-character ASCII event at a 4,000-token budget took a median of 1,041.861 ms with v0.9.4 and 1.201 ms with v0.9.5 (one warm-up, five timed runs per version). This measures rendering only. In paired checks, all 53 read outputs and 15 section-budget outputs matched.
+
 ## [0.9.4] — 2026-12-14
 
 ### Changed

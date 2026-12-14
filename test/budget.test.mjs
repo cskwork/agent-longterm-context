@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runTool } from '../src/tools.mjs';
-import { compose, estimateTokens } from '../src/tokens.mjs';
+import { compose, estimateTokens, tokenPrefix } from '../src/tokens.mjs';
 import { add, toolCtx } from './helpers.mjs';
 
 test('근사 토큰: ASCII 4글자 ≈ 1, 한글 1글자 ≈ 1', () => {
@@ -11,6 +11,12 @@ test('근사 토큰: ASCII 4글자 ≈ 1, 한글 1글자 ≈ 1', () => {
   assert.equal(estimateTokens('한글'), 2);
   assert.equal(estimateTokens('ab한'), 2);
   assert.equal(estimateTokens(''), 0);
+});
+
+test('토큰 예산 절단: 영문·한글·이모지가 섞여도 예산 안에서 마지막 코드포인트까지 보존한다', () => {
+  const text = 'abcde한📘fghij나e\u0301';
+  const expected = ['', 'abcd', 'abcde', 'abcde한', 'abcde한📘fgh', 'abcde한📘fghij', 'abcde한📘fghij나e', text];
+  for (const [budget, prefix] of expected.entries()) assert.equal(tokenPrefix(text, budget), prefix);
 });
 
 test('compose: 예산을 넘지 않고, 넘친 줄 수를 생략 표시로 남긴다', () => {

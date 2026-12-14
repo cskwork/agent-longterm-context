@@ -6,7 +6,7 @@ import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
 import { CERTAINTIES, KINDS, LIMITS, MAIN, MAX_QUERY_SETS, MAX_SKIP_SESSIONS, RELS, ROLES, Store } from './store.mjs';
-import { compose, checkBudget, estimateTokens, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+import { compose, checkBudget, estimateTokens, tokenPrefix, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 import { packFocus, packLedger } from './ledger.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 
@@ -345,12 +345,7 @@ export function renderRead(evs, limit) {
     if (estimateTokens(full) <= maxTok) return full;
     const prefix = fmt(e, '');
     const bodyRoom = Math.max(12, maxTok - estimateTokens(prefix) - 12);
-    let out = '';
-    for (const ch of f) {
-      if (estimateTokens(out + ch) > bodyRoom) break;
-      out += ch;
-    }
-    return `${prefix}${out}… [${f.length}자 중 일부]`;
+    return `${prefix}${tokenPrefix(f, bodyRoom)}… [${f.length}자 중 일부]`;
   };
 
   const askedIdxs = evs.map((e, i) => (e.asked ? i : -1)).filter((i) => i >= 0);
