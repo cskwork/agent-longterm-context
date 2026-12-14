@@ -83,29 +83,74 @@ export function dateLabel(now, ts) {
 }
 
 /**
- * @typedef {{id: number, ts: string, role: string, session: string|null, text: string, rank: number}} Ev  rank = 전체 검색 순위(0부터, 적중만)
+ * @typedef {{id: number, ts: string, role: string, session: string|null, text: string, rank: number, noteChars?: number}} Ev  rank = 전체 검색 순위(0부터, 적중만)
  * @typedef {{session: string|null, ts: string, hits: Ev[], turns: Ev[]}} SessionHit  hits 는 순위순, turns 는 그 세션의 발화 전부(id 순)
  */
 
+// 긴 압축·인계 노트의 원문은 context_read로 펼친다. 다른 근거도 있으면
+// 노트 발췌는 본문 예산의 10% 안에서 고르고, 노트만 맞은 세션이 이웃 대화를 끌어오지 않게 한다.
+const LONG_NOTE_CHARS = 1500;
+const NOTE_EXCERPT_CHARS = 160;
+
+/** @param {any[]} input @param {string[]} terms @param {Map<string, number>} weights @param {number} budget */
+function prepareLedgerNotes(input, terms, weights, budget) {
+  const longNotes = new Map();
+  for (const s of input) {
+    for (const e of s.turns) if (e.role === 'note' && e.text.length > LONG_NOTE_CHARS) longNotes.set(e.id, e);
+  }
+  if (!longNotes.size) return { sessions: input, omitted: [] };
+  const hasOtherHits = input.some((s) => s.hits.some((h) => !longNotes.has(h.id)));
+  let remaining = hasOtherHits ? Math.floor(budget / 10) : budget;
+  const sessions = [];
+  const omitted = [];
+  for (const s of input) {
+    const excerpts = new Map();
+    const hits = [];
+    for (const h of s.hits) {
+      const note = longNotes.get(h.id);
+      if (!note) {
+        hits.push(h);
+        continue;
+      }
+      if (excerpts.has(h.id) || remaining <= 0) continue;
+      const body = bestWindowWeighted(h.passageText ?? note.text, terms, weights, NOTE_EXCERPT_CHARS);
+      const line = `▶ ev#${h.id} note${changedTag(note)} [${note.text.length}자 중 일부]: ${body}`;
+      const cost = estimateTokens(line) + 1;
+      if (cost > remaining) continue;
+      remaining -= cost;
+      const excerpt = { ...note, text: body, noteChars: note.text.length };
+      excerpts.set(h.id, excerpt);
+      hits.push({ ...h, ...excerpt, passageText: undefined });
+    }
+    if (!hits.length) {
+      omitted.push(s);
+      continue;
+    }
+    const notesOnly = hits.every((h) => excerpts.has(h.id));
+    const turns = notesOnly ? s.turns.filter((e) => excerpts.has(e.id)) : s.turns;
+    sessions.push({ ...s, hits, turns: turns.map((e) => excerpts.get(e.id) ?? e) });
+  }
+  return { sessions, omitted };
+}
+
 /**
  * 세션들을 순위대로 예산 안에 담고, 날짜순으로 늘어놓은 글을 만든다.
- * @param {{sessions: SessionHit[], terms: string[], budget: number, now: string, mode?: 'session'|'hits', userCap?: number, agentWindow?: number, agentTiers?: number[][], agentHits?: number}} o
+ * @param {{sessions: SessionHit[], terms: string[], budget: number, now: string, mode?: 'session'|'hits', noteTerms?: string[], termWeights?: Map<string, number>, userCap?: number, agentWindow?: number, agentTiers?: number[][], agentHits?: number}} o
  * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
  */
-export function packLedger({ sessions, terms, budget, now, mode = 'session', userCap = USER_CAP, agentWindow = AGENT_WINDOW, agentTiers = AGENT_WINDOW_TIERS, agentHits: agentHitsPerSession = AGENT_HITS_PER_SESSION }) {
+export function packLedger({ sessions: input, terms, noteTerms = terms, termWeights = new Map(), budget, now, mode = 'session', userCap = USER_CAP, agentWindow = AGENT_WINDOW, agentTiers = AGENT_WINDOW_TIERS, agentHits: agentHitsPerSession = AGENT_HITS_PER_SESSION }) {
   const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
   // 끝 안내문이 가장 길 때(미표시 세션을 최대로 나열)를 먼저 떼어 둔다. 그래야 전체가 예산을 넘지 않는다.
-  const room = budget - tokens(footer(sessions.length, 0, sessions));
+  const { sessions, omitted } = prepareLedgerNotes(input, noteTerms, termWeights, budget);
+  const room = budget - tokens(footer(input.length, 0, input));
   const perSession = Math.floor(room * SESSION_SHARE);
   const topRank = Math.max(0, ...agentTiers.map(([top]) => top));
   const topAgentHit = sessions.flatMap((s) => s.hits)
-    .filter((h) => h.role !== 'user')
+    .filter((h) => h.role !== 'user' && !h.noteChars)
     .reduce((best, h) => !best || h.rank < best.rank ? h : best, null);
   const fullAgentId = topAgentHit && topAgentHit.rank < AGENT_FULL_TOP ? topAgentHit.id : null;
   /** @type {{s: SessionHit, lines: string[], first: number}[]} */
   const blocks = [];
-  /** @type {SessionHit[]} */
-  const omitted = [];
   let used = 0;
 
   for (const s of sessions) {
@@ -123,8 +168,8 @@ export function packLedger({ sessions, terms, budget, now, mode = 'session', use
       const width = e.role === 'user' ? userCap : topAgent ? AGENT_FULL_CAP : shortAgent ? flat(e.text).length : window;
       const body = hit && !topAgent && !shortAgent ? bestWindow(e.text, terms, width) : cap(e.text, width);
       // 잘렸으면 전체 길이를 적는다: 얼마나 가려졌는지 알아야 펼칠지 판단한다
-      const full = flat(e.text).length;
-      return `${hit ? '▶' : '-'} ev#${e.id} ${e.role}${changedTag(e)}${full > width ? ` [${full}자 중 일부]` : ''}: ${body}`;
+      const full = e.noteChars ?? flat(e.text).length;
+      return `${hit ? '▶' : '-'} ev#${e.id} ${e.role}${changedTag(e)}${e.noteChars || full > width ? ` [${full}자 중 일부]` : ''}: ${body}`;
     };
     const users = s.turns.filter((e) => e.role === 'user').length;
     const build = (/** @type {Ev[]} */ turns) => {
@@ -146,6 +191,7 @@ export function packLedger({ sessions, terms, budget, now, mode = 'session', use
       s.turns.forEach((e, i) => {
         if (!(e.role === 'user' ? hitIds.has(e.id) : agentHits.has(e.id))) return;
         keep.add(e.id);
+        if (e.noteChars) return;
         for (let j = i - 1; j >= 0; j--) if (s.turns[j].role === 'user') { keep.add(s.turns[j].id); break; }
         for (let j = i + 1; j < s.turns.length; j++) if (s.turns[j].role === 'user') { keep.add(s.turns[j].id); break; }
       });
@@ -162,7 +208,7 @@ export function packLedger({ sessions, terms, budget, now, mode = 'session', use
   blocks.sort((a, b) => (a.s.ts < b.s.ts ? -1 : a.s.ts > b.s.ts ? 1 : a.first - b.first));
   // 세션이 있는 묶음 사이에는 빈 줄을 둔다(세션 없는 한 줄짜리는 붙여 쓴다)
   const lines = blocks.flatMap((b, i) => (i === 0 || (b.s.session === null && blocks[i - 1].s.session === null) ? b.lines : ['', ...b.lines]));
-  if (sessions.length > 0) lines.push(...footer(sessions.length, blocks.length, omitted));
+  if (input.length > 0) lines.push(...footer(input.length, blocks.length, omitted));
   return { lines, shown: blocks.length, omitted: omitted.length, usedTokens: tokens(lines) };
 }
 
@@ -257,14 +303,14 @@ function snippetSig(body) {
  * @param {{sessions: any[], terms: string[], termWeights: Map<string, number>, budget: number, now: string}} o
  * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
  */
-export function packFocus({ sessions, terms, termWeights, budget, now }) {
+export function packFocus({ sessions: input, terms, termWeights, budget, now }) {
+  const { sessions, omitted } = prepareLedgerNotes(input, terms, termWeights, budget);
   const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
   const room = Math.max(0, budget - FOCUS_RESERVE);
   const perSession = sessions.length > 1 ? Math.max(250, Math.floor(room * 0.5)) : room;
-  const topHit = sessions.flatMap((s) => s.hits).reduce((b, h) => (!b || h.rank < b.rank ? h : b), null);
+  const topHit = sessions.flatMap((s) => s.hits).filter((h) => !h.noteChars).reduce((b, h) => (!b || h.rank < b.rank ? h : b), null);
   const fullId = topHit && topHit.rank < 3 ? topHit.id : null;
   const blocks = [];
-  const omitted = [];
   const seenSigs = new Set();
   let used = 0;
 
@@ -286,6 +332,7 @@ export function packFocus({ sessions, terms, termWeights, budget, now }) {
       turns.forEach((e, i) => {
         if (!(e.role === 'user' ? hitsByEv.has(e.id) : nonUserHits.has(e.id))) return;
         keep.add(e.id);
+        if (e.noteChars) return;
         for (let j = i - 1; j >= 0; j--) if (turns[j].role === 'user') { keep.add(turns[j].id); break; }
         let lastAgent = null;
         for (let j = i + 1; j < turns.length; j++) {
@@ -322,7 +369,7 @@ export function packFocus({ sessions, terms, termWeights, budget, now }) {
         const sig = snippetSig(body);
         if (sig && localSigs.has(sig)) continue;
         if (sig) localSigs.add(sig);
-        const full = flat(e.text).length;
+        const full = e.noteChars ?? flat(e.text).length;
         rendered.push(`${h ? '▶' : '-'} ev#${e.id} ${e.role}${changedTag(e)}${full > body.length ? ` [${full}자 중 일부]` : ''}: ${body}`);
       }
     }

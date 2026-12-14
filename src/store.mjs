@@ -21,7 +21,7 @@ import path from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
-import { normalizeProjectKey } from './project.mjs';
+import { normalizeProjectKey, ticketFromPrompt } from './project.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
 import { chunkText, passageHash, passageLiterals, withoutPassageLiterals } from './passages.mjs';
@@ -614,17 +614,32 @@ export class Store {
   }
 
   /**
-   * 이어하기: 같은 프로젝트에서 가장 최근에 활동한 사람 세션(main)의 끝부분 — 마지막 사용자 발화 2개와 그 직전 에이전트 최종 답,
+   * 이어하기: 같은 프로젝트·같은 티켓(일반 세션은 일반끼리)에서 가장 최근에 활동한 사람 세션(main)의 끝부분 — 마지막 사용자 발화 2개와 그 직전 에이전트 최종 답,
    * 마지막 최종 답, 최근 압축 요약의 남은 일·다음 단계 절, 수정 파일·명령 요약.
    * 30분 안에 같이 활동한 다른 세션이 있을 때 현재 작업 폴더(cwd)와 일치하는 워크트리 세션이 있으면 우선 고른다.
-   * @param {{project: string, cwd?: string|null, exclude?: string[], budget?: number}} o
+   * @param {{project: string, cwd?: string|null, session?: string|null, prompt?: string, exclude?: string[], budget?: number}} o
    * @returns {{text: string, ids: number[], session: string} | null}
    */
-  continuation({ project: rawProject, cwd = null, exclude = [], budget = 1400 }) {
+  continuation({ project: rawProject, cwd = null, session = null, prompt = '', exclude = [], budget = 1400 }) {
     const project = normalizeProjectKey(rawProject);
-    const rows = /** @type {{session: string, last_ts: string, cwd: string|null, files: string|null, commands: string|null, errors: string|null}[]} */ (this.db
-      .prepare("SELECT session, last_ts, cwd, files, commands, errors FROM session_meta WHERE project = ? AND kind = 'main' ORDER BY last_ts DESC LIMIT ?")
-      .all(project, exclude.length + 6)).filter((r) => !exclude.includes(r.session));
+    // 과거 뱅크와 --log / 대화 기록 가져오기가 모두 보존한 첫 사용자 발화를 읽는다.
+    const firstUser = this.db.prepare("SELECT substr(text, 1, instr(text, ']')) AS header FROM events WHERE session = ? AND role = 'user' ORDER BY id LIMIT 1");
+    const ticketOf = (id) => ticketFromPrompt(firstUser.get(id)?.header);
+    let ticket = ticketFromPrompt(prompt);
+    const skipped = new Set(exclude);
+    if (session) {
+      for (const id of [session, `conversation:${session}`]) {
+        skipped.add(id);
+        ticket ??= ticketOf(id);
+      }
+    }
+    const candidates = this.db.prepare("SELECT session, last_ts, cwd, files, commands, errors FROM session_meta WHERE project = ? AND kind = 'main' ORDER BY last_ts DESC, session");
+    const rows = [];
+    for (const row of candidates.iterate(project)) {
+      if (skipped.has(row.session) || ticketOf(row.session) !== ticket) continue;
+      rows.push(row);
+      if (rows.length === 6) break;
+    }
     if (rows.length === 0) return null;
     const normCwd = cwd ? path.resolve(cwd).replace(/\\/g, '/').replace(/\/+$/, '') : null;
     let pickIdx = 0;

@@ -332,7 +332,7 @@ async function autoRecall(args) {
       ({ out, body } = fit((scale) => {
         const b = scaled(budget, scale);
         // 이어하기 칸과 확정 규칙, 검색 결과를 합쳐 budget 을 넘지 않게 한다
-        cont = contProject ? store.continuation({ project: contProject, cwd, exclude: session ? [session, `conversation:${session}`] : [], budget: Math.min(scaled(d.continuationBudget ?? 1400, scale), b) }) : null;
+        cont = contProject ? store.continuation({ project: contProject, cwd, session, prompt, budget: Math.min(scaled(d.continuationBudget ?? 1400, scale), b) }) : null;
         const conf = confirmedBlock(Math.min(Math.floor(400 * scale), Math.max(0, b - (cont ? estimateTokens(cont.text) : 0))));
         shownItemIds = [...conf.ids];
         let o = '';

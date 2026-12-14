@@ -105,6 +105,38 @@ function alc(home, args, input) {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
+test('auto-recall: 같은 폴더의 티켓·일반 세션을 분리하고, 후속 프롬프트는 기존 세션의 티켓을 이어 쓴다', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'repo');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const s = Store.open({ home, bank: 'board' });
+  function seed(session, first, answer, day, project = repo) {
+    const ts = `2026-10-${String(day).padStart(2, '0')}T12:00:00Z`;
+    put(s, session, [['user', first], ['agent', answer]], ts);
+    s.noteSession({ session, project, cwd: project, kind: 'main', lastTs: ts });
+  }
+  try {
+    seed('prev', '[티켓 세션 DEMO-1] 작업 시작', '색상 회귀 확인 완료', 1);
+    for (let day = 2; day <= 9; day++) seed(`other${day}`, '[티켓 세션 DEMO-2] 작업 시작', '다른 티켓 진행 중', day);
+    seed('general', '일반 세션에서 언급한 [티켓 세션 DEMO-1]', '일반 세션 보고', 10);
+    seed('different-project', '[티켓 세션 DEMO-1] 작업 시작', '별도 프로젝트의 결과', 11, path.join(home, 'elsewhere'));
+    seed('conversation:resumed', '[티켓 세션 DEMO-1] 작업 시작', '현재 대화', 12);
+  } finally {
+    s.close();
+  }
+  function previous(prompt, id) {
+    const r = alc(home, ['auto-recall', '--bank', 'board', '--every-prompt'], JSON.stringify({ prompt, session_id: id, cwd: repo }));
+    assert.equal(r.code, 0, r.err);
+    return r.out.match(/<previous session in this project[\s\S]*?<\/previous session>/)?.[0] ?? null;
+  }
+  const resumed = previous('계속', 'resumed');
+  assert.match(resumed, /색상 회귀 확인 완료/);
+  assert.doesNotMatch(resumed, /다른 티켓 진행 중|일반 세션 보고|현재 대화|별도 프로젝트의 결과/);
+  assert.match(previous('[티켓 세션 DEMO-2] 계속', 'new-ticket-session'), /다른 티켓 진행 중/);
+  assert.equal(previous('[티켓 세션 DEMO-3] 처음 시작', 'unseen'), null);
+  assert.match(previous('일반 질문에서 DEMO-1을 언급', 'new-main'), /일반 세션 보고/);
+});
+
 test('import-transcript 가 세션 메타를 남기고, auto-recall 첫 프롬프트가 질의와 상관없이 직전 세션 끝부분을 붙인다', () => {
   const home = tmpHome();
   const repo = path.join(home, 'proj');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AGENT_FULL_CAP, bestWindow, dateLabel, daysBefore, packLedger } from '../src/ledger.mjs';
 import { estimateTokens } from '../src/tokens.mjs';
-import { renderRecall } from '../src/tools.mjs';
+import { renderRead, renderRecall } from '../src/tools.mjs';
 import { manualClock, memStore } from './helpers.mjs';
 
 // 이 파일의 기대값은 UTC 날짜로 썼다. 시간대 변환은 clock.test.mjs 에서 본다.
@@ -30,8 +30,8 @@ test('원장: 전체 1위 답변은 긴 목록 끝까지, 다른 답변은 일�
   assert.doesNotMatch(excerpt, /100\. paprika/);
 });
 
-test('원장: 전체 1위의 전문 상한·길이 표시·예산 생략은 사용자 외 역할 모두에 적용된다', () => {
-  for (const role of ['agent', 'tool', 'system', 'note']) {
+test('원장: 전체 1위의 전문 상한·길이 표시·예산 생략은 에이전트·도구·시스템 발화에 적용된다', () => {
+  for (const role of ['agent', 'tool', 'system']) {
     for (const length of [AGENT_FULL_CAP, AGENT_FULL_CAP + 1]) {
       const body = 'x'.repeat(length - 6) + 'needle';
       const event = { id: 1, ts: NOW, role, session: null, text: body, rank: 0 };
@@ -48,6 +48,40 @@ test('원장: 전체 1위의 전문 상한·길이 표시·예산 생략은 사�
       assert.ok(small.usedTokens <= 500);
       assert.doesNotMatch(small.lines.join('\n'), /ev#1/);
     }
+  }
+});
+
+test('긴 인계 노트의 검색 결과는 질의 대목과 원문 ID를 보존하고 주변의 무관한 대화는 싣지 않는다', (t) => {
+  const s = memStore(t);
+  const body = `${'routine detail '.repeat(650)}orion checkpoint is lilac. ${'closing detail '.repeat(320)}END_OF_NOTE`;
+  const [, id] = session(s, 'notes', NOW, [['user', 'irrelevant conversation'], ['note', body], ['agent', 'unrelated answer']]);
+  for (const ledger of ['session', 'hits', 'focus']) {
+    const r = s.recall({ query: 'orion checkpoint', passages: ledger === 'focus' });
+    const text = renderRecall(r, 'raw', 3000, s, { ledger });
+    const line = text.split('\n').find((l) => l.startsWith(`▶ ev#${id} note`));
+    assert.match(line, /orion checkpoint is lilac/);
+    assert.match(line, /자 중 일부/);
+    assert.ok(line.length < 230);
+    assert.doesNotMatch(text, /irrelevant conversation|unrelated answer|END_OF_NOTE/);
+  }
+  const evs = s.read({ ids: [id], around: 0 });
+  assert.equal(evs[0].text, body);
+  assert.match(renderRead(evs, 5000), /END_OF_NOTE/);
+});
+
+test('일반 근거와 여러 긴 노트가 함께 걸리면 노트 발췌가 원장 예산을 독점하지 않는다', (t) => {
+  const s = memStore(t);
+  session(s, 'direct', NOW, [['user', 'checkpoint original decision violet']]);
+  for (let i = 0; i < 14; i++) {
+    session(s, `handoff-${i}`, NOW, [['note', `${'진행 기록 '.repeat(350)}checkpoint ${i} ${'인계 문구 '.repeat(80)}`]]);
+  }
+  for (const ledger of ['session', 'hits', 'focus']) {
+    const r = s.recall({ query: 'checkpoint', passages: ledger === 'focus' });
+    const out = renderRecall(r, 'raw', 3000, s, { ledger });
+    assert.match(out, /checkpoint original decision violet/);
+    const notes = out.split('\n').filter((l) => /^▶ ev#\d+ note/.test(l));
+    assert.ok(notes.length > 0 && notes.length < 14, ledger);
+    assert.ok(notes.reduce((sum, l) => sum + estimateTokens(l) + 1, 0) <= 300, ledger);
   }
 });
 

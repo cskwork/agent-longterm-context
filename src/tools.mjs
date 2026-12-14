@@ -313,7 +313,7 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   // 원문은 세션 원장으로: 상태 쪽이 쓰고 남은 예산을 모두 준다(상태 쪽은 많아도 절반까지).
   const hasState = sections.some((x) => x.lines.length > 0);
   const head = hasState ? compose({ header, budget: Math.max(MIN_BUDGET, Math.floor(limit / 2)), footerHint, sections }) : { text: header.join('\n'), usedTokens: estimateTokens(header.join('\n')) };
-  const title = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 사용자 발화는 원문 그대로, 그 밖은 전체 상위권의 사용자 외 최상위 발화 하나(상한 적용)와 짧은 답은 전문, 나머지는 걸린 대목. 펼치기: context_read)';
+  const title = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 사용자 발화는 원문 그대로, 그 밖은 전체 상위권의 사용자 외 최상위 발화 하나(상한 적용)와 짧은 답은 전문, 긴 노트는 짧은 일치 구간. 펼치기: context_read)';
   const focusTitle = '## 원문 (세션별·날짜순. ▶ = 검색에 걸린 발화. 긴 원문은 걸린 대목만, 사용자 적중 뒤 에이전트 답을 함께. 도구 줄은 없음. 펼치기: context_read)';
   const prefix = [head.text, '', ledger === 'focus' ? focusTitle : title].join('\n');
   const room = limit - estimateTokens(prefix) - 2 - (skipNote ? estimateTokens(skipNote) + 1 : 0);
@@ -323,7 +323,7 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   const sessions = foldSessions(marked, r.searchTerms ?? r.terms, store);
   const packed = ledger === 'focus'
     ? packFocus({ sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now() })
-    : packLedger({ sessions, terms: r.terms, budget: room, now: store.now(), mode: ledger });
+    : packLedger({ sessions, terms: r.terms, noteTerms: r.searchTerms ?? r.terms, termWeights: r.termWeights, budget: room, now: store.now(), mode: ledger });
   return view([prefix, ...packed.lines, ...(skipNote ? [skipNote] : [])].join('\n'), packed);
 }
 

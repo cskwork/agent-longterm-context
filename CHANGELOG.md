@@ -2,6 +2,12 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [0.9.6] — 2026-12-14
+
+- **Ticket continuation.** The previous-session block uses the ticket marker in the opening user prompt to select a session on the same ticket and project. Ordinary sessions continue from ordinary sessions. When a new ticket has no matching history the block is omitted. Existing banks work without migration.
+- **Long handoff notes.** Recall shows short query-matched excerpts of notes longer than 1,500 characters. When other evidence matches, up to 10% of the raw ledger budget is used to select long-note excerpts. A session matched only by a long note no longer brings in unrelated neighboring turns. Use the event ID with `context_read` to expand the source.
+- **Paired replay against v0.9.5.** On one board workflow the auto-recall hook switched from an unrelated main session to the preceding session on the same ticket. At a 3,000-token manual recall budget, two older notes fell from 964 displayed characters to zero, while displayed user and agent evidence grew from 1,478 to 2,365 characters (11 to 13 lines). The number of displayed session groups fell from four to three. Counts include each displayed line's labels. This replay measures context composition for one query.
+
 ## [0.9.5] — 2026-12-14
 
 - **Scoped focus recall.** Repeated passages keep their source occurrences. Date ranges, project scoping and excluded sessions can now return an earlier matching occurrence. A commit hash in an older version of a repeated passage can also be searched directly.

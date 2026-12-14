@@ -78,3 +78,8 @@ function removedSiblingRepo(start) {
 export function sessionKind(firstUserText) {
   return machinePromptKind(firstUserText ?? '') ?? 'main';
 }
+
+/** 보드가 프롬프트 맨 앞에 붙인 세션 표식. 본문에서 언급하거나 인용한 티켓은 세션을 바꾸지 않는다. */
+export function ticketFromPrompt(text = '') {
+  return /^\[(?:티켓 세션|ticket session) ([a-z0-9]+-\d+)\]/i.exec(text)?.[1].toUpperCase() ?? null;
+}
