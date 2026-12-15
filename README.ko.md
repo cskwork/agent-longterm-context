@@ -1,6 +1,6 @@
 # agent-longterm-context
 
-**0.9.0** [OpenCode 2 수집, 보관, 백업 검증과 Herdr 지표](docs/maintenance.md)
+**0.9.1** 100·120 같은 작은 `context_state` 예산도 예산 안의 짧은 상태를 돌려준다 · [0.9.0: OpenCode 2 수집, 보관, 백업 검증과 Herdr 지표](docs/maintenance.md)
 
 [English README](README.md) · [변경 기록](CHANGELOG.md)
 

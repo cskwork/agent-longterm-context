@@ -1,6 +1,6 @@
 # agent-longterm-context (ALC)
 
-**0.9.0** [OpenCode 2 collection, archives, verified backups and Herdr metrics](docs/maintenance.md)
+**0.9.1** Small `context_state` budgets such as 100 or 120 return a compact, in-budget state · [0.9.0: OpenCode 2 collection, archives, backups and Herdr metrics](docs/maintenance.md)
 
 **Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies.**
 

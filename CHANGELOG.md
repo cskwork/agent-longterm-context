@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 · 2026-12-15
+
+- `context_state` no longer fails with `INVALID_INPUT` for valid budgets below about 140. The fixed header used about 97 estimated tokens, so `budget` 100 or 120 in a populated bank was rejected although 100–50000 is supported. When the header would take more than half the content room, state now uses a compact header. It keeps the bank, branch, counts and the confirmed/inferred distinction. Long bank and branch names are shortened with `…`.
+- Omission notes now count against the budget. A long note is replaced by a total count, and later lines are dropped if needed. The response stays within the requested budget, and the budget is never raised. This also affects small `context_recall`, `context_history` and `context_diff` outputs in which the previous note exceeded the budget.
+
 ## 0.9.0 · 2026-12-12
 
 - E28 synthetic preservation against v0.8.5: 320/320 before and after, 64 negatives, FP 0, FN 0, 128/128 cold records restored.
