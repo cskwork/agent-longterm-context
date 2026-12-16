@@ -8,7 +8,26 @@
 
 Node 22 내장 `node:sqlite` 위에서 MCP 서버(stdio)나 CLI 로 돈다. 원문은 덧붙이기만 하는 방식으로 보존하고 어휘로 검색한다. 그 위에 "현재 이해 상태"를 두고 명시적인 원자 연산(`ADD / UPDATE / CONFIRM / REJECT / LINK / BRANCH / MERGE`)으로 갱신하며, 사용자가 확정한 지시와 에이전트가 추론한 것을 따로 둔다.
 
-> **0.8.0 새 소식:** 도메인 특화 코딩 메모리 전면 개선(`camelCase`·한영 복합어·코딩 별칭 회상 80→100%, 전역 뱅크 프로젝트 오염 60.5→0%, 확정 제약 자동 주입, 범용 로그 소음 정제, 실패 `tool_result` 에러 시그니처, `inferred` 노후화 배지, `focus @8k` 기본값 적용). 전체 실측 보고서(LongMemEval-S 470문항 + Haiku 5.5 + `gpt-6-luna` + 도메인 코딩 EXP-1..10): [docs/domain-coding-benchmark.ko.md](docs/domain-coding-benchmark.ko.md) · [변경 기록](CHANGELOG.md).
+## 빠른 설치
+
+필요한 것: **Node.js 22.13 이상**. 외부 npm 패키지 없음(`npm install` 불필요).
+
+에이전트에게 이렇게 말한다.
+
+```
+https://github.com/kimseungdae/agent-longterm-context 를 clone 하고 AGENTS.md 의 설치 절차를 따라 설치해 줘. 뱅크 이름은 my-project.
+```
+
+직접 설치할 때:
+
+```sh
+git clone https://github.com/kimseungdae/agent-longterm-context.git
+cd agent-longterm-context
+node bin/alc.mjs doctor          # 마지막 줄 "모두 통과"
+claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-project
+```
+
+코딩 환경 권장 설정, 자동 회상 훅, 다른 클라이언트 연결은 [빠른 설치 자세히](#빠른-설치-자세히)를 본다.
 
 ## 왜 쓰는가
 
@@ -113,7 +132,7 @@ M 세트는 문항당 약 150만 토큰으로, 여기서 쓴 모델의 컨텍스
 
 ---
 
-## 빠른 설치
+## 빠른 설치 자세히
 
 필요한 것: **Node.js 22.13 이상**. 외부 npm 패키지 없음(`npm install` 불필요).
 

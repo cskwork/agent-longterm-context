@@ -10,7 +10,26 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
-> **New in 0.8.0:** domain-specific coding memory overhaul (`camelCase`/Korean-English compounds, global-bank project isolation `60.5% → 0%`, confirmed-constraint auto-injection, universal log noise sanitizer, failed `tool_result` error signatures, `inferred` staleness badges, and `focus @8k` out-of-the-box defaults). Full benchmark report (LongMemEval-S 470q + Haiku 5.5 + `gpt-6-luna` + domain coding EXP-1..10): [docs/domain-coding-benchmark.ko.md](docs/domain-coding-benchmark.ko.md) · [changelog](CHANGELOG.md).
+## Quick install
+
+Requires **Node.js 22.13+**. No npm packages (`npm install` is not needed).
+
+Tell your coding agent:
+
+```
+Clone https://github.com/kimseungdae/agent-longterm-context and install it by following AGENTS.md. Use the bank name my-project.
+```
+
+Or install it yourself:
+
+```sh
+git clone https://github.com/kimseungdae/agent-longterm-context.git
+cd agent-longterm-context
+node bin/alc.mjs doctor          # last line: 모두 통과 (all checks passed)
+claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-project
+```
+
+Recommended coding setup, the auto-recall hook, and other clients: [Quick install details](#quick-install-details).
 
 ## Why use it
 
@@ -115,7 +134,7 @@ How to reproduce, the judge prompts, and every answer of every run: [bench/longm
 
 ---
 
-## Quick install
+## Quick install details
 
 Requires **Node.js 22.13+**. No npm packages (`npm install` is not needed).
 
