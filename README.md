@@ -1,5 +1,7 @@
 # agent-longterm-context (ALC)
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/kimseungdae-agent-longterm-context-qyyzav?v=3a8955784970ffeba63295a3dd45cb81)](https://m8ven.ai/mcp/kimseungdae-agent-longterm-context-qyyzav?s=readme)
+
 **Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies.**
 
 On [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) (all 500 questions) Claude Haiku 5.5 answers **92.6%** correctly with this memory, at **$0.0065 per question**. The same model reading the whole history in its prompt scored 92.0% on a 50-question sample at $0.25 per question.
