@@ -6,7 +6,7 @@ import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
 import { CERTAINTIES, KINDS, LIMITS, MAIN, MAX_QUERY_SETS, MAX_SKIP_SESSIONS, RELS, ROLES, Store } from './store.mjs';
-import { compose, checkBudget, estimateTokens, tokenPrefix, FOOTER_RESERVE, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+import { compose, checkBudget, estimateTokens, FOOTER_RESERVE, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 import { packFocus, packLedger } from './ledger.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 
@@ -378,6 +378,13 @@ function readFence(body) {
   return char.repeat(lengths[char] + 1);
 }
 
+/** 글자 비용을 1/4 토큰 단위로 센다. estimateTokens 는 이 합을 4로 나눠 올린 값이다. @param {string} text */
+function quarters(text) {
+  let q = 0;
+  for (const ch of text) q += /** @type {number} */ (ch.codePointAt(0)) < 128 ? 1 : 4;
+  return q;
+}
+
 /**
  * 요청한 원문(asked=true)에 예산을 먼저 배정하고, 남는 예산으로 가까운 이웃 발화를 시간 순으로 채운다.
  * 긴 이웃 발화가 요청한 원문을 밀어내는 문제를 막는다. 못 실은 요청 원문은 남는 자리만큼 안내에 id 를 적는다.
@@ -407,7 +414,7 @@ export function renderRead(evs, limit) {
       const fence = readFence(value);
       return `${label}\n${fence}\n${value}\n${fence}`;
     };
-    return { body, format, full: format(body) };
+    return { body, fenced, format, full: format(body) };
   };
   const rows = new Map();
   const getRow = (index) => {
@@ -421,22 +428,35 @@ export function renderRead(evs, limit) {
 
   const add = (index, allowance) => {
     if (allowance < 1) return;
-    const { body, format, full } = getRow(index);
+    const { body, fenced, format, full } = getRow(index);
     let line = full;
     if (cost(line) > allowance) {
       const suffix = `\n… [${body.length}자 중 일부]`;
-      const chars = [...body];
-      const clipped = (length) => format(chars.slice(0, length).join('')) + suffix;
-      // 본문 접두사만으로 allowance 를 넘는 길이는 맞을 수 없으므로 tokenPrefix 로 위쪽 한계를 좁힌다.
+      // 근사 토큰은 글자 비용(1/4 토큰 단위)의 합을 올린 값이다. 그래서 접두사별 누적 비용과 끝 위치를 한 번만 세고,
+      // 탐색 중에는 글을 만들지 않고 셈만 한다. 울타리 길이만 접두사에 따라 달라지므로 따로 더한다.
+      // 본문만으로 allowance 를 넘는 접두사는 맞을 수 없으므로 거기서 세기를 멈춘다(긴 원문도 예산만큼만 센다).
+      const ends = [0];
+      const sums = [0];
+      for (const ch of body) {
+        const sum = sums[sums.length - 1] + (/** @type {number} */ (ch.codePointAt(0)) < 128 ? 1 : 4);
+        if (sum > 4 * allowance) break;
+        ends.push(ends[ends.length - 1] + ch.length);
+        sums.push(sum);
+      }
+      const fixed = quarters(format('') + suffix) - (fenced ? 2 * readFence('').length : 0);
+      const fits = (length) => {
+        const fence = fenced ? 2 * readFence(body.slice(0, ends[length])).length : 0;
+        return Math.ceil((fixed + fence + sums[length]) / 4) + 1 <= allowance;
+      };
       let lo = 0;
-      let hi = [...tokenPrefix(body, allowance)].length;
+      let hi = ends.length - 1;
       while (lo < hi) {
         const mid = Math.ceil((lo + hi) / 2);
-        if (cost(clipped(mid)) <= allowance) lo = mid;
+        if (fits(mid)) lo = mid;
         else hi = mid - 1;
       }
       if (!lo) return;
-      line = clipped(lo);
+      line = format(body.slice(0, ends[lo])) + suffix;
     }
     selected.set(index, line);
     room -= cost(line);
