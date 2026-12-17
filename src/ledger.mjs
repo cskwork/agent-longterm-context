@@ -245,6 +245,11 @@ const FOCUS_DEFAULT = 550;
 const FOCUS_FULL = 3600;
 const FOCUS_CONTEXT = 450;
 const FOCUS_RESERVE = 120;
+// compact(훅 출력이 글자 상한을 넘을 때): 에이전트 발화 발췌 폭에 곱하는 비율과 최소 폭. 사용자 발화 폭은 그대로 둔다.
+// 정답 발화의 대부분이 사용자 발화라(위 원장 설명), 에이전트 발췌를 줄여 생긴 자리에 세션을 더 싣는 편이 근거를 더 많이 싣는다.
+// LongMemEval-S 470문항, 훅 9,500자: 근거 발화가 모두 실린 문항 308 → 380(겹친 발췌 제거 포함, bench/longmemeval/evidence-loss.mjs).
+export const FOCUS_COMPACT_AGENT = 0.3;
+const FOCUS_COMPACT_MIN = 150;
 
 /**
  * 드문 낱말 가중치 합이 가장 큰 대목을 고른다. @param {string} text @param {string[]} terms
@@ -300,10 +305,11 @@ function snippetSig(body) {
 /**
  * 패시지 검색 결과를 예산 안에 담는다(세션 순위대로, 표시는 날짜순).
  * 한 세션이 남은 예산이나 세션당 상한을 넘으면 발췌 폭·앞뒤 맥락을 단계적으로 줄여 1순위 세션이 통째로 빠지지 않게 한다.
- * @param {{sessions: any[], terms: string[], termWeights: Map<string, number>, budget: number, now: string}} o
+ * compact 면 에이전트 발화 발췌 폭을 FOCUS_COMPACT_AGENT 배로 줄인다(글자 상한이 있는 훅 출력용).
+ * @param {{sessions: any[], terms: string[], termWeights: Map<string, number>, budget: number, now: string, compact?: boolean}} o
  * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
  */
-export function packFocus({ sessions: input, terms, termWeights, budget, now }) {
+export function packFocus({ sessions: input, terms, termWeights, budget, now, compact = false }) {
   const { sessions, omitted } = prepareLedgerNotes(input, terms, termWeights, budget);
   const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
   const room = Math.max(0, budget - FOCUS_RESERVE);
@@ -357,13 +363,20 @@ export function packFocus({ sessions: input, terms, termWeights, budget, now }) 
       const hs = hitsByEv.get(e.id);
       const h = hs?.[0];
       let w = h && level === 0 && e.id === fullId ? FOCUS_FULL : h ? (tiers.find(([top]) => h.rank < top) ?? [0, defW])[1] : ctxW;
+      if (compact && e.role !== 'user') w = Math.min(w, Math.max(FOCUS_COMPACT_MIN, Math.floor(w * FOCUS_COMPACT_AGENT)));
       if (level === 3) w = Math.max(80, Math.min(w, Math.floor(maxTok * 1.1)));
       const slices = hs && hs.length > 1 && e.text.length > w && maxSlices > 1 ? hs.slice(0, maxSlices) : [h];
+      // 같은 원문의 두 번째 패시지 발췌가 앞 발췌 범위와 겹치면 싣지 않는다(겹친 글이 두 번 실려 자리를 먹는다)
+      let prevEnd = -1;
       for (const sl of slices) {
         let src = e.text;
         if (sl?.passageText && e.text.length > w) {
           const margin = Math.max(0, Math.floor((w - sl.passageText.length) / 2));
-          src = e.text.slice(Math.max(0, sl.start_pos - margin), Math.min(e.text.length, sl.end_pos + margin));
+          const from = Math.max(0, sl.start_pos - margin);
+          const to = Math.min(e.text.length, sl.end_pos + margin);
+          if (from < prevEnd) continue;
+          prevEnd = to;
+          src = e.text.slice(from, to);
         }
         const body = flat(src).length <= w ? flat(src) : h ? bestWindowWeighted(src, terms, termWeights, w) : cap(src, w);
         const sig = snippetSig(body);
