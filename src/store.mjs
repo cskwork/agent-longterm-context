@@ -731,7 +731,7 @@ export class Store {
   /**
    * 상태 연산 여러 개를 한 트랜잭션으로 적용한다. 하나라도 실패하면 전부 되돌린다.
    * event 를 주면 같은 트랜잭션에서 원문으로 남기고, events 를 따로 주지 않은 연산의 출처로 쓴다.
-   * verify(도구 경로): 뱅크에 신뢰 사용자 발화가 있으면 confirmed 는 출처가 사용자가 실제로 친 말일 때만 인정한다.
+   * verify(도구 경로): 뱅크에 훅(--log)이 남긴 신뢰 사용자 발화가 있으면 confirmed 는 출처가 사용자가 실제로 친 말일 때만 인정한다.
    * ADD·UPDATE 는 확인되지 않으면 inferred 로 낮춰 저장하고(결과에 downgraded), CONFIRM 은 거절한다.
    * 에이전트가 도구 결과·웹 페이지에서 읽은 글이 확정 제약으로 매 세션 주입되는 것을 막는다.
    * @param {{ops: object[], event?: {role: string, text: string, session?: string}, verify?: boolean}} input
@@ -740,7 +740,9 @@ export class Store {
     if (!Array.isArray(ops) || ops.length === 0) throw new AlcError('INVALID_INPUT', 'ops 는 연산 1개 이상인 배열이어야 함');
     return this.tx(() => {
       const ev = event === undefined ? null : this.#insertEvent({ role: event?.role, text: event?.text, session: event?.session });
-      const verifyOn = verify && Boolean(this.db.prepare("SELECT 1 FROM event_trust t JOIN events e ON e.id = t.event_id WHERE e.role = 'user' LIMIT 1").get());
+      // 검사는 훅(--log)이 사용자 발화를 남긴 적이 있는 뱅크에서만 켠다. 대화 기록 가져오기는 턴이 끝난 뒤(Stop)에 표시하므로,
+      // 그것만 쓰는 설치(--log 없이 import-transcript)에서는 같은 턴에 사용자 말을 그대로 인용한 확정 기록도 출처를 못 찾는다.
+      const verifyOn = verify && Boolean(this.db.prepare("SELECT 1 FROM event_trust t JOIN events e ON e.id = t.event_id WHERE e.role = 'user' AND t.channel = 'hook' LIMIT 1").get());
       const ctx = { batch: randomUUID(), ts: this.now(), ev, refs: new Map(), verify: verifyOn, trusted: /** @type {string[]|null} */ (null) };
       const results = ops.map((op, i) => {
         try {

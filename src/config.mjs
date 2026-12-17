@@ -28,16 +28,17 @@ import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 export const LEDGER_MODES = ['session', 'hits', 'focus'];
 export const PROJECT_SCOPES = ['prefer', 'only', 'all'];
 export const LATER_MODES = ['pointers', 'reminder'];
+export const PROVENANCE_MODES = ['auto', 'off'];
 
 /**
  * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number, maxChars?: number, projectScope?: 'prefer'|'only'|'all', laterMode?: 'pointers'|'reminder', injectConfirmed?: boolean, aliases?: boolean|Record<string, string[]>}} RecallDefaults
- * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, file: string|null}} Config
+ * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, provenance: 'auto'|'off', file: string|null}} Config
  */
 
 /** @param {string} home @returns {Config} */
 export function loadConfig(home) {
   const file = path.join(home, 'config.json');
-  if (!fs.existsSync(file)) return { banks: [], recall: {}, telemetry: false, file: null };
+  if (!fs.existsSync(file)) return { banks: [], recall: {}, telemetry: false, provenance: 'auto', file: null };
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -51,7 +52,9 @@ export function loadConfig(home) {
     return /** @type {[string, string, string]} */ ([realDir(dir), validateName('bank', bank), path.resolve(dir)]);
   });
   if (raw.telemetry !== undefined && typeof raw.telemetry !== 'boolean') throw new AlcError('CONFIG', `${file}: telemetry 는 true/false`);
-  return { banks, recall: checkRecall(raw.recall ?? {}, file), telemetry: raw.telemetry === true, file };
+  // 확정 항목 출처 검사: auto = 훅(--log)이 사용자 발화를 남긴 적이 있는 뱅크에서 켬, off = 끔
+  if (raw.provenance !== undefined && !PROVENANCE_MODES.includes(raw.provenance)) throw new AlcError('CONFIG', `${file}: provenance 는 ${PROVENANCE_MODES.join(' / ')}`);
+  return { banks, recall: checkRecall(raw.recall ?? {}, file), telemetry: raw.telemetry === true, provenance: raw.provenance ?? 'auto', file };
 }
 
 /** 심볼릭 링크를 풀어 비교한다(없는 경로는 그대로) @param {string} dir */
