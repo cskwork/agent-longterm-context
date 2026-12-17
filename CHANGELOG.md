@@ -2,6 +2,12 @@
 
 All notable changes to this project. Every benchmark number below comes from a result file in [bench/longmemeval/results/](bench/longmemeval/results/), with the question, the gold answer, the model's answer, and the verdict on every line.
 
+## [0.9.7] — 2026-12-17
+
+- **Tolerant tool input.** `context_recall` now accepts `queries` given as an array of arrays (each inner array is joined with spaces into one query set), as a string holding a JSON array, or as a single string (one set). The 6-set limit and the 200-character limit per set are checked after this conversion. Malformed JSON is treated as a plain string.
+- **`context_read` without IDs.** A call with no IDs returns an error that says to run `context_recall` first and pass the shown event IDs (`ev#123` → `123`). `id` (one integer), `"#123"`, `"ev#123"`, `"1, 2"` and a JSON array string are accepted and converted to `ids`; unrecognizable IDs are still rejected. Tool descriptions and schemas show the correct forms.
+- **Limit.** Telemetry counts query sets only when `queries` arrives as an array, so a JSON-string `queries` is logged as 0 sets.
+
 ## [0.9.6] — 2026-12-14
 
 - **Ticket continuation.** The previous-session block uses the ticket marker in the opening user prompt to select a session on the same ticket and project. Ordinary sessions continue from ordinary sessions. When a new ticket has no matching history the block is omitted. Existing banks work without migration.

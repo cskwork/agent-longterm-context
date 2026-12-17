@@ -100,7 +100,7 @@
 | `context_apply` | 상태 연산 여러 개를 원자 적용 | `ops[]`(1~50), `event?{role,text}` |
 | `context_log` | 원문만 남기기(상태 불변) | `role` `text` `session?` |
 | `context_recall` | 상태 항목·probe·원문 순위 검색. 원문은 원장(걸린 세션의 사용자 발화 전부 + 에이전트 발화는 걸린 대목, 날짜순)으로 돌려준다 | `query` `queries?` `skip_sessions?` `since?` `until?` `status?` `depth?` `limit?` `budget?` |
-| `context_read` | recall 이 보여 준 원문의 전문 + 같은 세션 앞뒤 발화 | `ids` `around?` `budget?` |
+| `context_read` | recall 이 보여 준 원문의 전문 + 같은 세션 앞뒤 발화. ids 가 없으면 먼저 recall 로 찾을 것 | `ids`(정수 배열, 예: `[123]`) 또는 `id` `around?` `budget?` |
 | `context_history` | 한 항목의 모든 버전·연산·관계·출처 | `id` |
 | `context_probe` | 답하지 못한 질문 등록 / 답 위치 연결 | `question` `note?` `items?` `events?` 또는 `id`+연결 |
 | `context_diff` | 두 시점 사이 상태 차이 | `from` `to?` `branch?` |

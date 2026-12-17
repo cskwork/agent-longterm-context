@@ -207,3 +207,20 @@ test('계측이 꺼져 있으면 도구 호출 기록을 만들지 않는다', a
   await srv.request('tools/call', { name: 'context_recall', arguments: { query: '아무거나', queries: ['다른 말'] } });
   if (process.env.ALC_TELEMETRY !== 'on') assert.equal(fs.existsSync(path.join(home, 'logs', 'tool-calls.jsonl')), false);
 });
+
+test('MCP 왕복: 배열의 배열 queries 는 받고, 빈 context_read 는 다음 할 일을 알려 준다', async (t) => {
+  const srv = startServer(t);
+  await srv.request('initialize', INIT);
+  srv.notify('notifications/initialized');
+  await srv.request('tools/call', { name: 'context_log', arguments: { role: 'user', text: '숫자 키패드의 삭제 키가 안 눌린다' } });
+  const nested = await srv.request('tools/call', { name: 'context_recall', arguments: { query: '키패드 삭제 키', queries: [['키패드', '숫자'], ['삭제 키', '터치']] } });
+  assert.equal(nested.result.isError, false);
+  const asJson = await srv.request('tools/call', { name: 'context_recall', arguments: { query: '키패드 삭제 키', queries: '[["키패드","숫자"],["삭제 키","터치"]]' } });
+  assert.equal(asJson.result.isError, false);
+  const empty = await srv.request('tools/call', { name: 'context_read', arguments: {} });
+  assert.equal(empty.result.isError, true);
+  assert.match(empty.result.content[0].text, /먼저 context_recall 로 찾은 뒤/);
+  const one = await srv.request('tools/call', { name: 'context_read', arguments: { id: '#1' } });
+  assert.equal(one.result.isError, false);
+  assert.match(one.result.content[0].text, /삭제 키/);
+});
