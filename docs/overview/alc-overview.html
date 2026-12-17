@@ -57,7 +57,7 @@
 <!-- ============ 1. 표지 + 한 장 요약 ============ -->
 <section class="page">
   <div style="margin-top:2mm">
-    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.10.2 · 원본 v0.9.3·v0.9.5·v0.9.7 반영 · 기준 a146c33</span><span class="tag">2026-12-18 기준</span>
+    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.10.3 · 원본 v0.9.3·v0.9.5·v0.9.7 반영 · 기준 a146c33</span><span class="tag">2026-12-18 기준</span>
     <h1>agent-longterm-context<br><span style="font-size:15pt;color:#4b5563;font-weight:600">구조와 원리 — 다이어그램으로 읽기</span></h1>
     <p class="lead">한 줄 요약: <b>대화 원문은 손대지 않고 SQLite에 쌓기만 하고, 질문이 오면 낱말로 찾아서 "원장(ledger)"이라는 읽기 좋은 형태로 붙여 준다.</b> 그 위에 사용자의 결정·제약을 <b>명시적인 연산</b>으로 관리하는 "현재 이해 상태" 층이 따로 있다.</p>
   </div>
@@ -690,6 +690,7 @@
     <tr class="new"><td>v0.10.0 원본 반영 <span class="nb up">upstream</span></td><td>–</td><td class="hl">스키마 4: 반복 조각의 출처를 모두 남겨 기간·프로젝트·제외 세션 조건에서도 옛 원문을 찾는다(원본 v0.9.5, 489 MB 뱅크 갱신 19.9초). 훅 <code>--log</code>가 사용자 발화를 남긴 적이 있는 뱅크에서는(<code>"provenance": "off"</code>로 끔) 확정 항목이 사용자가 친 말을 출처로 가질 때만 확정으로 저장한다(원본 v0.9.3, 포크는 훅 기록이 있을 때만 검사). 후보 제한 SQL을 <code>INTERSECT</code>로 바꿔 실제 프롬프트 8개 회상 합계가 5,533ms에서 3,891ms로 줄었다(원본 v0.9.7). LongMemEval-S 검색 470문항 결과는 바뀌지 않았다.</td></tr>
     <tr class="new"><td>v0.10.1 출력 정정 <span class="nb">포크</span></td><td>–</td><td class="hl">생략 안내가 들어가는지를 실제로 이어 붙인 글로 잰다(<code>context_state</code> 등이 섹션별 생략 개수를 다시 보여 줌). <code>context_read</code>가 예산에 못 실은 요청 원문의 id를 남는 자리만큼 안내에 적는다(<code>외 N건</code>으로 줄임). 실린 원문은 v0.10.0과 같고, 무작위 8,000회에서 예산 초과 0회</td></tr>
     <tr class="new"><td>v0.10.2 원문 자르기 속도 <span class="nb">포크</span></td><td>–</td><td class="hl"><code>context_read</code>가 긴 원문을 자를 때 글자별 비용 합을 한 번만 세고 셈만으로 탐색한다. 19,200자 원문 하나 5.2→0.8 ms(코드 6.1→2.0 ms), 출력은 v0.10.1과 같다(무작위 15,000회·실제 읽기 3,000회)</td></tr>
+    <tr class="new"><td>v0.10.3 오래된 Hermes 호환 <span class="nb">포크</span></td><td>–</td><td class="hl">Hermes 플러그인이 <code>spawn_context_thread</code>가 없는 Hermes(v0.20.4)에서도 불러와진다. 없으면 같은 일을 하는 자체 함수를 쓴다. Windows 실제 Hermes에서 확인</td></tr>
   </table>
 </section>
 

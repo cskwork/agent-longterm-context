@@ -24,7 +24,16 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from agent.memory_provider import MemoryProvider, RecallStatus, is_trivial_prompt, spawn_context_thread
+from agent.memory_provider import MemoryProvider, RecallStatus, is_trivial_prompt
+try:
+    from agent.memory_provider import spawn_context_thread
+except ImportError:  # Hermes before spawn_context_thread (v0.20.4, 2026.8.18, still on a Windows PC)
+    import contextvars
+
+    def spawn_context_thread(fn, name=None):
+        # Same effect for this plugin: run fn in a daemon thread under the caller's contextvars.
+        ctx = contextvars.copy_context()
+        return threading.Thread(target=ctx.run, args=(fn,), name=name, daemon=True)
 from tools.registry import tool_error
 
 logger = logging.getLogger(__name__)

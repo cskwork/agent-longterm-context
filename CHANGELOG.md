@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.3 · 2026-12-18
+
+The Hermes plugin loads again on Hermes versions without `spawn_context_thread`.
+
+- **Old Hermes.** `integrations/hermes/alc/__init__.py` imported `spawn_context_thread` directly. Hermes v0.20.4 (2026.8.18) does not have it, so the plugin failed with ImportError and Hermes had no ALC memory. The installer copies this file on every sync, so a hand fix on the PC was overwritten. The plugin now falls back to a local function that runs the job in a daemon thread under the caller's contextvars, the same effect for this plugin.
+- **Checked** with real imports: Hermes v0.20.4 on Windows (before: ImportError, after: loads), current Hermes on macOS (uses Hermes's own function), and a stand-in old Hermes. The background thread sees the caller's context in all three.
+
 ## 0.10.2 · 2026-12-18
 
 `context_read` clips long events faster. Output is byte-identical to 0.10.1.
