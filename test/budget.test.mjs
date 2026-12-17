@@ -51,6 +51,65 @@ test('context_state: 예산이 작으면 확정 항목부터 싣고 나머지는
   assert.throws(() => runTool('context_state', { budget: 10 }, ctx), /budget|100 이상/);
 });
 
+test('context_state: project 와 작은 예산(100·120)도 오류 없이 예산 안 개수·확정/추론 구분을 낸다', (t) => {
+  const ctx = toolCtx(t);
+  const project = '/work/repo';
+  const ops = [];
+  for (let i = 0; i < 6; i++) ops.push(add(`결정 ${i}`, `내용 ${i}`, { project }));
+  for (let i = 0; i < 3; i++) ops.push(add(`추론 ${i}`, `짐작 ${i}`, { kind: 'intent', certainty: 'inferred', project }));
+  runTool('context_apply', { ops }, ctx);
+  for (const budget of [100, 120]) {
+    const r = runTool('context_state', { project, budget }, ctx);
+    assert.ok(estimateTokens(r.text) <= budget, `budget ${budget}: ${estimateTokens(r.text)}\n${r.text}`);
+    assert.match(r.text, /확정 6=따를 것/);
+    assert.match(r.text, /추론 3=미확인/);
+    assert.match(r.text, /생략/);
+    assert.equal(r.data.items.length, 9, '데이터는 줄이지 않는다');
+  }
+  const r120 = runTool('context_state', { project, budget: 120 }, ctx).text;
+  assert.match(r120, /^- #\d+ \[decision·확정\]/m, '120 에서는 확정 항목을 하나 이상 싣는다');
+  const shown = (r120.match(/^- #/gm) ?? []).length;
+  const omitted = [...r120.slice(r120.lastIndexOf('(예산')).matchAll(/(\d+)건/g)].reduce((n, m) => n + Number(m[1]), 0);
+  assert.equal(shown + omitted, 9, `보인 줄 + 생략 수 = 전체 항목\n${r120}`);
+});
+
+test('context_state: 긴 뱅크·분기 이름과 큰 뱅크에서도 작은 예산은 예산 안, 큰 예산 글은 그대로', (t) => {
+  const bank = `b${'x'.repeat(63)}`;
+  const branch = `alt-${'y'.repeat(60)}`;
+  const ctx = toolCtx(t, bank);
+  const ops = [];
+  for (let i = 0; i < 300; i++) ops.push(add(`결정 ${i}`, `내용 ${'나'.repeat(60)} ${i}`));
+  for (let i = 0; i < 100; i++) ops.push(add(`추론 ${i}`, `짐작 ${i}`, { kind: 'intent', certainty: 'inferred' }));
+  for (let i = 0; i < 20; i++) ops.push(add(`질문 ${i}`, `무엇 ${i}`, { kind: 'question', certainty: 'inferred' }));
+  for (let start = 0; start < ops.length; start += 50) runTool('context_apply', { ops: ops.slice(start, start + 50) }, ctx);
+  runTool('context_apply', { ops: [{ op: 'BRANCH', branch, reason: '대안' }] }, ctx);
+  runTool('context_apply', { ops: [add('분기 결정', '분기 내용', { branch })] }, ctx);
+  runTool('context_probe', { question: '아직 모르는 질문' }, ctx);
+  for (const br of ['main', branch]) {
+    for (const budget of [100, 101, 120, 137, 150, 200, 250, 400]) {
+      const text = runTool('context_state', { branch: br, budget }, ctx).text;
+      assert.ok(estimateTokens(text) <= budget, `${br} budget ${budget}: ${estimateTokens(text)}\n${text}`);
+      assert.match(text, /확정/);
+      assert.match(text, /추론/);
+      assert.match(text, /생략/);
+    }
+  }
+  const big = runTool('context_state', { budget: 50000 }, ctx).text;
+  assert.ok(big.startsWith(`# 장기 맥락 상태 (bank=${bank}, branch=main)\n`), '큰 예산은 기본 머리말 그대로');
+  assert.doesNotMatch(big, /생략/);
+  assert.match(big, /활성 항목 420 \(확정 300, 추론 100, 질문 20\)/);
+});
+
+test('compose: 생략 안내가 길어도 예산을 넘지 않는다', () => {
+  const sections = Array.from({ length: 5 }, (_, s) => ({ title: `## 아주 긴 섹션 제목 ${s} ${'가'.repeat(20)}`, lines: Array.from({ length: 30 }, (_, i) => `- ${s}.${i} ${'x'.repeat(40)}`), share: 1 }));
+  for (const budget of [100, 150, 300, 1000]) {
+    const r = compose({ header: ['# 머리'], sections, budget, footerHint: 'context_recall 로 찾을 것' });
+    assert.ok(estimateTokens(r.text) <= budget, `budget ${budget}: ${estimateTokens(r.text)}`);
+    assert.ok(r.usedTokens <= budget);
+    assert.match(r.text, /생략/);
+  }
+});
+
 test('context_recall: 예산 안에서 항목·원문을 모두 싣는다', (t) => {
   const ctx = toolCtx(t);
   for (let i = 0; i < 30; i++) runTool('context_log', { role: 'user', text: `배포 일정 논의 ${i}: ${'다'.repeat(100)}` }, ctx);

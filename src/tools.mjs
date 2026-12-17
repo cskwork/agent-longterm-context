@@ -6,7 +6,7 @@ import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
 import { CERTAINTIES, KINDS, LIMITS, MAIN, MAX_QUERY_SETS, MAX_SKIP_SESSIONS, RELS, ROLES, Store } from './store.mjs';
-import { compose, checkBudget, estimateTokens, tokenPrefix, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+import { compose, checkBudget, estimateTokens, tokenPrefix, FOOTER_RESERVE, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 import { packFocus, packLedger } from './ledger.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 
@@ -179,18 +179,58 @@ export function renderState(st, limit) {
     const staleCount = inferred.filter((i) => i.stale).length;
     if (staleCount > 0) header.push(`재확인 필요 추론 ${staleCount}건: 현재 코드와 대조 후 유효하면 CONFIRM, 바뀌었으면 UPDATE, 불필요하면 REJECT.`);
   }
+  const lines = {
+    confirmed: confirmed.map((i) => itemLine(i)),
+    questions: questions.map((i) => itemLine(i)),
+    inferred: inferred.map((i) => itemLine(i)),
+    branches: st.branches.map((b) => `- ${b.name} (항목 ${b.items}, ${day(b.created_at)})${b.reason ? `: ${preview(b.reason, 120)}` : ''}`),
+    probes: st.openProbes.map((p) => `- p#${p.id} ${preview(p.question, 160)} (${day(p.created_at)})`),
+  };
+  // 기본 머리말이 예산에 들어가면 지금까지와 같은 글을 낸다. 머리말조차 넘치는 작은 예산에서만 짧은 머리말을 쓴다.
+  if (estimateTokens(header.join('\n')) <= limit - FOOTER_RESERVE) {
+    return compose({
+      header,
+      budget: limit,
+      footerHint: 'context_recall 로 찾을 것',
+      sections: [
+        { title: '## 확정 (confirmed)', lines: lines.confirmed, share: 5 },
+        { title: '## 미해결 질문', lines: lines.questions, share: 1 },
+        { title: '## 추론 (inferred, 확인 필요)', lines: lines.inferred, share: 2 },
+        { title: '## 열린 분기', lines: lines.branches, share: 1 },
+        { title: '## 답을 못 찾은 probe', lines: lines.probes, share: 1 },
+      ],
+    }).text;
+  }
+  // 작은 예산: 같은 개수·확정/추론 구분을 짧은 머리말로 싣는다. 예산은 늘리지 않는다.
   return compose({
-    header,
+    header: compactStateHeader(st, { confirmed: confirmed.length, inferred: inferred.length, questions: questions.length, stale: inferred.filter((i) => i.stale).length }, limit - FOOTER_RESERVE),
     budget: limit,
-    footerHint: 'context_recall 로 찾을 것',
+    footerHint: 'context_recall',
     sections: [
-      { title: '## 확정 (confirmed)', lines: confirmed.map((i) => itemLine(i)), share: 5 },
-      { title: '## 미해결 질문', lines: questions.map((i) => itemLine(i)), share: 1 },
-      { title: '## 추론 (inferred, 확인 필요)', lines: inferred.map((i) => itemLine(i)), share: 2 },
-      { title: '## 열린 분기', lines: st.branches.map((b) => `- ${b.name} (항목 ${b.items}, ${day(b.created_at)})${b.reason ? `: ${preview(b.reason, 120)}` : ''}`), share: 1 },
-      { title: '## 답을 못 찾은 probe', lines: st.openProbes.map((p) => `- p#${p.id} ${preview(p.question, 160)} (${day(p.created_at)})`), share: 1 },
+      { title: '## 확정', lines: lines.confirmed, share: 5 },
+      { title: '## 질문', lines: lines.questions, share: 1 },
+      { title: '## 추론(미확인)', lines: lines.inferred, share: 2 },
+      { title: '## 분기', lines: lines.branches, share: 1 },
+      { title: '## probe', lines: lines.probes, share: 1 },
     ],
   }).text;
+}
+
+/**
+ * 작은 예산용 상태 머리말. 앞 후보부터 room 에 맞는 것을 고른다. 긴 뱅크·분기 이름은 끝을 '…' 로 줄인다.
+ * @param {ReturnType<Store['state']>} st @param {{confirmed: number, inferred: number, questions: number, stale: number}} n @param {number} room
+ */
+function compactStateHeader(st, n, room) {
+  const cut = (/** @type {string} */ s, /** @type {number} */ max) => ([...s].length > max ? `${[...s].slice(0, max - 1).join('')}…` : s);
+  const title = (/** @type {number} */ max) => `# 상태 (bank=${cut(st.bank, max)}, branch=${cut(st.branch, max)}${st.at ? `, at=${st.at}` : ''})`;
+  const empty = st.items.length === 0 && st.branches.length === 0 && st.openProbes.length === 0;
+  const tail = `질문 ${n.questions}, 분기 ${st.branches.length}, probe ${st.openProbes.length}${n.stale ? `, 재확인 ${n.stale}` : ''}${empty ? ' (저장된 상태 없음)' : ''}`;
+  const candidates = [
+    [title(64), `확정 ${n.confirmed}=따를 것, 추론 ${n.inferred}=미확인(단정 금지), ${tail}`],
+    [title(24), `확정 ${n.confirmed}=따를 것, 추론 ${n.inferred}=미확인(단정 금지), ${tail}`],
+    [title(12), `확정 ${n.confirmed}, 추론 ${n.inferred}(미확인), ${tail}`],
+  ];
+  return candidates.find((h) => estimateTokens(h.join('\n')) <= room) ?? candidates[candidates.length - 1];
 }
 
 /** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts] */
