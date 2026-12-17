@@ -12,7 +12,7 @@ description: 장기 맥락 저장소(agent-longterm-context MCP) 사용 규칙. 
 | 상황 | 도구 | 비고 |
 |---|---|---|
 | 세션 시작, 작업 주제 전환 | `context_state` | SessionStart 훅이 이미 주입했다면 생략 |
-| 사용자가 결정·제약·선호·목표를 말함 | `context_apply` ADD, `certainty: "confirmed"` | 근거 발언을 `event`(role=user)로 함께 남긴다 |
+| 사용자가 결정·제약·선호·목표를 말함 | `context_apply` ADD, `certainty: "confirmed"` | 사용자 말을 고치지 않고 `event`(role=user)에 그대로 인용한다(여러 발화는 줄바꿈). 설명은 `reason` 에. 자동 회상 훅이 `--log` 로 사용자 발화를 남긴 적이 있는 뱅크에서는 인용이 사용자가 친 말과 맞지 않으면 inferred 로 저장된다 |
 | 에이전트가 사용자 의도를 짐작함 | `context_apply` ADD, `certainty: "inferred"` | 짐작을 confirmed 로 적지 않는다 |
 | 사용자가 짐작을 맞다고 함 | `context_apply` CONFIRM | 확인 발언을 `event` 로 |
 | 사용자가 틀렸다고 함 / 안 하기로 함 | `context_apply` REJECT (`reason` 필수) | 지우지 않는다. 기각 이력이 남는다 |

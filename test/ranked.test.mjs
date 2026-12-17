@@ -85,12 +85,12 @@ test('스키마 1 뱅크를 열면 낱말 색인을 만들고 기존 원문을 �
   v2.close();
   // 스키마 1 상태로 되돌린다: 낱말 색인·세션 색인 없음, user_version 1
   const raw = new DatabaseSync(file);
-  raw.exec('DROP TABLE events_words; DROP INDEX events_session; DROP TABLE passages; DROP TABLE pass_words; DROP TABLE pass_ko; PRAGMA user_version = 1;');
+  raw.exec('DROP TABLE events_words; DROP INDEX events_session; DROP TABLE passage_literals; DROP TABLE passage_occurrences; DROP TABLE passages; DROP TABLE pass_words; DROP TABLE pass_ko; PRAGMA user_version = 1;');
   raw.close();
   const reopened = new Store({ file, bank: 'v1' });
   try {
     assert.equal(reopened.search({ query: 'smoker' }).events[0].text, 'legacy smoker note');
-    assert.equal(/** @type {any} */ (reopened.db.prepare('PRAGMA user_version').get()).user_version, 3);
+    assert.equal(/** @type {any} */ (reopened.db.prepare('PRAGMA user_version').get()).user_version, 4);
     assert.equal(reopened.searchPassages({ query: 'smoker' }).events[0].text, 'legacy smoker note');
   } finally {
     reopened.close(); // Windows 는 열린 파일을 못 지우므로 임시 폴더 정리 전에 닫는다
@@ -118,7 +118,7 @@ test('스키마 2 뱅크를 열면 패시지 색인을 만들고, 도구 줄·�
   ]);
   s0.close();
   const raw = new DatabaseSync(file);
-  raw.exec('DROP TABLE passages; DROP TABLE pass_words; DROP TABLE pass_ko; PRAGMA user_version = 2;');
+  raw.exec('DROP TABLE passage_literals; DROP TABLE passage_occurrences; DROP TABLE passages; DROP TABLE pass_words; DROP TABLE pass_ko; PRAGMA user_version = 2;');
   raw.close();
   const s = new Store({ file, bank: 'v2' });
   t.after(() => s.close());

@@ -57,7 +57,7 @@
 <!-- ============ 1. 표지 + 한 장 요약 ============ -->
 <section class="page">
   <div style="margin-top:2mm">
-    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.9.1 · 작은 상태 예산 수정 · 기준 951b1c0</span><span class="tag">2026-12-15 기준</span>
+    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.10.0 · 원본 v0.9.3·v0.9.5·v0.9.7 반영 · 기준 a146c33</span><span class="tag">2026-12-17 기준</span>
     <h1>agent-longterm-context<br><span style="font-size:15pt;color:#4b5563;font-weight:600">구조와 원리 — 다이어그램으로 읽기</span></h1>
     <p class="lead">한 줄 요약: <b>대화 원문은 손대지 않고 SQLite에 쌓기만 하고, 질문이 오면 낱말로 찾아서 "원장(ledger)"이라는 읽기 좋은 형태로 붙여 준다.</b> 그 위에 사용자의 결정·제약을 <b>명시적인 연산</b>으로 관리하는 "현재 이해 상태" 층이 따로 있다.</p>
   </div>
@@ -687,6 +687,7 @@
     <tr><td>상태 층</td><td>연산 7종, 확정/추론, 시점 복원, probe</td><td><span class="nb">포크</span> v0.8.1에서 드문 낱말과 제목 일치에 가중치를 준다. v0.8.2는 Windows <code>project</code> 표기를 맞춘다. v0.8.3은 ID로 읽은 원문의 공백을 보존한다. v0.8.4는 자동 저장한 결정의 사용자 원문을 연결한다.</td></tr>
     <tr><td>평가</td><td>LongMemEval S·M·oracle, swap(AMB)</td><td class="hl"><span class="nb">포크</span> 실코딩 69문항, 이관 40문항, 실세션 판정, LME later, LoCoMo, v0.8.0 도메인 코딩 EXP-1~10·LME 4k/6k/8k/16k(Haiku 5.5·gpt-6-luna) <span class="nb up">upstream</span> 세션 단위 순위, 익명화, Codex 오답 분석</td></tr>
     <tr class="new"><td>v0.8.0 코딩 메모리 <span class="nb">포크</span></td><td>–</td><td class="hl"><code>camelCase</code>·한영 복합어·코딩 별칭(회상 80→100%), 전역 뱅크 프로젝트 격리(오염 60.5→0%), 확정 제약 자동 주입·포착, <code>packFocus</code> 4단계 축소(LME focus @4k 66→80%, @6k 82.3→87.0%), 범용 소음 정제·실패 에러 시그니처·비신뢰 경계·<code>inferred</code> 재확인 배지</td></tr>
+    <tr class="new"><td>v0.10.0 원본 반영 <span class="nb up">upstream</span></td><td>–</td><td class="hl">스키마 4: 반복 조각의 출처를 모두 남겨 기간·프로젝트·제외 세션 조건에서도 옛 원문을 찾는다(원본 v0.9.5, 489 MB 뱅크 갱신 19.9초). 훅 <code>--log</code>가 사용자 발화를 남긴 적이 있는 뱅크에서는(<code>"provenance": "off"</code>로 끔) 확정 항목이 사용자가 친 말을 출처로 가질 때만 확정으로 저장한다(원본 v0.9.3, 포크는 훅 기록이 있을 때만 검사). 후보 제한 SQL을 <code>INTERSECT</code>로 바꿔 실제 프롬프트 8개 회상 합계가 5,533ms에서 3,891ms로 줄었다(원본 v0.9.7). LongMemEval-S 검색 470문항 결과는 바뀌지 않았다.</td></tr>
   </table>
 </section>
 

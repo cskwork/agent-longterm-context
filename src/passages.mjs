@@ -53,12 +53,27 @@ export function chunkText(text, target = PASSAGE_TARGET, overlap = PASSAGE_OVERL
   return chunks.length ? chunks : [{ start: 0, end: text.length, text }];
 }
 
+const TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g;
+const HEX = /\b[0-9a-f]{8,}\b/gi;
+// FTS도 밑줄을 낱말 경계로 본다. build_<SHA>처럼 해시 정규화가 적용되지 않는 식별자도 찾는다.
+const SEARCH_LITERAL = /(?<![a-z0-9])(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?|[0-9a-f]{8,})(?![a-z0-9])/gi;
+
+/** 반복 판정에서 생략한 값은 실제 발생 위치를 정확히 찾는 검색 키로 보관한다. */
+export function passageLiterals(text) {
+  return [...new Set(Array.from(text.matchAll(SEARCH_LITERAL), ([value]) => value.toLowerCase()))];
+}
+
+/** 정확한 식별자는 발생 위치 색인에서, 나머지 질의는 기존 FTS에서 찾는다. */
+export function withoutPassageLiterals(text) {
+  return text.replace(SEARCH_LITERAL, ' ');
+}
+
 /** 반복 판정용 해시: 공백을 줄이고 ISO 시각·8자 이상 hex 를 자리표시로 바꾼 글의 sha1 @param {string} s */
 export function passageHash(s) {
   const norm = s
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, '<TS>')
-    .replace(/\b[0-9a-f]{8,}\b/gi, '<HEX>');
+    .replace(TIMESTAMP, '<TS>')
+    .replace(HEX, '<HEX>');
   return createHash('sha1').update(norm).digest('hex');
 }

@@ -222,6 +222,8 @@ Tool output is currently written in Korean (section titles and labels such as `1
 
 Raw events are append-only: triggers forbid updating or deleting them. `context_recall` searches state items, probes, and raw events, and returns the raw events as a ledger (see *The three ideas* above). `context_read` expands a message to its full text with the neighbouring turns. Search is lexical, in English and Korean. It is not semantic.
 
+**Historical recall (0.10.0, upstream v0.9.5).** When a passage recurs in multiple projects or on different dates, `focus` returns the occurrence within the requested date range, project and excluded sessions. An older commit hash remains searchable even if a later deployment message changes only the hash. Back up your bank before upgrading and restart your MCP client. On first open, existing banks rebuild the passage index from their original events (schema 4). This took 19.9 s on a copy of a 489 MB bank, so open a large bank once with `node bin/alc.mjs state --bank <BANK>` outside the 15-second hook timeout. The upgrade is one-way: older versions cannot open a schema 4 bank, so restore the backup file to go back.
+
 ### 2. Current understanding state and state operations
 
 The state is updated incrementally when something is written, and at read time it comes first. An item is one of `constraint / goal / decision / preference / fact / intent / question`. It holds conditions, criteria, and open issues, not just conclusions.
@@ -240,6 +242,8 @@ All operations in one call are applied **atomically**: if one fails, all are rol
 ### 3. Confirmed vs inferred
 
 Every item carries a `certainty` (`confirmed` | `inferred`), and there is no default. The state output shows the two in separate sections. Inferred items are marked "not confirmed by the user; do not treat as fact".
+
+**Provenance check (0.10.0, upstream v0.9.3).** Confirmed items are injected at the start of every session. Text an agent read in a tool result or a web page must therefore not be stored as a confirmed user rule. The auto-recall hook (`--log`) and the transcript import mark the user messages they store as trusted (`event_trust`). This fork turns the check on only when the bank holds a trusted user message from the hook (`--log`). The transcript import marks messages only after the turn ends, so with the import alone a same-turn confirmed write that quotes the user verbatim would also be downgraded. Once the bank holds one hook-logged message, the check stays on for every client of that bank. So use `--log` on every client that shares a bank, or on none. If clients differ, or `--log` was dropped later, set `"provenance": "off"` in `<ALC_HOME>/config.json` to turn the check off, then restart the MCP client (the MCP server reads the config once at startup). When the check is on, a confirmed `ADD` or `UPDATE` through `context_apply` needs a source the user actually typed. The source is either a trusted message id in `events`, or an `event` whose every line occurs in a trusted user message. Quotes, spacing, case and a leading `[tag]` are ignored in that comparison. Otherwise the item is stored as `inferred`, which is not auto-injected, and the result says so. `CONFIRM` without such a source is refused. Messages written through `context_log` or `context_apply` are never trusted. Decisions captured by the transcript import (0.8.4) are not checked. The check proves that the cited words came from the user, not that the item's body restates them faithfully. Messages stored before 0.10.0, OpenCode-ingested messages and messages that the Pi and Hermes integrations store with `alc log` are not marked as trusted. In a shared bank with the check on, confirmed writes from Pi and Hermes are therefore stored as inferred.
 
 ### 4. Failure-first index (probes)
 
@@ -307,7 +311,7 @@ Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall respo
 | | |
 |---|---|
 | Implemented | SQLite store (events, items, operations, relations, branches, probes). Ranked search and the user ledger. Auto-recall hook. Atomic application of all 7 state operations. Confirmed/inferred split. Past state and diff. Korean and English lexical search. Approximate token budget. MCP stdio server (no SDK). CLI. Install doctor |
-| Verified | 63 tests. LongMemEval-S on all 500 questions with Haiku 5.5, a 50-question sample with Sonnet 5.5, retrieval metrics on S and M |
+| Verified | 220 tests. LongMemEval-S on all 500 questions with Haiku 5.5, a 50-question sample with Sonnet 5.5, retrieval metrics on S and M |
 | Not yet verified | Whether the state operations improve judgment over raw-history search on real long-term conversations. The benchmark stores raw history only |
 | Left out | Semantic search, automatic extraction, multi-hop CAUSE/EFFECT, an operator DSL, nested branches, automatic deletion of raw events ([details](docs/implementation.md)) |
 

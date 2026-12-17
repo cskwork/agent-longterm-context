@@ -454,7 +454,7 @@ ${bd}
       fs.writeFileSync(marker, shownIds);
     } else if (marker && repeat && shownIds) fs.appendFileSync(marker, shownIds);
     if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
-    if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, LOGGED_PROMPT_CHARS), session });
+    if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, LOGGED_PROMPT_CHARS), session, channel: 'hook' });
     const cpu = process.cpuUsage(c0);
     telemetry(ctx, 'auto-recall', { bank, budget, ...(d.adaptiveBudget ? { selected_budget: selectedBudget } : {}), ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, quoted_lines: quotedLines, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, max_chars: maxChars, ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
   } finally {

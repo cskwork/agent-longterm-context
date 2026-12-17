@@ -24,7 +24,7 @@ import { isMachinePrompt } from './machine-prompts.mjs';
 import { normalizeProjectKey } from './project.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { MAX_SEARCH_TERMS, countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
-import { chunkText, passageHash } from './passages.mjs';
+import { chunkText, passageHash, passageLiterals, withoutPassageLiterals } from './passages.mjs';
 import { sanitizeText } from './sanitize.mjs';
 import { estimateTokens } from './tokens.mjs';
 
@@ -37,7 +37,7 @@ export const OPS = ['ADD', 'UPDATE', 'CONFIRM', 'REJECT', 'LINK', 'BRANCH', 'MER
 export const MAIN = 'main';
 
 export const LIMITS = { subject: 200, body: 4000, text: 20000, reason: 1000, question: 1000, note: 2000, session: 200, ref: 32 };
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 /** 검색어 하나당 모으는 후보 수 상한 */
 export const CANDIDATES_PER_TERM = 1000;
 /** 순위 검색에 쓰는 검색어 최대 개수(질문 앞쪽부터). 긴 붙여넣기에서 회상 시간을 묶어 둔다 */
@@ -131,13 +131,31 @@ CREATE TABLE passages (
   session TEXT,
   start_pos INTEGER NOT NULL,
   end_pos INTEGER NOT NULL,
-  hash TEXT NOT NULL UNIQUE,
+  family_hash TEXT NOT NULL UNIQUE,
   dup_count INTEGER NOT NULL DEFAULT 1,
   text TEXT NOT NULL
 );
 CREATE INDEX passages_event ON passages(event_id);
 CREATE VIRTUAL TABLE pass_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE pass_ko USING fts5(text, tokenize = 'unicode61');
+`;
+
+// 본문 색인은 중복 조각마다 한 번만 두고 출처·구간과 정규화 전 식별자를 따로 찾는다.
+const OCCURRENCES_DDL = `
+CREATE TABLE passage_occurrences (
+  id INTEGER PRIMARY KEY,
+  passage_id INTEGER NOT NULL REFERENCES passages(id),
+  event_id INTEGER NOT NULL REFERENCES events(id),
+  start_pos INTEGER NOT NULL,
+  end_pos INTEGER NOT NULL,
+  UNIQUE(event_id, start_pos)
+);
+CREATE INDEX occurrence_passage ON passage_occurrences(passage_id, event_id);
+CREATE TABLE passage_literals (
+  literal TEXT NOT NULL,
+  occurrence_id INTEGER NOT NULL REFERENCES passage_occurrences(id),
+  PRIMARY KEY(literal, occurrence_id)
+) WITHOUT ROWID;
 `;
 
 // 세션 메타(대화 기록 가져오기가 채운다): 프로젝트·종류·마지막 활동 시각·작업 폴더·수정 파일·명령. 원문과 따로 두는 보조 표라 스키마 버전을 올리지 않는다
@@ -159,12 +177,26 @@ CREATE TABLE IF NOT EXISTS item_meta (
   project TEXT
 );
 CREATE INDEX IF NOT EXISTS item_meta_project ON item_meta(project);
+CREATE TABLE IF NOT EXISTS event_trust (
+  event_id INTEGER PRIMARY KEY REFERENCES events(id),
+  channel TEXT NOT NULL
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS items_words USING fts5(subject, body, tokenize = 'porter unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE IF NOT EXISTS items_ko USING fts5(subject, body, tokenize = 'unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS session_artifacts_fts USING fts5(session UNINDEXED, files, commands, errors, tokenize = 'porter unicode61 remove_diacritics 2');
 CREATE INDEX IF NOT EXISTS passages_ts ON passages(ts);
 CREATE INDEX IF NOT EXISTS passages_session ON passages(session);
 `;
+
+/**
+ * 원문을 넣은 경로 중 에이전트를 거치지 않는 것(출처 검사의 기준). hook = 자동 회상 훅의 --log(사용자가 친 프롬프트),
+ * transcript = 대화 기록 가져오기(Stop 훅). MCP 의 context_log·context_apply 가 넣은 원문은 에이전트가 쓴 것이라 표시하지 않는다.
+ */
+export const TRUST_CHANNELS = ['hook', 'transcript'];
+/** 출처 검사가 대조할 최근 신뢰 사용자 발화 수 */
+const TRUSTED_USER_SCAN = 5000;
+/** @param {string} s 대조용 정규화: 공백을 하나로, 앞뒤 따옴표 제거, 소문자 */
+const normTrust = (s) => s.replace(/\s+/g, ' ').trim().replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, '').trim().toLowerCase();
 
 /** 이어하기에서 "같이 돌던 다른 세션"으로 알려 줄 활동 간격 */
 const CONCURRENT_MS = 30 * 60 * 1000;
@@ -390,18 +422,25 @@ export class Store {
     this.tx(() => {
       const v = /** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version;
       if (v === SCHEMA_VERSION) return;
-      if (v === 1 || v === 2) {
+      if (v === 1 || v === 2 || v === 3) {
         // 스키마 1 → 2: 낱말 색인을 만들고 기존 원문을 채운다
         if (v === 1) {
           this.db.exec(WORDS_DDL);
           this.db.exec('INSERT INTO events_words (rowid, text) SELECT id, text FROM events');
         }
-        // 스키마 2 → 3: 패시지 색인을 만들고 기존 원문을 시각순으로 채운다(같은 내용은 최신이 남는다)
+        if (v === 3) {
+          // 대표만 남은 옛 색인은 원문에서 재생성한다. 열 이름도 바뀌므로 이전 프로세스가
+          // 계속 쓰더라도 옛 쓰기 트랜잭션은 실패하고 출처 없는 새 패시지가 생기지 않는다.
+          this.db.exec('DROP TABLE pass_words; DROP TABLE pass_ko; DROP TABLE passages;');
+        }
         this.db.exec(PASSAGES_DDL);
-        for (const e of /** @type {any[]} */ (this.db.prepare("SELECT id, ts, role, session, text FROM events WHERE role != 'tool' ORDER BY ts, id").all())) this.#indexPassages(e);
+        this.db.exec(OCCURRENCES_DDL);
+        const previous = this.db.prepare("SELECT id, ts, role, session, text FROM events WHERE role != 'tool' ORDER BY id");
+        for (const e of previous.iterate()) this.#indexPassages(e);
       } else if (v === 0) {
         this.db.exec(DDL);
         this.db.exec(PASSAGES_DDL);
+        this.db.exec(OCCURRENCES_DDL);
         this.db
           .prepare("INSERT INTO branches (name, base, status, reason, created_at) VALUES (?, NULL, 'open', '기본 분기', ?)")
           .run(MAIN, '0000-01-01T00:00:00.000Z');
@@ -436,8 +475,8 @@ export class Store {
     return this.tx(() => this.#insertEvent(e));
   }
 
-  /** @param {{role: string, text: string, session?: string}} e */
-  #insertEvent({ role, text: body, session, ts: at }) {
+  /** @param {{role: string, text: string, session?: string, ts?: string, channel?: string}} e channel: 에이전트를 거치지 않은 경로(TRUST_CHANNELS)로 들어온 원문 */
+  #insertEvent({ role, text: body, session, ts: at, channel }) {
     oneOfValues('role', role, ROLES);
     const cleanBody = typeof body === 'string' ? sanitizeText(body) : body;
     text('text', cleanBody, LIMITS.text);
@@ -447,6 +486,7 @@ export class Store {
     this.db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)').run(id, cleanBody);
     this.db.prepare('INSERT INTO events_words (rowid, text) VALUES (?, ?)').run(id, expandIndexText(cleanBody));
     this.#indexPassages({ id, ts, role, session: sess, text: cleanBody });
+    if (channel !== undefined) this.db.prepare('INSERT INTO event_trust (event_id, channel) VALUES (?, ?)').run(id, oneOfValues('channel', channel, TRUST_CHANNELS));
     return { id, ts, role, session: sess, text: cleanBody };
   }
 
@@ -457,24 +497,28 @@ export class Store {
    */
   #indexPassages({ id, ts, role, session, text: body }) {
     if (role === 'tool' || isMachinePrompt(body)) return;
-    const byHash = this.db.prepare('SELECT id, ts FROM passages WHERE hash = ?');
+    const byHash = this.db.prepare('SELECT id, ts FROM passages WHERE family_hash = ?');
+    const occurrence = this.db.prepare('INSERT INTO passage_occurrences (passage_id, event_id, start_pos, end_pos) VALUES (?, ?, ?, ?)');
+    const literal = this.db.prepare('INSERT INTO passage_literals (literal, occurrence_id) VALUES (?, ?)');
     for (const ch of chunkText(body)) {
       const h = passageHash(ch.text);
       const ex = /** @type {any} */ (byHash.get(h));
+      let pid = ex?.id;
+      if (!ex) {
+        pid = Number(this.db.prepare('INSERT INTO passages (event_id, ts, role, session, start_pos, end_pos, family_hash, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, ts, role, session, ch.start, ch.end, h, ch.text).lastInsertRowid);
+      }
+      const occId = occurrence.run(pid, id, ch.start, ch.end).lastInsertRowid;
+      for (const value of passageLiterals(ch.text)) literal.run(value, occId);
       if (ex && ts < ex.ts) {
         this.db.prepare('UPDATE passages SET dup_count = dup_count + 1 WHERE id = ?').run(ex.id);
         continue;
       }
-      let pid;
       if (ex) {
-        pid = ex.id;
         this.db.prepare('UPDATE passages SET event_id = ?, ts = ?, role = ?, session = ?, start_pos = ?, end_pos = ?, dup_count = dup_count + 1, text = ? WHERE id = ?')
           .run(id, ts, role, session, ch.start, ch.end, ch.text, pid);
         this.db.prepare('DELETE FROM pass_words WHERE rowid = ?').run(pid);
         this.db.prepare('DELETE FROM pass_ko WHERE rowid = ?').run(pid);
-      } else {
-        pid = Number(this.db.prepare('INSERT INTO passages (event_id, ts, role, session, start_pos, end_pos, hash, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(id, ts, role, session, ch.start, ch.end, h, ch.text).lastInsertRowid);
       }
       this.db.prepare('INSERT INTO pass_words (rowid, text) VALUES (?, ?)').run(pid, expandIndexText(ch.text));
       const ko = koBigrams(ch.text);
@@ -498,9 +542,10 @@ export class Store {
    * 멱등 가져오기: 세션·시각·역할·본문이 모두 같은 원문이 이미 있으면 건너뛴다. 확인과 삽입은 한 트랜잭션(BEGIN IMMEDIATE)이라
    * 같은 대화 기록을 두 훅이 동시에 가져오거나 진행 위치 기록에 실패해 다시 가져와도 원문이 겹치지 않는다.
    * @param {{role: string, text: string, session?: string, ts: string}[]} list
+   * @param {{channel?: string}} [o] channel: 에이전트를 거치지 않은 경로면 표시(출처 검사에 쓴다)
    * @returns {{added: number, skipped: number}}
    */
-  importEventsOnce(list) {
+  importEventsOnce(list, { channel } = {}) {
     if (!Array.isArray(list)) throw new AlcError('INVALID_INPUT', 'events 는 배열이어야 함');
     const has = this.db.prepare('SELECT 1 FROM events WHERE session IS ? AND ts = ? AND role = ? AND text = ? LIMIT 1');
     return this.tx(() => {
@@ -510,7 +555,7 @@ export class Store {
         const isoTs = isoTime('ts', e.ts);
         const clean = typeof e.text === 'string' ? sanitizeText(e.text) : e.text;
         if (has.get(e.session ?? null, isoTs, e.role, clean) || (clean !== e.text && has.get(e.session ?? null, isoTs, e.role, e.text))) continue;
-        this.#insertEvent({ ...e, text: clean });
+        this.#insertEvent({ ...e, text: clean, channel });
         added++;
       }
       return { added, skipped: list.length - added };
@@ -707,12 +752,20 @@ export class Store {
   /**
    * 상태 연산 여러 개를 한 트랜잭션으로 적용한다. 하나라도 실패하면 전부 되돌린다.
    * event 를 주면 같은 트랜잭션에서 원문으로 남기고, events 를 따로 주지 않은 연산의 출처로 쓴다.
-   * @param {{ops: object[], event?: {role: string, text: string, session?: string}}} input
+   * verify(도구 경로): 뱅크에 훅(--log)이 남긴 신뢰 사용자 발화가 있으면 confirmed 는 출처가 사용자가 실제로 친 말일 때만 인정한다(포크. 원본은 신뢰 발화 아무것이나).
+   * ADD·UPDATE 는 확인되지 않으면 inferred 로 낮춰 저장하고(결과에 downgraded), CONFIRM 은 거절한다.
+   * 에이전트가 도구 결과·웹 페이지에서 읽은 글이 확정 제약으로 매 세션 주입되는 것을 막는다.
+   * @param {{ops: object[], event?: {role: string, text: string, session?: string}, verify?: boolean}} input
    */
-  apply({ ops, event }) {
+  apply({ ops, event, verify = false }) {
     if (!Array.isArray(ops) || ops.length === 0) throw new AlcError('INVALID_INPUT', 'ops 는 연산 1개 이상인 배열이어야 함');
     return this.tx(() => {
-      const ctx = { batch: randomUUID(), ts: this.now(), ev: event === undefined ? null : this.#insertEvent(event), refs: new Map() };
+      const ev = event === undefined ? null : this.#insertEvent({ role: event?.role, text: event?.text, session: event?.session });
+      // 포크: 검사는 훅(--log)이 사용자 발화를 남기는 뱅크에서만 켠다. 대화 기록 가져오기는 턴이 끝난 뒤(Stop)에 표시하므로,
+      // 그것만 있으면 같은 턴에 사용자 말을 그대로 인용한 확정 기록도 출처를 못 찾아 inferred 로 낮아진다
+      // (실제 뱅크 복사본 재현: 원본 규칙으로 확정 연산 13건 중 0건 통과).
+      const verifyOn = verify && Boolean(this.db.prepare("SELECT 1 FROM event_trust t JOIN events e ON e.id = t.event_id WHERE e.role = 'user' AND t.channel = 'hook' LIMIT 1").get());
+      const ctx = { batch: randomUUID(), ts: this.now(), ev, refs: new Map(), verify: verifyOn, trusted: /** @type {string[]|null} */ (null) };
       const results = ops.map((op, i) => {
         try {
           return this.#applyOne(/** @type {Record<string, any>} */ (op), ctx);
@@ -749,22 +802,24 @@ export class Store {
 
   #opAdd(op, ctx) {
     const kind = oneOfValues('kind', op.kind, KINDS);
-    const certainty = oneOfValues('certainty', op.certainty, CERTAINTIES);
+    let certainty = oneOfValues('certainty', op.certainty, CERTAINTIES);
     const subject = text('subject', op.subject, LIMITS.subject);
     const body = text('body', op.body, LIMITS.body);
     const project = optText('project', op.project, 500);
     const branch = this.#openBranch(op.branch ?? MAIN);
     const sources = this.#sources(op, ctx);
+    const downgraded = certainty === 'confirmed' && ctx.verify && !this.#fromUser(sources, ctx);
+    if (downgraded) certainty = 'inferred';
     const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: null, ts: ctx.ts, project });
     const opId = this.#recordOp(ctx, { op: 'ADD', itemId, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     this.#setRef(ctx, op.ref, itemId);
-    return { op: 'ADD', item: itemId };
+    return downgraded ? { op: 'ADD', item: itemId, downgraded } : { op: 'ADD', item: itemId };
   }
 
   #opUpdate(op, ctx) {
     const target = this.#activeItem(this.#resolveId('id', op.id, ctx));
-    const certainty = oneOfValues('certainty', op.certainty, CERTAINTIES);
+    let certainty = oneOfValues('certainty', op.certainty, CERTAINTIES);
     if (op.subject === undefined && op.body === undefined && op.kind === undefined) {
       throw new AlcError('INVALID_INPUT', 'UPDATE 에 바꿀 내용(subject / body / kind)이 없음. 확정만 하려면 CONFIRM 을 쓸 것');
     }
@@ -785,18 +840,23 @@ export class Store {
       }
     }
     const sources = this.#sources(op, ctx);
+    const downgraded = certainty === 'confirmed' && ctx.verify && !this.#fromUser(sources, ctx);
+    if (downgraded) certainty = 'inferred';
     const itemId = this.#insertItem({ kind, subject, body, certainty, branch, prevId: target.id, ts: ctx.ts, project });
     const opId = this.#recordOp(ctx, { op: 'UPDATE', itemId, fromItemId: target.id, branch, reason: op.reason, detail: originDetail(op), sources });
     this.#setCreatedOp(itemId, opId);
     if (branch === target.branch) this.#change(target, 'status', 'superseded', opId, ctx.ts);
     this.#setRef(ctx, op.ref, itemId);
-    return { op: 'UPDATE', item: itemId, from: target.id, superseded: branch === target.branch };
+    return { op: 'UPDATE', item: itemId, from: target.id, superseded: branch === target.branch, ...(downgraded ? { downgraded } : {}) };
   }
 
   #opConfirm(op, ctx) {
     const target = this.#activeItem(this.#resolveId('id', op.id, ctx));
     if (target.certainty === 'confirmed') throw new AlcError('CONFLICT', `#${target.id} 는 이미 confirmed`);
     const sources = this.#sources(op, ctx);
+    if (ctx.verify && !this.#fromUser(sources, ctx)) {
+      throw new AlcError('CONFLICT', `#${target.id} 확정의 출처가 사용자가 친 말로 확인되지 않음: 사용자 발화를 event(role=user)에 그대로 인용하거나 그 원문 id 를 events 로 줄 것`);
+    }
     const opId = this.#recordOp(ctx, { op: 'CONFIRM', itemId: target.id, branch: target.branch, reason: op.reason, detail: {}, sources });
     this.#change(target, 'certainty', 'confirmed', opId, ctx.ts);
     return { op: 'CONFIRM', item: target.id };
@@ -900,6 +960,26 @@ export class Store {
   }
 
   /** 연산 출처: op.events 가 있으면 그것, 없으면 같은 호출의 event */
+  /**
+   * 출처 중 하나라도 사용자가 실제로 친 말인가. 신뢰 경로로 들어온 사용자 원문이면 그대로 인정하고, 에이전트가 넣은 사용자 원문은
+   * 줄(또는 " / ")로 나눈 조각이 모두 최근 신뢰 사용자 발화 안에 그대로 있을 때만 인정한다(따옴표·공백·대소문자·앞머리 [꼬리표] 무시).
+   * 조각이 사용자 말이라는 것만 확인한다. 항목 본문이 그 말을 옳게 옮겼는지는 이력(출처 원문과 나란히)으로 사람이 본다.
+   * @param {number[]} ids @param {{trusted: string[]|null}} ctx
+   */
+  #fromUser(ids, ctx) {
+    const row = this.db.prepare('SELECT e.role, e.text, t.channel FROM events e LEFT JOIN event_trust t ON t.event_id = e.id WHERE e.id = ?');
+    for (const id of ids) {
+      const r = /** @type {any} */ (row.get(id));
+      if (!r || r.role !== 'user') continue;
+      if (r.channel) return true;
+      ctx.trusted ??= /** @type {any[]} */ (this.db.prepare(`SELECT e.text FROM events e JOIN event_trust t ON t.event_id = e.id WHERE e.role = 'user' ORDER BY e.id DESC LIMIT ${TRUSTED_USER_SCAN}`).all()).map((x) => normTrust(x.text));
+      // 앞머리 꼬리표("[Slack 2026-12-08]", "[웹 지시]")는 중계·에이전트가 붙이는 것이라 빼고 대조한다
+      const parts = r.text.split(/\n|\s\/\s/).map((p) => normTrust(normTrust(p).replace(/^(\[[^\]\n]{0,80}\]\s*)+/, ''))).filter((p) => [...p].length >= 2);
+      if (parts.length && parts.every((p) => ctx.trusted.some((t) => t.includes(p)))) return true;
+    }
+    return false;
+  }
+
   #sources(op, ctx) {
     if (op.events === undefined) return ctx.ev ? [ctx.ev.id] : [];
     if (!Array.isArray(op.events)) throw new AlcError('INVALID_INPUT', 'events 는 원문 id 배열이어야 함');
@@ -1521,7 +1601,8 @@ export class Store {
     let searchTerms = res.terms;
     let termWeights = /** @type {any} */ (res).termWeights;
     const extraPasses = [];
-    if (multiProject && projectScope === 'prefer' && passages) extraPasses.push({ r: find(query, { projectOnly: true }), w: 1 });
+    const local = multiProject && projectScope === 'prefer' && passages ? find(query, { projectOnly: true }) : null;
+    if (local) extraPasses.push({ r: local, w: 1 });
     for (const qx of queries) extraPasses.push({ r: find(qx, { projectOnly: Boolean(project && projectScope === 'only') }), w: 1 });
     if (aliasExtra) extraPasses.push({ r: find(aliasExtra, { projectOnly: Boolean(project && projectScope === 'only') }), w: 1 });
     if (extraPasses.length) {
@@ -1531,7 +1612,25 @@ export class Store {
       const key = (/** @type {any} */ e) => e.passageId ?? e.id;
       const byKey = new Map();
       for (const r of all) for (const e of r.events) if (!byKey.has(key(e))) byKey.set(key(e), e);
-      ranked = [...rrf(rrfLists.map((ev) => ev.map(key)))].sort((a, b) => b[1] - a[1]).map(([k]) => byKey.get(k));
+      // 같은 본문은 한 번만 점수화한다. 지역 대표를 우선하되, 어느 질의에서든 명시한
+      // 식별자에 적중하면 그 값이 실제로 나온 출처를 돌려준다.
+      if (local) for (const e of local.events) byKey.set(key(e), e);
+      const exactByKey = new Map();
+      for (const r of local ? [local, ...all] : all) {
+        for (const e of r.events) {
+          if (!e.matchedLiterals) continue;
+          const k = key(e);
+          if (!exactByKey.has(k)) exactByKey.set(k, new Map());
+          const byLiteral = exactByKey.get(k);
+          for (const value of e.matchedLiterals) if (!byLiteral.has(value)) byLiteral.set(value, e);
+        }
+      }
+      const scores = rrf(rrfLists.map((ev) => [...new Set(ev.map(key))]));
+      ranked = [...scores].sort((a, b) => b[1] - a[1]).flatMap(([k]) => {
+        if (!exactByKey.has(k)) return [byKey.get(k)];
+        const sources = [...exactByKey.get(k).values()];
+        return [...new Map(sources.map((e) => [`${e.id}/${e.start_pos}`, e])).values()];
+      });
       searchTerms = interleave(all.map((r) => r.terms), MAX_SEARCH_TERMS);
       if (passages) {
         termWeights = new Map();
@@ -1635,7 +1734,11 @@ export class Store {
    */
   searchPassages({ query, since, until, limit = 20, skipSessions = new Set(), project = null, projectOnly = false }) {
     project = normalizeProjectKey(project);
-    const terms = passageTerms(query).slice(0, MAX_SEARCH_TERMS);
+    const rawTerms = passageTerms(query);
+    const literals = passageLiterals(query).slice(0, MAX_SEARCH_TERMS);
+    const rest = literals.length ? withoutPassageLiterals(query).trim() : query;
+    const lexical = literals.length ? (rest ? passageTerms(rest) : []) : rawTerms;
+    const terms = [...literals, ...lexical].slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
     const u = until === undefined ? null : isoTime('until', until);
@@ -1647,37 +1750,83 @@ export class Store {
     if (terms.length === 0) return none;
     const POOL = 500;
     const total = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
-    const words = terms.filter((t) => !hasHangul(t));
+    const words = terms.filter((t) => !hasHangul(t) && !literals.includes(t));
     const kos = terms.filter(hasHangul).map(koPhrase).filter(Boolean);
     // 건너뛸 세션·기간(since/until)·프로젝트 제한은 후보 상한(POOL) 안에서 거른다
     const sk = skipSessions.size ? JSON.stringify([...skipSessions]) : null;
-    const needJoin = Boolean(s !== null || u !== null || sk || (projectOnly && project));
+    const filters = [];
+    const args = [];
+    if (s !== null) { filters.push('e.ts >= ?'); args.push(s); }
+    if (u !== null) { filters.push('e.ts <= ?'); args.push(u); }
+    if (sk) { filters.push('(e.session IS NULL OR e.session NOT IN (SELECT value FROM json_each(?)))'); args.push(sk); }
+    if (projectOnly && project) { filters.push('e.session IN (SELECT session FROM session_meta WHERE project = ?)'); args.push(project); }
+    const scope = filters.map((f) => ` AND ${f}`).join('');
+    const origins = 'passage_occurrences o JOIN events e ON e.id = o.event_id';
+    const fields = 'o.passage_id AS id, o.event_id, o.start_pos, o.end_pos, e.ts, e.role, e.session';
+    const newest = 'e.ts DESC, o.event_id DESC, o.start_pos DESC';
     const bm = (tbl, match) => {
-      if (!needJoin) {
-        return this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(match).map((r) => r.id);
-      }
-      const conds = [`${tbl} MATCH ?`];
-      const args = [match];
-      if (s !== null) { conds.push('p.ts >= ?'); args.push(s); }
-      if (u !== null) { conds.push('p.ts <= ?'); args.push(u); }
-      if (sk) { conds.push('(p.session IS NULL OR p.session NOT IN (SELECT value FROM json_each(?)))'); args.push(sk); }
-      if (projectOnly && project) { conds.push('p.session IN (SELECT session FROM session_meta WHERE project = ?)'); args.push(project); }
-      return this.db.prepare(`SELECT ${tbl}.rowid AS id FROM ${tbl} JOIN passages p ON p.id = ${tbl}.rowid WHERE ${conds.join(' AND ')} ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(...args).map((r) => r.id);
+      const eligible = scope ? ` AND EXISTS (SELECT 1 FROM ${origins} WHERE o.passage_id = ${tbl}.rowid${scope})` : '';
+      return this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ?${eligible} ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(match, ...args).map((r) => r.id);
     };
     const bmEn = words.length ? bm('pass_words', words.map(ftsPhrase).join(' OR ')) : [];
     const bmKo = kos.length ? bm('pass_ko', kos.join(' OR ')) : [];
     if (sk) {
-      const hit = (tbl, match) => this.db.prepare(`SELECT DISTINCT p.session AS session FROM ${tbl} JOIN passages p ON p.id = ${tbl}.rowid WHERE ${tbl} MATCH ? AND p.session IN (SELECT value FROM json_each(?))`).all(match, sk);
+      const hit = (tbl, match) => this.db.prepare(`
+        SELECT DISTINCT e.session FROM ${tbl} JOIN passage_occurrences o ON o.passage_id = ${tbl}.rowid
+        JOIN events e ON e.id = o.event_id WHERE ${tbl} MATCH ? AND e.session IN (SELECT value FROM json_each(?))
+      `).all(match, sk);
       for (const r of [...(words.length ? hit('pass_words', words.map(ftsPhrase).join(' OR ')) : []), ...(kos.length ? hit('pass_ko', kos.join(' OR ')) : [])]) skipped.add(r.session);
     }
-    const candIds = [...new Set([...bmEn, ...bmKo])];
+    // 해시가 같아도 커밋·시각은 다를 수 있다. 정확한 값이 많은 발생 위치를 먼저 고른다.
+    const literalOrigins = 'passage_literals l JOIN passage_occurrences o ON o.id = l.occurrence_id JOIN events e ON e.id = o.event_id';
+    const values = JSON.stringify(literals);
+    const literalWhere = 'l.literal IN (SELECT value FROM json_each(?))';
+    if (sk && literals.length) {
+      for (const r of this.db.prepare(`SELECT DISTINCT e.session FROM ${literalOrigins} WHERE ${literalWhere} AND e.session IN (SELECT value FROM json_each(?))`).all(values, sk)) skipped.add(r.session);
+    }
+    const exact = literals.length ? this.db.prepare(`
+      WITH hits AS (
+        SELECT ${fields}, COUNT(*) AS matches, json_group_array(l.literal) AS matched
+        FROM ${literalOrigins} WHERE ${literalWhere}${scope} GROUP BY o.id
+      ), ranked AS (
+        SELECT hits.*, row_number() OVER (PARTITION BY hits.id, v.value ORDER BY matches DESC, ts DESC, event_id DESC, start_pos DESC) AS rn
+        FROM hits JOIN json_each(hits.matched) v
+      )
+      SELECT DISTINCT * FROM ranked WHERE rn = 1 ORDER BY matches DESC, ts DESC, event_id DESC, id LIMIT ${POOL}
+    `).all(values, ...args) : [];
+    const candIds = [...new Set([...exact.map((r) => r.id), ...bmEn, ...bmKo])];
     if (candIds.length === 0) return none;
     const cand = JSON.stringify(candIds);
     const rows = /** @type {any[]} */ (this.db.prepare('SELECT * FROM passages WHERE id IN (SELECT value FROM json_each(?))').all(cand)).map(plain);
     const byId = new Map(rows.map((r) => [r.id, r]));
+    const selected = new Map();
+    if (scope) {
+      const scoped = this.db.prepare(`
+        SELECT * FROM (
+          SELECT ${fields}, row_number() OVER (PARTITION BY o.passage_id ORDER BY ${newest}) AS rn
+          FROM ${origins} WHERE o.passage_id IN (SELECT value FROM json_each(?))${scope}
+        ) WHERE rn = 1
+      `).all(cand, ...args);
+      for (const r of scoped) selected.set(r.id, r);
+    }
+    const exactById = new Map();
+    for (const r of exact) {
+      r.matchedLiterals = JSON.parse(r.matched);
+      if (!exactById.has(r.id)) exactById.set(r.id, []);
+      exactById.get(r.id).push(r);
+    }
     const weightOf = new Map(rows.map((r) => [r.id, 0]));
     let queryWeight = 0;
     for (const t of terms) {
+      if (literals.includes(t)) {
+        const df = this.db.prepare('SELECT COUNT(DISTINCT o.passage_id) AS n FROM passage_literals l JOIN passage_occurrences o ON o.id = l.occurrence_id WHERE l.literal = ?').get(t).n;
+        if (df) {
+          const w = Math.log(1 + total / df);
+          termWeights.set(t, w);
+          queryWeight += w;
+        }
+        continue;
+      }
       const ko = hasHangul(t);
       const phrase = ko ? koPhrase(t) : ftsPhrase(t);
       if (!phrase) continue;
@@ -1692,21 +1841,25 @@ export class Store {
         if (weightOf.has(r.id)) weightOf.set(r.id, weightOf.get(r.id) + w);
       }
     }
-    const byCov = [...rows].sort((a, b) => weightOf.get(b.id) - weightOf.get(a.id) || b.ts.localeCompare(a.ts)).map((r) => r.id);
+    const sourceWeight = (p, src) => weightOf.get(p.id) + (src.matchedLiterals ?? []).reduce((n, t) => n + termWeights.get(t), 0);
+    const primary = (p) => exactById.get(p.id)?.[0] ?? selected.get(p.id) ?? p;
+    const byCov = [...rows].sort((a, b) => sourceWeight(b, primary(b)) - sourceWeight(a, primary(a)) || primary(b).ts.localeCompare(primary(a).ts)).map((r) => r.id);
     const lists = [byCov];
+    if (exact.length) lists.push([...exactById.keys()]);
     if (bmEn.length) lists.push(bmEn);
     if (bmKo.length) lists.push(bmKo);
     const fused = rrf(lists);
     const events = [...fused]
-      .sort((a, b) => b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
-      .map(([id]) => byId.get(id))
-      .filter((p) => (s === null || p.ts >= s) && (u === null || p.ts <= u))
-      .filter((p) => !skipSessions.has(p.session) || (skipped.add(p.session), false))
+      .sort((a, b) => (exactById.get(b[0])?.[0].matches ?? 0) - (exactById.get(a[0])?.[0].matches ?? 0) || b[1] - a[1] || weightOf.get(b[0]) - weightOf.get(a[0]))
+      .flatMap(([id]) => exactById.get(id) ?? [selected.get(id) ?? byId.get(id)])
       .slice(0, limit)
-      .map((p) => ({
-        id: p.event_id, passageId: p.id, ts: p.ts, role: p.role, session: p.session, text: p.text, passageText: p.text, start_pos: p.start_pos, end_pos: p.end_pos,
-        coverage: queryWeight > 0 ? weightOf.get(p.id) / queryWeight : 0,
-      }));
+      .map((src) => {
+        const p = byId.get(src.id);
+        const text = src.event_id === p.event_id && src.start_pos === p.start_pos ? p.text : this.event(src.event_id).text.slice(src.start_pos, src.end_pos);
+        return { id: src.event_id, passageId: p.id, ts: src.ts, role: src.role, session: src.session, text, passageText: text, start_pos: src.start_pos, end_pos: src.end_pos,
+          ...(src.matchedLiterals && { matchedLiterals: src.matchedLiterals }),
+          coverage: queryWeight > 0 ? sourceWeight(p, src) / queryWeight : 0 };
+      });
     return { terms, events, queryWeight, termWeights, skipped };
   }
 
