@@ -163,26 +163,35 @@ test('context_read: 요청 원문의 공백·줄바꿈을 그대로 두고, 잘�
   assert.match(clipped, /\n\x60{4}\n… \[\d+자 중 일부\]$/);
 });
 
-test('context_read: 작은 예산을 여러 원문이 나누면 못 실은 요청 원문의 id 를 모두 알린다', (t) => {
+// 안내의 요청 원문 수는 본문에 없는 요청 원문 수와 같고, 적힌 id 와 '외 N건' 을 더하면 그 수가 된다.
+function checkReadNote(text, ids, budget) {
+  assert.ok(estimateTokens(text) <= budget, text);
+  const shown = new Set([...text.matchAll(/^▶ ev#(\d+)/gm)].map((m) => Number(m[1])));
+  const note = /요청 원문 (\d+)건(?:\(([^)]*)\))?/.exec(text);
+  const missing = ids.filter((id) => !shown.has(id));
+  assert.equal(note ? Number(note[1]) : 0, missing.length, text);
+  const listed = note?.[2] ? [...note[2].matchAll(/ev#(\d+)/g)].map((m) => Number(m[1])) : [];
+  const more = Number(/ 외 (\d+)건\)/.exec(text)?.[1] ?? 0);
+  if (listed.length) assert.equal(listed.length + more, missing.length);
+  assert.deepEqual(listed, missing.slice(0, listed.length));
+  return { shown, listed };
+}
+
+test('context_read: 작은 예산을 여러 원문이 나누면 못 실은 요청 원문을 알리고, 자리가 남으면 id 를 적는다', (t) => {
   const ctx = toolCtx(t);
   const ids = Array.from({ length: 20 }, (_, i) =>
     runTool('context_log', { role: 'agent', text: `record ${i}\n  value = "  🌿"\n`.repeat(20) }, ctx).data.id);
-  for (const budget of [120, 300]) {
+  for (const budget of [120, 300, 1500]) {
     const { text } = runTool('context_read', { ids, around: 0, budget }, ctx);
-    assert.ok(estimateTokens(text) <= budget);
-    const shown = [...text.matchAll(/^▶ ev#(\d+)/gm)].map((m) => Number(m[1]));
-    const note = /요청 원문 (\d+)건\(([^)]*)\)/.exec(text);
-    assert.ok(note, text);
-    const listed = [...note[2].matchAll(/ev#(\d+)/g)].map((m) => Number(m[1]));
-    assert.equal(Number(note[1]), listed.length);
-    assert.deepEqual([...shown, ...listed].sort((a, b) => a - b), [...ids].sort((a, b) => a - b));
+    const { shown, listed } = checkReadNote(text, ids, budget);
+    assert.ok(shown.size > 0);
+    if (budget === 300) assert.ok(listed.length > 0, text);
+    if (budget === 1500) assert.equal(shown.size, ids.length);
   }
 });
 
-test('context_read: 최소 예산에 요청 원문이 많으면 id 목록을 줄여 예산을 지킨다', () => {
+test('context_read: 최소 예산에 요청 원문이 많아도 예산을 지키고 개수를 맞게 알린다', () => {
   const ids = Array.from({ length: 24 }, (_, i) => 4821000 + i * 7);
   const evs = ids.map((id) => ({ id, ts: '2026-12-01T00:00:00.000Z', role: 'user', session: 's', text: '짧은 질문', asked: true }));
-  const text = renderRead(evs, 100);
-  assert.ok(estimateTokens(text) <= 100, text);
-  assert.match(text, /요청 원문 24건\(ev#4821000.* 외 \d+건\)/);
+  for (const budget of [100, 101, 120]) checkReadNote(renderRead(evs, budget), ids, budget);
 });

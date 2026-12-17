@@ -380,19 +380,21 @@ function readFence(body) {
 
 /**
  * 요청한 원문(asked=true)에 예산을 먼저 배정하고, 남는 예산으로 가까운 이웃 발화를 시간 순으로 채운다.
- * 긴 이웃 발화가 요청한 원문을 밀어내는 문제를 막는다. 예산에 못 실은 요청 원문은 안내에 id 를 적는다.
+ * 긴 이웃 발화가 요청한 원문을 밀어내는 문제를 막는다. 못 실은 요청 원문은 남는 자리만큼 안내에 id 를 적는다.
  * @param {ReturnType<Store['read']>} evs @param {number} limit
  */
 export function renderRead(evs, limit) {
   const header = `# 원문 ${evs.length}건 (요청한 원문은 ▶ 표시)\n\n## 원문 (시간 순)`;
-  const askedIndices = evs.map((e, i) => (e.asked ? i : -1)).filter((i) => i >= 0);
-  const neighborCount = evs.length - askedIndices.length;
-  // 못 실은 요청 원문의 id 는 앞에서 k 개까지 적고, 나머지는 '외 N건' 으로 줄인다.
+  const asked = evs.filter((e) => e.asked);
+  // 못 실은 요청 원문의 id 는 앞에서 k 개까지 적고, 나머지는 '외 N건' 으로 줄인다(k = 0 이면 개수만).
   const omittedNote = (/** @type {number[]} */ ids, /** @type {number} */ m, k = ids.length) => {
     const listed = k > 0 ? `(${ids.slice(0, k).map((id) => `ev#${id}`).join(', ')}${k < ids.length ? ` 외 ${ids.length - k}건` : ''})` : '';
     return `(예산 ${limit}에서 생략: 요청 원문 ${ids.length}건${listed}, 이웃 원문 ${m}건. budget 을 늘리거나 ids 를 줄일 것)`;
   };
-  const cost = (/** @type {string} */ line) => estimateTokens(line) + 1;
+  // 자리는 개수만 적은 안내(가장 큰 개수)만큼 남긴다. id 목록은 원문을 다 고른 뒤 남는 자리에만 넣는다.
+  let room = limit - estimateTokens(header + '\n\n' + omittedNote(asked.map((e) => e.id), evs.length - asked.length, 0)) - 1;
+  const selected = new Map();
+  const cost = (line) => estimateTokens(line) + 1;
 
   // 요청한 원문은 저장된 그대로 싣는다. 울타리는 코드 예시 속의 ev# 머리 줄이 진짜 머리 줄로 읽히는 것도 막는다.
   const row = (e) => {
@@ -417,60 +419,44 @@ export function renderRead(evs, limit) {
     if (estimateTokens(fullText) <= limit) return fullText;
   }
 
-  /** 안내에 reserveIds 를 적을 자리를 남기고 고른다. */
-  const pick = (/** @type {number[]} */ reserveIds) => {
-    const selected = new Map();
-    let room = limit - estimateTokens(header + '\n\n' + omittedNote(reserveIds, neighborCount)) - 1;
-    const add = (index, allowance) => {
-      if (allowance < 1) return;
-      const { body, format, full } = getRow(index);
-      let line = full;
-      if (cost(line) > allowance) {
-        const suffix = `\n… [${body.length}자 중 일부]`;
-        const chars = [...body];
-        const clipped = (length) => format(chars.slice(0, length).join('')) + suffix;
-        // tokenPrefix 로 한 번에 자르고, 머리·울타리 몫 때문에 넘치면 그 아래에서만 이분 탐색한다.
-        let lo = [...tokenPrefix(body, Math.max(0, allowance - cost(format('') + suffix)))].length;
-        if (lo > 0 && cost(clipped(lo)) > allowance) {
-          let hi = lo - 1;
-          lo = 0;
-          while (lo < hi) {
-            const mid = Math.ceil((lo + hi) / 2);
-            if (cost(clipped(mid)) <= allowance) lo = mid;
-            else hi = mid - 1;
-          }
-        }
-        if (!lo) return;
-        line = clipped(lo);
+  const add = (index, allowance) => {
+    if (allowance < 1) return;
+    const { body, format, full } = getRow(index);
+    let line = full;
+    if (cost(line) > allowance) {
+      const suffix = `\n… [${body.length}자 중 일부]`;
+      const chars = [...body];
+      const clipped = (length) => format(chars.slice(0, length).join('')) + suffix;
+      // 본문 접두사만으로 allowance 를 넘는 길이는 맞을 수 없으므로 tokenPrefix 로 위쪽 한계를 좁힌다.
+      let lo = 0;
+      let hi = [...tokenPrefix(body, allowance)].length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (cost(clipped(mid)) <= allowance) lo = mid;
+        else hi = mid - 1;
       }
-      selected.set(index, line);
-      room -= cost(line);
-    };
-    const fitsAll = askedIndices.reduce((n, i) => n + cost(getRow(i).full), 0) <= room;
-    askedIndices.forEach((idx, i) => add(idx, fitsAll ? room : Math.floor(room / (askedIndices.length - i))));
-    for (const idx of askedIndices) {
-      if (!selected.has(idx)) add(idx, room);
+      if (!lo) return;
+      line = clipped(lo);
     }
-    const missingIds = askedIndices.filter((i) => !selected.has(i)).map((i) => evs[i].id);
-    const neighbors = evs.map((e, i) => ({ e, i })).filter(({ e }) => !e.asked)
-      .map(({ i }) => ({ i, dist: Math.min(...askedIndices.map((a) => Math.abs(i - a))) }))
-      .sort((a, b) => a.dist - b.dist || a.i - b.i);
-    const beforeNeighbors = selected.size;
-    for (const { i } of neighbors) add(i, room);
-    return { selected, missingIds, missingNeighbors: neighbors.length - (selected.size - beforeNeighbors) };
+    selected.set(index, line);
+    room -= cost(line);
   };
-  // 못 실은 요청 원문의 id 를 안내에 적을 자리가 모자라면, 그 id 들의 자리를 남기고 다시 고른다.
-  // 남기는 id 는 늘기만 하므로 요청 원문 수보다 많이 반복하지 않는다.
-  let reserve = /** @type {number[]} */ ([]);
-  let picked = pick(reserve);
-  while (picked.missingIds.some((id) => !reserve.includes(id))) {
-    reserve = [...new Set([...reserve, ...picked.missingIds])];
-    picked = pick(reserve);
+  const askedIndices = evs.map((e, i) => e.asked ? i : -1).filter(i => i >= 0);
+  const fitsAll = askedIndices.reduce((n, i) => n + cost(getRow(i).full), 0) <= room;
+  askedIndices.forEach((idx, i) => add(idx, fitsAll ? room : Math.floor(room / (askedIndices.length - i))));
+  for (const idx of askedIndices) {
+    if (!selected.has(idx)) add(idx, room);
   }
-  const { selected, missingIds, missingNeighbors } = picked;
+  const missingIds = askedIndices.filter((i) => !selected.has(i)).map((i) => evs[i].id);
+
+  const neighbors = evs.map((e, i) => ({ e, i })).filter(({ e }) => !e.asked)
+    .map(({ i }) => ({ i, dist: Math.min(...askedIndices.map(a => Math.abs(i - a))) }))
+    .sort((a, b) => a.dist - b.dist || a.i - b.i);
+  const beforeNeighbors = selected.size;
+  for (const { i } of neighbors) add(i, room);
+  const missingNeighbors = neighbors.length - (selected.size - beforeNeighbors);
   const lines = [header, ...[...selected].sort((a, b) => a[0] - b[0]).map(([, line]) => line)];
   if (missingIds.length || missingNeighbors) {
-    // 예산이 아주 작아 id 목록이 머리말과 함께 들어가지 않으면(이때는 원문을 하나도 싣지 못한다) 목록을 줄인다.
     let k = missingIds.length;
     while (k > 0 && estimateTokens([...lines, '', omittedNote(missingIds, missingNeighbors, k)].join('\n')) > limit) k--;
     lines.push('', omittedNote(missingIds, missingNeighbors, k));
