@@ -1920,7 +1920,8 @@ export class Store {
       const w = Math.log(1 + total / df);
       termWeights.set(t, w);
       queryWeight += w;
-      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? AND rowid IN (SELECT value FROM json_each(?))`).all(phrase, cand))) {
+      // 후보 제한은 rowid IN (...) 대신 INTERSECT. 결과는 같고, 합성 1만 발화 실측에서 흔한 낱말 질의가 더 빨랐다(CHANGELOG 0.9.7)
+      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? INTERSECT SELECT value FROM json_each(?)`).all(phrase, cand))) {
         if (weightOf.has(r.id)) weightOf.set(r.id, weightOf.get(r.id) + w);
       }
     }
@@ -2087,7 +2088,7 @@ export class Store {
         hit = new Set(rows.filter((e) => e.text.toLowerCase().includes(t)).map((e) => e.id));
       } else {
         df = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM events_words WHERE events_words MATCH ?').get(ftsPhrase(t))).n;
-        hit = new Set(this.db.prepare('SELECT rowid AS id FROM events_words WHERE events_words MATCH ? AND rowid IN (SELECT value FROM json_each(?))').all(ftsPhrase(t), cand).map((r) => r.id));
+        hit = new Set(this.db.prepare('SELECT rowid AS id FROM events_words WHERE events_words MATCH ? INTERSECT SELECT value FROM json_each(?)').all(ftsPhrase(t), cand).map((r) => r.id));
       }
       dfOf.set(t, df);
       if (df === 0) continue;
