@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.2 · 2026-12-18
+
+`context_read` clips long events faster. Output is byte-identical to 0.10.1.
+
+- **Faster clipping.** The binary search for the longest prefix that fits used to build and measure the whole clipped text at every step. The token estimate is a sum of per-character costs, rounded up, so the search now counts prefix costs once and does arithmetic only. It stops counting where the event text alone exceeds the room. `tokenPrefix` is no longer used and is removed.
+- **Measured** (median of 9, one 19,200-character event at budget 4,000): ASCII 5.2 → 0.8 ms, Korean 2.3 → 0.6 ms, code with fence lines 6.1 → 2.0 ms. On 300 real reads from a bank copy, the mean is 0.78 ms at budget 300 and 1.12 ms at budget 4,000 (upstream v0.9.7: 0.78 and 1.10 ms).
+- **Same output:** 15,000 random renders (fences, tabs, CRLF, emoji, lone surrogates) and 3,000 real reads gave the same text as 0.10.1. 221 tests.
+
 ## 0.10.1 · 2026-12-18
 
 Two output fixes found while reviewing the upstream pull requests kimseungdae/agent-longterm-context#41 and #43. Stored data and the schema do not change.

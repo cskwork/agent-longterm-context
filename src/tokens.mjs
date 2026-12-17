@@ -22,19 +22,6 @@ export function estimateTokens(text) {
   return Math.ceil(ascii / 4 + other);
 }
 
-/** 토큰 예산 안의 가장 긴 접두사를 코드포인트 경계에서 자른다(원본 v0.9.5). @param {string} text @param {number} budget */
-export function tokenPrefix(text, budget) {
-  const maxQuarters = 4 * Math.floor(budget);
-  let quarters = 0;
-  let end = 0;
-  for (const ch of text) {
-    quarters += /** @type {number} */ (ch.codePointAt(0)) < 128 ? 1 : 4;
-    if (quarters > maxQuarters) break;
-    end += ch.length;
-  }
-  return text.slice(0, end);
-}
-
 /** @param {unknown} budget */
 export function checkBudget(budget) {
   if (!Number.isInteger(budget) || /** @type {number} */ (budget) < MIN_BUDGET || /** @type {number} */ (budget) > MAX_BUDGET) {
