@@ -1,7 +1,7 @@
 // 토큰 예산 자르기
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runTool } from '../src/tools.mjs';
+import { renderRead, runTool } from '../src/tools.mjs';
 import { compose, estimateTokens, tokenPrefix } from '../src/tokens.mjs';
 import { add, toolCtx } from './helpers.mjs';
 
@@ -147,4 +147,42 @@ test('context_recall queries·skip_sessions: 묶음으로 넓히고 본 세션�
   assert.match(r.text, /이미 본 세션 1개는 뺐다/);
   assert.equal(r.data.diagnostics.skippedSessions, 1);
   assert.throws(() => runTool('context_recall', { query: 'puppy', queries: Array(7).fill('dog') }, ctx), /최대 6개/);
+});
+
+test('context_read: 요청 원문의 공백·줄바꿈을 그대로 두고, 잘린 원문도 울타리를 닫는다', (t) => {
+  const ctx = toolCtx(t);
+  const source = ['viewer:', '\tname: "blue  green"', '', '\x60\x60\x60', '~~~', '  레이블 😀', ''].join('\n');
+  const { data: entry } = runTool('context_log', { role: 'agent', text: source }, ctx);
+  const { text } = runTool('context_read', { ids: [entry.id], around: 0 }, ctx);
+  assert.ok(text.includes('\n\x60\x60\x60\x60\n' + source + '\n\x60\x60\x60\x60'));
+
+  const long = source + '  메모 😀\n'.repeat(150);
+  const { data: longer } = runTool('context_log', { role: 'agent', text: long }, ctx);
+  const { text: clipped } = runTool('context_read', { ids: [longer.id], budget: 180, around: 0 }, ctx);
+  assert.ok(estimateTokens(clipped) <= 180);
+  assert.match(clipped, /\n\x60{4}\n… \[\d+자 중 일부\]$/);
+});
+
+test('context_read: 작은 예산을 여러 원문이 나누면 못 실은 요청 원문의 id 를 모두 알린다', (t) => {
+  const ctx = toolCtx(t);
+  const ids = Array.from({ length: 20 }, (_, i) =>
+    runTool('context_log', { role: 'agent', text: `record ${i}\n  value = "  🌿"\n`.repeat(20) }, ctx).data.id);
+  for (const budget of [120, 300]) {
+    const { text } = runTool('context_read', { ids, around: 0, budget }, ctx);
+    assert.ok(estimateTokens(text) <= budget);
+    const shown = [...text.matchAll(/^▶ ev#(\d+)/gm)].map((m) => Number(m[1]));
+    const note = /요청 원문 (\d+)건\(([^)]*)\)/.exec(text);
+    assert.ok(note, text);
+    const listed = [...note[2].matchAll(/ev#(\d+)/g)].map((m) => Number(m[1]));
+    assert.equal(Number(note[1]), listed.length);
+    assert.deepEqual([...shown, ...listed].sort((a, b) => a - b), [...ids].sort((a, b) => a - b));
+  }
+});
+
+test('context_read: 최소 예산에 요청 원문이 많으면 id 목록을 줄여 예산을 지킨다', () => {
+  const ids = Array.from({ length: 24 }, (_, i) => 4821000 + i * 7);
+  const evs = ids.map((id) => ({ id, ts: '2026-12-01T00:00:00.000Z', role: 'user', session: 's', text: '짧은 질문', asked: true }));
+  const text = renderRead(evs, 100);
+  assert.ok(estimateTokens(text) <= 100, text);
+  assert.match(text, /요청 원문 24건\(ev#4821000.* 외 \d+건\)/);
 });
