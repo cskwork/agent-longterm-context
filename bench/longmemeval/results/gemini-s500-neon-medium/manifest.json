@@ -1,0 +1,70 @@
+{
+  "alc_version": "0.9.7",
+  "alc_commit": "464e33808752740583102f151893a9e7f9066866",
+  "date": "2026-12-17",
+  "model": "gemini-4-neon-medium",
+  "model_label": "Gemini 4 Neon (Medium)",
+  "effort": "medium",
+  "provider": "agy-oauth",
+  "cli_version": "1.5.32",
+  "judge_model": "claude-sonnet-5-5",
+  "judge_cli_version": "2.1.349 (Claude Code)",
+  "dataset": "longmemeval_s_cleaned.json",
+  "data_sha256": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442",
+  "questions": 500,
+  "runner": "bench/longmemeval/run-gemini.mjs",
+  "runner_sha256": "5b2f95b6434122583857e6f3a58fb55370c5ed81f4d40345bd9450c1e35cbfda",
+  "judge_sha256": "ecf696e7e65b515bcd0f95d5a136f598a02748dad105a68c9a7325a12e040c91",
+  "runs": [
+    {
+      "file": "auto16k-r1.jsonl",
+      "mode": "auto",
+      "auto_budget": 16000,
+      "guide": true,
+      "session_id_scheme": "anonymous-v1",
+      "repeat": 1,
+      "correct": 483,
+      "total": 500
+    },
+    {
+      "file": "auto16k-r2.jsonl",
+      "mode": "auto",
+      "auto_budget": 16000,
+      "guide": true,
+      "session_id_scheme": "anonymous-v1",
+      "repeat": 2,
+      "correct": 480,
+      "total": 500
+    },
+    {
+      "file": "auto8k-r1.jsonl",
+      "mode": "auto",
+      "auto_budget": 8000,
+      "guide": true,
+      "session_id_scheme": "anonymous-v1",
+      "repeat": 1,
+      "correct": 478,
+      "total": 500
+    },
+    {
+      "file": "auto8k-r2.jsonl",
+      "mode": "auto",
+      "auto_budget": 8000,
+      "guide": true,
+      "session_id_scheme": "anonymous-v1",
+      "repeat": 2,
+      "correct": 483,
+      "total": 500
+    },
+    {
+      "file": "full-r1.jsonl",
+      "mode": "full",
+      "auto_budget": null,
+      "guide": false,
+      "session_id_scheme": "transcript-ordinal",
+      "repeat": 1,
+      "correct": 476,
+      "total": 500
+    }
+  ]
+}
