@@ -4,7 +4,7 @@
 
 **SQLite 파일 하나로 된 AI 에이전트용 장기 기억. 저장할 때 LLM 호출 없음, 임베딩 없음, 서버 없음, 외부 의존성 0.**
 
-[LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) 500문항 전체에서 Claude Haiku 5.5 가 이 기억으로 **92.6%** 를 맞혔고, 답변 비용은 **문항당 $0.0065** 였다. 같은 모델에 대화 전체를 프롬프트로 넣으면 50문항 표본에서 92.0%, 문항당 $0.25 였다.
+[LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) 500문항 전체(v0.9.7, 2026-12-17 재측정)에서 Claude Haiku 5.5 가 16k 토큰 기억 원장으로 3회 **90.6~91.4%** 를 맞혔다. 같은 모델에 대화 전체를 넣었을 때(2회 92.6%, 92.4%)보다 입력 토큰을 **5분의 1** 만 읽었다. 기록을 저장할 때 **LLM 을 부르지 않았다**. 이 수치는 원장을 그대로 붙인 것이고, Claude Code 훅은 이보다 적게 붙인다([약한 곳](#약한-곳-실측)).
 
 Node 22 내장 `node:sqlite` 위에서 MCP 서버(stdio)나 CLI 로 돈다. 원문은 덧붙이기만 하는 방식으로 보존하고 어휘로 검색한다. 그 위에 "현재 이해 상태"를 두고 명시적인 원자 연산(`ADD / UPDATE / CONFIRM / REJECT / LINK / BRANCH / MERGE`)으로 갱신하며, 사용자가 확정한 지시와 에이전트가 추론한 것을 따로 둔다.
 
@@ -29,25 +29,88 @@ claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-pro
 
 코딩 환경 권장 설정, 자동 회상 훅, 다른 클라이언트 연결은 [빠른 설치 자세히](#빠른-설치-자세히)를 본다.
 
+## 핵심 수치 (v0.9.7, 2026-12-17 측정)
+
+아래 수치는 모두 2026-12-17 에 v0.9.7 로 잰 것이다. 따로 적지 않으면 LongMemEval-S 500문항 전부를 Claude Haiku 5.5 가 답하고, Claude Sonnet 5.5 가 공식 LongMemEval 프롬프트로 채점했다. 링크는 결과 파일이며, 문항마다 질문·정답·모델 답·판정이 들어 있다.
+
+| 측정한 것 | 결과 | 파일 |
+|---|---|---|
+| 질문에 16k 토큰 원장을 붙임 | **91.4%, 90.6%, 90.8%** (3회), 입력 토큰 중앙값 3.26만 | [r1](bench/longmemeval/results/v0.9.7/s500-ledger16k-guide-r1-haiku-5-5.jsonl) · [r2](bench/longmemeval/results/v0.9.7/s500-ledger16k-guide-r2-haiku-5-5.jsonl) · [r3](bench/longmemeval/results/v0.9.7/s500-ledger16k-guide-r3-haiku-5-5.jsonl) |
+| 8k 토큰 원장 (기본 `recall.budget`) | **90.6%, 90.0%, 89.2%** (3회), 입력 토큰 중앙값 2.23만 | [r1](bench/longmemeval/results/v0.9.7/s500-ledger8k-guide-r1-haiku-5-5.jsonl) · [r2](bench/longmemeval/results/v0.9.7/s500-ledger8k-guide-r2-haiku-5-5.jsonl) · [r3](bench/longmemeval/results/v0.9.7/s500-ledger8k-guide-r3-haiku-5-5.jsonl) |
+| 대화 전체를 프롬프트에 넣음 (같은 모델·규칙·채점) | 92.6%, 92.4% (2회), 입력 토큰 중앙값 **16.85만** | [r1](bench/longmemeval/results/v0.9.7/s500-full-guide-r1-haiku-5-5.jsonl) · [r2](bench/longmemeval/results/v0.9.7/s500-full-guide-r2-haiku-5-5.jsonl) |
+| GPT (`gpt-6.2-sol`, Codex CLI) + 16k / 8k 원장, 채점은 같은 Sonnet | **91.4%, 91.0%** / 91.2%, 91.2% (각 2회, 8k 2회차는 499문항) | [자세히](#gpt-로-같은-측정-codex-cli) |
+| Sonnet 5.5 + 16k 원장, 층화 표본 100문항 | **97.0%** (97/100) | [파일](bench/longmemeval/results/v0.9.7/s100-ledger16k-guide-sonnet-5-5.jsonl) |
+| 같은 모델이 읽고 기억만 바꿈: 이 저장소 / Hindsight / 임베딩 기준선 | **89.2%, 90.8%** / 89.6%, 91.0% / 73.0%, 문맥 중앙값 **1.48만** / 4.64만 / 2.60만 토큰 | [자세히](#실측-같은-모델이-읽고-기억만-바꿨을-때) |
+| 메시지를 저장할 때 LLM·임베딩 호출 | **0** | |
+| 실제 대화 메시지 199,508개(1.98억 자, 파일 2.0 GB)를 담은 뱅크 하나에서 회상 | `recall` 한 번 중앙값 **83 ms**, 8k 원장 조립까지 134 ms (노트북 한 대, 1회) | [자세히](bench/perf/README.md) |
+| 메시지 1만 개 뱅크에서 회상, v0.9.7 대 v0.9.6 대 v0.8.0 | 중앙값 **33 ms** 대 181 ms 대 237 ms | [자세히](bench/perf/README.md) |
+
 ## 왜 쓰는가
 
-- **Hindsight 에 근접, 문맥은 4분의 1, 저장에 LLM 없음.** 같은 모델(Haiku 5.5)이 같은 프롬프트로 읽고 같은 채점으로 LongMemEval-S 500문항 전부를 매겼다. 이 기억 89.2%, Hindsight 90.6%(유의한 차이 아님, p = 0.35), 임베딩 기준선 74.6%. 읽힌 문맥은 1.27만 토큰 대 4.64만 토큰. 500문항 기록을 저장하는 데 여기서는 약 1분, Hindsight 공개 실행은 8.4시간 걸렸다. [자세히](#비교-hindsight--일반-rag--agent-longterm-context)
-- **대화 전체를 넣은 것과 같은 정확도, 비용은 일부.** 같은 LongMemEval-S 50문항에서 Sonnet 5.5 는 이 기억으로 94.0%, 대화 전체를 프롬프트에 넣고 94.0% 였고, 비용은 문항당 $0.086 대 $0.744 였다. Haiku 5.5 는 94.0% 대 92.0%, $0.0065 대 $0.254 였다.
-- **가장 작은 모델로도 강하다.** Haiku 5.5 로 500문항 전체 92.6%(95% 신뢰구간 90.0–94.6), 지금 코드로 다시 돌려 92.0%. 같은 모델에 정답 세션만 골라 줘도 94.8% 가 천장이다. 이 수치의 답변 규칙은 이 벤치마크의 오답을 읽고 쓴 것이다. 규칙 없이, 그리고 작은 원장 변경 두 가지를 넣기 전에는 90.0% 였다([한계와 주의할 점](#한계와-주의할-점)).
-- **저장은 공짜이고 즉시 끝난다.** 메시지를 저장할 때 LLM 도 임베딩도 부르지 않는다. 메시지 약 490개가 0.36초에 들어간다. 모델이 결과를 읽기 전까지 아무것도 이 컴퓨터 밖으로 나가지 않는다.
-- **컨텍스트 창을 넘는 기록에서도 된다.** 문항당 약 150만 토큰인 LongMemEval-M 100문항 표본에서 Haiku 5.5 가 32k 원장으로 87.0% 를 맞혔다.
-- **띄울 것이 없다.** 뱅크마다 SQLite 파일 하나, Node 22 내장 `node:sqlite`, npm 의존성 0, 서버·벡터 DB 없음. MCP 서버와 CLI.
+- **저장할 때 아무것도 돌지 않는다.** LLM 호출도, 임베딩도, 백그라운드 작업도 없다. 메시지는 SQLite 행 하나와 전문 색인 항목이 된다. Mem0, Zep/Graphiti, Letta, LangMem, Hindsight 는 모두 기억을 뽑거나 고칠 때 LLM 을 부른다([비교](#다른-기억-도구와-비교)).
+- **LLM 으로 사실을 뽑는 기억과 같은 정확도, 문맥은 3분의 1.** 같은 모델·프롬프트·채점에서 이 저장소는 2회 89.2%·90.8%, Hindsight 는 89.6%·91.0% 였다. 네 가지 짝 비교 모두 유의하지 않았고(정확 McNemar p = 0.20~1.0), GPT 가 읽을 때도 88.0% 대 88.2%(p = 1.0) 였다. 모델이 읽은 문맥은 중앙값 1.48만 토큰 대 4.64만 토큰이었다. 임베딩 기준선(73.0%)과는 약 17%p 차이가 났고 유의했다.
+- **대화 전체에 가까운 정확도, 토큰은 5분의 1.** 16k 원장 90.6~91.4% 대 대화 전체 92.4~92.6%. 여섯 짝 비교 모두 대화 전체가 1.0~2.0%p 앞섰지만 어느 것도 유의하지 않았다(p = 0.12~0.51). GPT 도 같은 원장으로 16k 91.0~91.4% 를 맞혔다. 기록이 컨텍스트 창에 들어가지 않으면 대화 전체를 넣는 방법은 쓸 수 없지만, 이 기억은 계속 동작한다(문항당 약 150만 토큰인 LongMemEval-M 100문항: 16k 84.0%, 32k 86.0%).
+- **띄울 것이 없다.** 뱅크마다 SQLite 파일 하나, Node 22 내장 `node:sqlite`, npm 의존성 0, 서버·벡터 DB·API 키 없음. MCP 서버, CLI, 그리고 모델이 답하기 전에 검색하는 `UserPromptSubmit` 훅.
 - **못 보여 준 것을 말한다.** 원장 끝에 예산에 못 실은 세션을 적고, 잘린 메시지에는 전체 길이를 붙인다. 그래서 모델이 짐작하지 않고 더 찾아본다.
-- **사용자가 말한 것과 에이전트가 짐작한 것을 나눈다.** 모든 상태 항목은 `confirmed` 아니면 `inferred` 이고, 바뀐 내용은 버전으로 남고, 원문은 덧붙이기만 하며, 과거 어느 시점의 상태든 복원할 수 있다.
+- **사용자가 말한 것과 에이전트가 짐작한 것을 나눈다.** 모든 상태 항목은 `confirmed` 아니면 `inferred` 다. 0.9.3 부터는 사용자 발화를 남기는 뱅크에서, 인용이 사용자가 실제로 친 말과 맞을 때만 `confirmed` 로 저장한다. 바뀐 내용은 버전으로 남고, 원문은 덧붙이기만 하며, 과거 어느 시점의 상태든 복원할 수 있다.
 - **모든 수치를 검증할 수 있다.** 모든 실행의 모든 답을 공개했고, 검색 지표는 LLM 없이 무료로 돌린다.
+
+## 약한 곳 (실측)
+
+- **Claude Code 훅은 위 수치보다 작은 원장을 붙인다.** Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼므로 `auto-recall` 은 출력을 9,500자(`recall.maxChars`)로 제한한다. 영어 대화에서는 8,000토큰이 아니라 약 2,300토큰이다. 출시된 훅 명령을 기본값 그대로 써서 같은 500문항을 돌리면 **78.4%, 77.4%** 였다([r1](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r2-haiku-5-5.jsonl)). 8k 원장을 그대로 붙였을 때는 90.6% 였다. 근거 메시지가 모두 실린 문항은 95.5~95.8% 를 맞혔으므로, 손실은 싣지 못한 근거에서 나온다(multi-session 56~57%). 모델은 약 40% 문항에서 스스로 검색했고, 그중 58% 를 맞혔다. 여러 세션이 필요한 질문은 `context_recall` 을 더 큰 `budget` 으로 부른다. 9,500자 상한은 훅에만 걸린다.
+- **여러 턴 대화(LoCoMo)는 단일 질문보다 낮고, 여기서도 상한 때문에 손해를 본다.** 이어지는 세션 30개, 300문항에서 매 프롬프트 회상은 2회 74.0%·72.0%, 기본 이후 프롬프트 방식은 72.7%·74.0% 였다. 9,500자 상한을 끄면 같은 문항에서 80.0%·77.0% 였고(매 프롬프트 회상의 짝 비교 p = 0.003), 상한을 넣기 전에 잰 79.7% 와 맞는다. [r1](bench/locomo/results/v0.9.7-r1-haiku-5-5.jsonl) · [r2](bench/locomo/results/v0.9.7-r2-haiku-5-5.jsonl)
+- **선호 질문.** single-session-preference 가 가장 약하다. 위 6회에서 63~77% 였고, 대화 전체는 83% 였다. 같은 모델로 기억만 바꾼 비교에서는 Hindsight 를 포함해 모든 기억이 47~53% 였다.
+- **어휘 검색만 한다.** 근거의 낱말을 피해서 바꿔 쓴 질문 430개에서 8k 원장이 근거를 모두 보여 준 비율은 49.5% 였다(원래 질문 90.9%). `queries` 에 낱말 묶음을 함께 주면 87.7% 로 돌아온다([자세히](bench/longmemeval/paraphrase-preregistration.md)).
+- **예전 대표 수치는 조금 높았다.** 2026-12-04 와 12-07 의 92.6%·92.0% 실행은 세션을 데이터셋 원래 이름으로 저장했고 예전 코드였다. v0.9.7 실행은 중립 이름을 쓴다. v0.9.7 첫 실행과 짝지어 비교하면 차이는 유의하지 않았고(p = 0.31, 0.68), Codex 짝 비교에서도 이름은 점수에 잴 수 있는 차이를 만들지 않았다([자세히](bench/longmemeval/README.md#paired-codex-evaluation)). 인용할 수치는 v0.9.7 이다.
 
 ## 벤치마크: LongMemEval
 
 ![LongMemEval-S: 정확도와 문항당 답변 비용, 이 기억 대 대화 전체를 프롬프트에 넣기](bench/longmemeval/chart.svg)
 
-[LongMemEval](https://github.com/xiaowu0162/LongMemEval)(ICLR 2025)은 사용자의 지난 대화 세션에 대해 500개 질문을 한다. S 세트는 질문마다 세션 약 48개(메시지 약 490개, 약 115k 토큰)가 붙는다. 모든 메시지를 원문 그대로 저장했고 이때 **LLM 을 부르지 않았다**. 답할 때는 질문 문장으로 먼저 검색하고, 그 결과인 16k 토큰짜리 "기억 원장"을 프롬프트에 붙인다. 함께 들어 있는 `UserPromptSubmit` 훅이 하는 일과 같다. 모델은 도구 두 개로 더 찾거나 펼쳐 볼 수 있다.
+[LongMemEval](https://github.com/xiaowu0162/LongMemEval)(ICLR 2025)은 사용자의 지난 대화 세션에 대해 500개 질문을 한다. S 세트는 질문마다 세션 약 48개(메시지 약 490개, 약 115k 토큰)가 붙는다. 모든 메시지를 원문 그대로 저장했고 이때 **LLM 을 부르지 않았다**. 답할 때는 질문 문장으로 먼저 검색하고, 그 결과인 16k 토큰짜리 "기억 원장"을 프롬프트에 붙인다. 함께 들어 있는 `UserPromptSubmit` 훅도 같은 검색을 하지만, Claude Code 에서는 출력이 9,500자로 제한된다([약한 곳](#약한-곳-실측)). 모델은 도구 두 개로 더 찾거나 펼쳐 볼 수 있다.
 
-### 결과
+### v0.9.7 재측정 (2026-12-17)
+
+S 500문항 전부, Haiku 5.5 가 답변 규칙과 함께 답하고 Sonnet 5.5 가 채점했다. 세션은 중립 이름(`S000001` …)으로 저장했다. 실행마다 [results/v0.9.7/](bench/longmemeval/results/v0.9.7/) 에 파일 하나씩 있다.
+
+| LongMemEval-S, Haiku 5.5 | 16k 원장, 3회 | 8k 원장, 3회 | 훅 명령(9,500자), 2회 | 대화 전체, 2회 |
+|---|---|---|---|---|
+| **정확도** | **91.4 / 90.6 / 90.8%** | **90.6 / 90.0 / 89.2%** | 78.4 / 77.4% | 92.6 / 92.4% |
+| single-session-user | 95.3–98.4% | 95.3–96.9% | 90.6–93.8% | 95.3% |
+| single-session-assistant | 96.4–98.2% | 98.2% | 96.4–100% | 100% |
+| single-session-preference | 63.3–70.0% | 73.3–76.7% | 60.0% | 83.3% |
+| multi-session | 82.6–86.0% | 80.2–83.5% | 56.2–57.0% | 84.3% |
+| knowledge-update | 100% | 95.8–98.6% | 91.7–93.1% | 100% |
+| temporal-reasoning | 90.6–91.3% | 88.2–91.3% | 74.8–75.6% | 92.9% |
+| 기권(abstention) | 93.3% | 86.7–93.3% | 86.7–93.3% | 96.7% |
+| 근거 메시지가 원장에 모두 실림 (답할 수 있는 470문항 중) | 461 | 442 | 308 | (전부) |
+| 문항당 입력 토큰 중앙값 | 3.26만 | 2.23만 | 1.49만 | 16.85만 |
+| 저장할 때 LLM 호출 | 0 | 0 | 0 | |
+
+- **실행 간 잡음.** 같은 구성을 두 번 돌리면 24~35문항의 판정이 바뀌었다. 같은 구성끼리는 어느 두 실행도 유의하게 다르지 않았다(p ≥ 0.50).
+- **16k 대 8k:** 평균 1%p 차이이고, 아홉 가지 짝 비교 어디에서도 유의하지 않았다(p = 0.09~1.0). 8k 는 문항당 입력 토큰이 1만 개 적다.
+- **대화 전체와 비교:** 여섯 짝 비교 모두 16k 가 1.0~2.0%p 뒤졌고(p = 0.12~0.51), 입력 토큰은 5.2분의 1 이었다. 대화 전체 열의 유형별 수치는 1회차다.
+- **이후 프롬프트**(질문이 세션의 이후 프롬프트로 들어온 경우, `laterBudget` 8000): 87.2%, 85.2%([r1](bench/longmemeval/results/v0.9.7/s500-later-w10-b8000-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.7/s500-later-w10-b8000-r2-haiku-5-5.jsonl)). 2026-12-08 에는 85.8% 였다.
+- **LongMemEval-M** 100문항 표본: 16k 84.0%, 32k 86.0%([16k](bench/longmemeval/results/v0.9.7/m100-ledger16k-guide-haiku-5-5.jsonl), [32k](bench/longmemeval/results/v0.9.7/m100-ledger32k-guide-haiku-5-5.jsonl)). 2026-12-04 에는 82.0%, 87.0% 였다.
+- **Sonnet 5.5**, 16k, 100문항 표본: 97.0%([파일](bench/longmemeval/results/v0.9.7/s100-ledger16k-guide-sonnet-5-5.jsonl)). 같은 100문항에서 Haiku 는 첫 16k 실행에서 89개를 맞혔다.
+
+### GPT 로 같은 측정 (Codex CLI)
+
+같은 S 500문항을 GPT 가 Codex CLI(`codex exec`, 0.178.0, 모델 `gpt-6.2-sol`, reasoning effort `low`, 구독 로그인)로 답하고, 채점은 **위와 같은 Sonnet 5.5** 가 했다. 그래서 위 Claude 결과와 나란히 놓을 수 있다. 모델은 같은 시스템 글, 질문, 원장, 기억 도구를 받았다([run.mjs](bench/longmemeval/run.mjs), [swap.mjs](bench/longmemeval/swap.mjs) 의 `--reader codex`). 파일은 [results/v0.9.7/](bench/longmemeval/results/v0.9.7/) 의 `gpt-…` 이다.
+
+| LongMemEval-S, 500문항 | GPT (`gpt-6.2-sol`, low) | Claude Haiku 5.5 (위) |
+|---|---|---|
+| 16k 원장 | **91.4%, 91.0%** | 91.4%, 90.6%, 90.8% |
+| 8k 원장 | **91.2%, 91.2% (455/499, 1문항은 계속 응답 없음)** | 90.6%, 90.0%, 89.2% |
+| 대화 전체를 프롬프트에 | 93.4%, 88.6% | 92.6%, 92.4% |
+| 같은 모델, 기억만 바꿈: 이 저장소 / Hindsight / hybrid-search | **88.0%** / 88.2% / 69.3% (500문항 중 287문항에서 멈춤, 같은 287문항에서 이 기억 83.3%, p < 0.001) | 89.2%, 90.8% / 89.6%, 91.0% / 73.0% |
+
+- **원장의 결과는 다른 모델 계열에서도 유지된다.** GPT 는 16k 원장으로 91.0~91.4%, 8k 로 두 번 모두 91.2% 를 맞혔다. Haiku 는 90.6~91.4%, 89.2~90.6% 였다. 원장 구성의 GPT 실행끼리는 어느 짝도 유의하지 않았다(p ≥ 0.88).
+- **GPT 가 읽을 때 Hindsight 와 비교:** 이 기억만 맞힌 문항 21개, Hindsight 만 맞힌 문항 22개(p = 1.0). 문맥은 중앙값 1.48만 토큰 대 4.64만 토큰이었다.
+- **GPT 의 대화 전체 조건은 불안정했다.** 같은 조건 두 실행이 93.4% 와 88.6% 로 유의하게 달랐다(35 대 11, p = 0.001). 2회차에는 "model is at capacity" 오류가 났고 답변 시간 중앙값이 7.8초에서 15.0초로 늘었다. 서비스 쪽이 바뀌었는지는 알 수 없다. 16k 원장과 비교하면 1회차는 앞섰고(p = 0.08, 0.09) 2회차는 뒤졌으며(p = 0.06, 0.10), 모두 유의하지 않았다.
+- **주의할 점.** 이 PC 의 Codex 는 전역 지침 파일(`~/.codex/AGENTS.md`)을 읽는데, 이 파일이 한국어 답변을 요구한다. 그래서 GPT 는 한국어로 답했고 채점은 한국어 답과 영어 정답을 비교했다. Codex 에는 `--max-turns 12` 같은 턴 제한이 없다. Codex 는 입력 토큰을 다르게 센다(8k 두 실행의 중앙값이 5.69만, 1.78만). 그래서 토큰 수는 비교하지 않는다. 예전 Codex 평가는 GPT 가 직접, 다른 프롬프트로 채점해 16k 원장 93.6% 였다([Paired Codex evaluation](bench/longmemeval/README.md#paired-codex-evaluation)). Sonnet 채점으로는 첫 16k 실행이 91.4% 였으므로(17 대 6, p = 0.035), 채점 모델만 바꿔도 점수가 약 2%p 움직인다.
+
+### 2026-12-04 결과 (데이터셋 세션 이름)
 
 | LongMemEval-S, 최종 구성 | Haiku 5.5, **500문항 전체** | Sonnet 5.5, 50문항 표본 |
 |---|---|---|
@@ -99,6 +162,8 @@ claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-pro
 |---|---|---|---|---|---|---|
 | **S**: 문항당 세션 약 48개, 메시지 약 490개 | 86.6% | 94.3% | 97.9% | | | |
 | **M**: 문항당 세션 약 475개, 메시지 약 4,900개 | 71.7% | 83.6% | 88.5% | 91.7% | 93.4% | 95.1% |
+
+2026-12-17 에 v0.9.7 로 다시 재면 S 는 4k / 8k / 16k 에서 85.7% / 94.0% / 98.1%, M 은 8k / 16k / 32k 에서 83.4% / 88.3% / 93.2% 로, 위 표와 0.9%p 안에서 같다([S](bench/longmemeval/results/v0.9.7/retrieval-s.jsonl), [M](bench/longmemeval/results/v0.9.7/retrieval-m.jsonl), 문항마다 한 줄).
 
 M 세트는 문항당 약 150만 토큰으로, 여기서 쓴 모델의 컨텍스트 창보다 크다. 그래서 대화 전체 기준선이 없다. M 기록 하나를 저장하는 데 약 3초(LLM 호출 없음), 검색 한 번에 약 0.2초가 든다.
 
@@ -286,27 +351,61 @@ CLI 에는 훅용 `alc auto-recall` 이 더 있다. 입력 형식은 [AGENTS.md]
 
 ---
 
-## 비교: Hindsight · 일반 RAG · agent-longterm-context
+## 다른 기억 도구와 비교
+
+### 한눈에 보기
+
+각 프로젝트의 공식 문서를 2026-12-17 에 읽고 정리했다. 여기서 직접 확인한 것은 왼쪽 열뿐이고, 나머지 열은 링크한 문서의 요약이다.
+
+| | agent-longterm-context | [Mem0](https://github.com/mem0ai/mem0) (오픈 소스) | [Zep](https://www.getzep.com/) / [Graphiti](https://github.com/getzep/graphiti) | [Letta](https://github.com/letta-ai/letta) (MemGPT) | [LangMem](https://github.com/langchain-ai/langmem) | [Hindsight](https://github.com/vectorize-io/hindsight) | [Claude Code 기억](https://code.claude.com/docs/en/memory) |
+|---|---|---|---|---|---|---|---|
+| 저장할 때 LLM 호출 | **없음** | 있음: 사실 추출([quickstart](https://docs.mem0.ai/open-source/python-quickstart), 기본 `gpt-5-mini`) | 있음: "You supply the graph database, LLM, and embedder" | 있음: 에이전트가 도구 호출로 기억 블록을 고친다 | 있음: 백그라운드 관리자가 "extracts, consolidates, and updates" | 있음: "retain uses an LLM to extract key facts" | 모델이 직접 마크다운 파일을 쓴다 |
+| 임베딩 | **없음** (어휘 검색: BM25 + 희귀도 가중 포함도) | 있음 (기본 `text-embedding-3-small`) | 있음 | 보관 기억(archival)이 벡터 저장소 | LangGraph 저장소의 색인으로 | 있음 (의미 + BM25 + 그래프 + 시간) | 없음 |
+| 띄워야 하는 것 | **뱅크마다 SQLite 파일 하나**, Node 22 내장, npm 의존성 0 | Python, 기본 Qdrant + SQLite, 기본 OpenAI 키 | Python 3.11+, 그래프 DB(Neo4j, FalkorDB, Neptune, Relate 중 하나) | Letta 서버 | Python, LangGraph 저장소(메모리 또는 Postgres) | PostgreSQL + pgvector, 또는 Docker 안의 내장 Postgres | Claude Code 에 내장 |
+| 원문 보존 | **모든 메시지, 덧붙이기만 함** | 뽑은 사실과 변경 이력 | 확인하지 않음 | 지난 메시지(recall memory) | 뽑은 기억 | 뽑은 사실과 관찰 | 모델이 적어 둔 것만 |
+| 모델이 답하기 전 회상 | **`UserPromptSubmit` 훅, LLM 호출 0** | API 호출 | API 호출 또는 참조용 MCP 서버 | 에이전트가 도구로 검색 | 에이전트가 도구로 검색 | 훅 또는 API | 시작할 때 `CLAUDE.md` 와 `MEMORY.md` 앞 200줄·25 KB 를 읽음, 검색 없음 |
+| 확정과 추론 구분 | **모든 상태 항목에 필수, `confirmed` 는 사용자 발화와 대조** | 문서에 없음 | 문서에 없음 | 문서에 없음 | 문서에 없음 | 문서에 없음 | 문서에 없음 |
+| 라이선스 | MIT | Apache-2.0 | Apache-2.0 | Apache-2.0 | MIT | MIT | Anthropic 약관 (Claude Code 일부) |
+
+"문서에 없음"은 위에 링크한 문서에서 언급을 찾지 못했다는 뜻이며, 그 기능이 없다는 뜻은 아니다.
+
+### 다른 프로젝트가 공개한 수치 (직접 비교 불가)
+
+프로젝트마다 답변 모델, 채점 모델, 측정 방식이 달라서 이 수치끼리, 또는 이 저장소 수치와 순위를 매길 수 없다. 조건을 읽을 수 있도록 출처와 함께 적는다.
+
+| 프로젝트 | 공개 수치 | 공개된 조건 |
+|---|---|---|
+| Mem0 | LongMemEval 94.4% (472/500), LoCoMo 92.5% | Mem0 플랫폼, top-200 검색([memory-benchmarks](https://github.com/mem0ai/memory-benchmarks), [연구 페이지](https://mem0.ai/research-3)). 플랫폼 표에는 답변·채점 모델이 적혀 있지 않다. 오픈 소스를 직접 띄우고 GPT-5 로 추출·답변·채점한 결과는 91.0% |
+| Zep | LongMemEval-S 유형별 수치, 예: temporal reasoning 62.4% (대화 전체 45.1%) | GPT-4o 답변, 이름을 밝히지 않은 LLM 채점, 2025년([블로그](https://www.getzep.com/blog/state-of-the-art-agent-memory/), [논문](https://arxiv.org/abs/2501.13956)) |
+| Hindsight | LongMemEval-S 94.6% | Gemini 3.1 Pro 답변, Agent Memory Benchmark([AMB](https://github.com/vectorize-io/agent-memory-benchmark)) |
+| Letta | LongMemEval 수치를 찾지 못했다. LoCoMo 파일 시스템 실험 글은 여기서 읽지 못했다(HTTP 403) | |
+| LangMem, Claude Code 기억 | 공개한 벤치마크 수치 없음 | |
+| **이 저장소** | LongMemEval-S 90.6~91.4% (3회) | Haiku 5.5 답변, Sonnet 5.5 가 공식 프롬프트로 채점, 16k 원장을 그대로 붙임([위](#핵심-수치-v097-2026-12-17-측정)) |
+
+같은 조건으로 비교할 수 있었던 것은 Hindsight 뿐이다. AMB 가 문항마다 Hindsight 가 찾아 준 문맥을 그대로 공개하기 때문이다. Mem0, Zep, Letta, LangMem 은 500문항 기록을 저장하려면 LLM 이 필요하고(Mem0 와 Zep 은 기본값이 OpenAI 키), 그래서 돌리지 않았다.
 
 ### 실측: 같은 모델이 읽고, 기억만 바꿨을 때
 
-답하는 모델이 다르면 공개된 정확도끼리는 비교할 수 없다. [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark)(AMB)에 실린 Hindsight의 LongMemEval-S 94.6%는 Gemini 3.1 Pro가 답한 값이다. 그래서 여기서는 기억만 바꿨다. AMB는 문항마다 각 시스템이 실제로 꺼낸 문맥을 공개한다. 그 문맥과 이 저장소의 16k 원장을 AMB의 LongMemEval 답변 프롬프트(원문 그대로)에 넣어 Claude Haiku 5.5가 답하게 하고, LongMemEval 공식 채점 프롬프트와 Sonnet 5.5로 채점했다. LongMemEval-S 500문항 전부, 2026-12-07.
+답변 모델이 다르면 공개 정확도를 비교할 수 없다. 그래서 기억만 바꿨다. AMB 는 문항마다 각 시스템이 찾아 준 문맥을 공개한다. 그 문맥과 이 저장소의 16k 원장을 AMB 의 LongMemEval 답변 프롬프트(그대로 복사)에 넣어 Claude Haiku 5.5 가 답하고, 공식 LongMemEval 채점 프롬프트로 Sonnet 5.5 가 매겼다. LongMemEval-S 500문항 전부, 2026-12-17 v0.9.7 로 기억마다 2회(hybrid-search 는 1회).
 
 | | agent-longterm-context | Hindsight | hybrid-search (AMB 기준선) |
 |---|---|---|---|
-| **정확도** | **89.2%** (446/500) | **90.6%** (453/500) | **74.6%** (373/500) |
-| 95% 신뢰구간 | 86.2–91.6 | 87.7–92.9 | 70.6–78.2 |
-| 문항당 문맥 (평균, 글자 수 / 4) | **1.27만 토큰** | 4.64만 토큰 | 2.60만 토큰 |
-| 저장할 때 하는 일 | SQLite 에 넣기만 함. LLM·임베딩 없음 | LLM 추출 | 밀집·희소 임베딩 |
-| 500문항 기록 전체 저장 시간 | **1.1분** (여기서 실측, 노트북 한 대) | 8.4시간 (AMB 공개 실행) | 16.1시간 (AMB 공개 실행) |
-| 문항당 검색 시간 (중앙값) | 22ms (프로세스 안) | 675ms (공개 값, HTTP) | 1,218ms (공개 값) |
+| **정확도, 1회 / 2회** | **89.2% / 90.8%** | **89.6% / 91.0%** | **73.0%** |
+| 95% 신뢰구간, 1회 | 86.2–91.6 | 86.6–92.0 | 68.9–76.7 |
+| 문항당 문맥 (중앙값, 글자 / 4) | **1.48만 토큰** | 4.64만 토큰 | 2.60만 토큰 |
+| 저장할 때 하는 일 | SQLite 삽입, LLM·임베딩 없음 | LLM 추출 | 밀집 + 희소 임베딩 |
+| 500문항 기록 전부 저장 시간 | **1.1분** (2026-12-07 실행, 노트북 한 대) | 8.4시간 (AMB 공개 실행) | 16.1시간 (AMB 공개 실행) |
+| 문항당 검색 시간 (중앙값) | 22 ms (2026-12-07 실행, 프로세스 안) | 675 ms (공개, HTTP) | 1,218 ms (공개) |
 
-- **Hindsight 와의 차이는 통계적으로 유의하지 않다.** 같은 500문항에서 Hindsight 만 맞힌 문항이 24개, 이 기억만 맞힌 문항이 17개다(정확 McNemar p = 0.35). 읽는 모델이 받은 글은 이 기억 쪽이 3.6배 적다.
-- **임베딩 기준선과의 차이는 크고 유의하다.** 이 기억만 맞힌 문항 99개, hybrid-search 만 맞힌 문항 26개(p = 3.2 × 10⁻¹¹). 주로 시간 추론(92.9% 대 44.9%)과 정보 갱신(100% 대 70.8%)에서 갈렸다.
-- **Hindsight 가 앞선 곳:** 단일 세션 선호(56.7% 대 36.7%, 30문항)와 여러 세션(86.0% 대 82.6%). Hindsight 가 뽑은 사실은 사용자의 취향을 요약해 두지만, 원장은 원문 메시지를 낱말로 찾아 보여 준다.
-- **첫 실행 뒤 바뀐 것.** 0.2.0 원장으로 한 첫 비교는 88.2% 였다(Hindsight 대비 31 대 19, p = 0.12). 지금 원장은 가장 높은 순위의 어시스턴트 답과, 발췌 길이보다 조금 긴 어시스턴트 답을 전문으로 보여 준다. 단일 세션 어시스턴트 발화가 92.9% 에서 98.2% 로 올랐고, 전체로는 두 실행이 잡음 범위 안이다(15 대 10, p = 0.42).
+파일: [alc r1](bench/longmemeval/results/v0.9.7/swap-s500-alc-r1-haiku-5-5.jsonl) · [alc r2](bench/longmemeval/results/v0.9.7/swap-s500-alc-r2-haiku-5-5.jsonl) · [Hindsight r1](bench/longmemeval/results/v0.9.7/swap-s500-hindsight-r1-haiku-5-5.jsonl) · [Hindsight r2](bench/longmemeval/results/v0.9.7/swap-s500-hindsight-r2-haiku-5-5.jsonl) · [hybrid-search](bench/longmemeval/results/v0.9.7/swap-s500-hybrid-search-r1-haiku-5-5.jsonl)
 
-주의할 점. Hindsight 자체 실행에서는 Gemini 가 Hindsight 회상 응답의 JSON 을 읽었고, 여기서는 AMB 가 저장한 `context` 문자열을 읽는다. 담긴 사실은 같고 배치가 다르다. 세 기억 모두 AMB 가 쓴 질문 날짜(UTC 자정)를 썼다. 저장·검색 시간은 같은 기계에서 잰 값이 아니다. 22ms 는 LongMemEval 대화 더미(문항당 약 50세션)에서 잰 값이다. 지은이의 실제 코딩 뱅크(메시지 2,663개, 긴 붙여넣기 출력이 많음, 패시지 3,791개)에서는 최근 사용자 프롬프트 293개에 같은 `recall` 호출이 중앙값 470ms, 95분위 1.6초, 99분위 2.0초 걸렸다(프로세스 안, 노트북 1대, 2회). 느린 쪽은 긴 붙여넣기 프롬프트이고, 95분위 프롬프트는 5,200자였다. AMB 의 범용 프롬프트 대신 이 저장소의 답변 규칙을 쓰면 같은 원장이 92.0–92.6%를 낸다(위 결과). 모든 답은 [bench/longmemeval/results/](bench/longmemeval/results/)에, 방법은 [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory)에 있다.
+- **Hindsight 와는 잴 수 있는 차이가 없다.** 2회씩 돌린 네 가지 짝에서 한쪽만 맞힌 문항은 19 대 21, 15 대 24, 23 대 17, 16 대 17 이었다(정확 McNemar p = 0.88, 0.20, 0.43, 1.0). 같은 기억을 같은 모델로 두 번 돌려도 24문항의 판정이 바뀌었으므로, 실행 간 잡음이 차이만큼 크다. 모델이 이 기억에서 받은 글은 Hindsight 의 약 3분의 1 이었다.
+- **임베딩 기준선과는 차이가 크고 유의하다.** 이 기억만 맞힌 문항이 97·100개, hybrid-search 만 맞힌 문항이 16·11개였다(p < 10⁻¹¹). 주로 temporal reasoning(89.8~92.9% 대 44.1%)과 knowledge update(98.6~100% 대 70.8%)에서 났다.
+- **유형별로는 서로 앞서는 곳이 다르다.** 이 기억은 knowledge update(98.6~100% 대 95.8~97.2%)와 기권 문항(93.3% 대 86.7%)에서, Hindsight 는 single-session user(98.4~100% 대 95.3~96.9%)와 temporal reasoning(92.1~94.5% 대 89.8~92.9%)에서 앞섰다. single-session preference 는 둘 다 47~53% 였다.
+- **GPT 가 읽을 때**(`gpt-6.2-sol`, Codex CLI, 같은 채점): 이 기억 88.0%, Hindsight 88.2%, 한쪽만 맞힌 문항 21 대 22(p = 1.0)([자세히](#gpt-로-같은-측정-codex-cli)).
+- **예전 실행.** 2026-12-07 의 같은 비교에서는 이 기억(당시 코드) 89.2%, Hindsight 90.6%, 0.2.0 은 88.2% 였다([파일](bench/longmemeval/results/)).
+
+주의할 점. Hindsight 자체 실행에서는 Gemini 가 Hindsight recall 응답의 JSON 을 읽었다. 여기서는 AMB 가 저장한 `context` 문자열을 읽으며, 같은 사실이 다른 배치로 들어 있다. 세 기억 모두 AMB 가 쓴 질문 날짜(UTC 자정)를 썼다. 저장·검색 시간은 같은 컴퓨터에서 잰 것이 아니다. 22 ms 는 LongMemEval 기록(문항당 대화 세션 약 50개) 기준이고, 메시지 199,508개 뱅크 하나에서는 `recall` 중앙값이 83 ms 였다([bench/perf](bench/perf/README.md)). 작성자의 실제 코딩 뱅크(메시지 2,663개, 긴 붙여넣기 출력이 많음, 구절 3,791개)에서 최근 사용자 프롬프트 293개로 같은 `recall` 을 부르면 중앙값 470 ms, 95분위 1.6초, 99분위 2.0초였다(프로세스 안, 노트북 한 대, 2회, v0.9.7 이전). AMB 의 일반 프롬프트 대신 이 저장소의 답변 규칙을 쓰면 같은 원장이 90.6~91.4% 다(위 참고). 방법은 [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory).
 
 ### 설계 비교
 

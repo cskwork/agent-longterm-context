@@ -64,9 +64,9 @@
 
   <div class="grid2 cover" style="margin-top:6pt;gap:6pt;grid-template-columns:repeat(4,1fr);font-size:8.8pt;line-height:1.4">
     <div class="box"><div class="num">0회</div>저장할 때 LLM·임베딩 호출 수.<br><span class="small">메시지 약 490개 저장 0.36초</span></div>
-    <div class="box"><div class="num">92.6%</div>LongMemEval-S 500문항, Haiku 5.5.<br><span class="small">문항당 답변 비용 $0.0065</span></div>
+    <div class="box"><div class="num">90.6–91.4%</div>LongMemEval-S 500문항, Haiku 5.5, 16k 원장 3회 (v0.9.7).<br><span class="small">대화 전체 92.6·92.4%보다 입력 토큰 1/5</span></div>
     <div class="box"><div class="num">파일 1개</div>뱅크마다 SQLite 파일 하나.<br><span class="small">서버·벡터 DB·npm 의존성 없음 (Node 22 내장 <code>node:sqlite</code>)</span></div>
-    <div class="box"><div class="num">1/4</div>Hindsight 대비 모델이 읽는 문맥 양.<br><span class="small">정확도 89.2% 대 90.6%, 유의한 차이 아님 (p=0.35)</span></div>
+    <div class="box"><div class="num">1/3</div>Hindsight 대비 모델이 읽는 문맥 양.<br><span class="small">2회씩 89.2·90.8% 대 89.6·91.0%, 유의한 차이 없음 (v0.9.7)</span></div>
   </div>
 
   <h3>이 문서를 읽는 순서</h3>
@@ -585,9 +585,11 @@
   <table>
     <tr><th style="width:30%">항목</th><th>결과</th></tr>
     <tr><td>LongMemEval-S 500, Haiku 5.5</td><td><b>92.6%</b> (90.0–94.6), $0.0065/문항. 재실행 90.8%, 92.0%</td></tr>
+    <tr class="newup"><td>v0.9.7 재측정 (2026-12-17, 중립 세션 이름)</td><td>16k 91.4·90.6·90.8% · 8k 90.6·90.0·89.2% · 대화 전체 92.6·92.4% (입력 토큰 16.85만 대 3.26만) · Sonnet 100문항 97.0%</td></tr>
+    <tr class="newup"><td>출시 훅 경로 (9,500자 상한, v0.9.7)</td><td>78.4·77.4%. 원장이 약 2,300토큰으로 줄어 multi-session 56–57%. 상한을 끈 LoCoMo는 80.0%, 켠 상태 74.0·72.0%</td></tr>
     <tr><td>대화 전체를 프롬프트에 (50문항)</td><td>Haiku 92.0% $0.254 · Sonnet 94.0% $0.744 — ALC는 같은 정확도에 비용 1/39 · 1/8.6</td></tr>
-    <tr><td>같은 모델·같은 프롬프트, 기억만 교체</td><td>ALC 89.2% · Hindsight 90.6% (p=0.35) · 임베딩 74.6% (p=3.2×10⁻¹¹)</td></tr>
-    <tr><td>LongMemEval-M (컨텍스트 창보다 큰 기록)</td><td>32k 원장 87.0%, 16k 82.0%</td></tr>
+    <tr><td>같은 모델·같은 프롬프트, 기억만 교체</td><td>ALC 89.2% · Hindsight 90.6% (p=0.35) · 임베딩 74.6% (p=3.2×10⁻¹¹). v0.9.7 2회씩: ALC 89.2·90.8% · Hindsight 89.6·91.0% (p=0.20–1.0) · 임베딩 73.0%</td></tr>
+    <tr><td>LongMemEval-M (컨텍스트 창보다 큰 기록)</td><td>32k 원장 87.0%, 16k 82.0%. v0.9.7: 32k 86.0%, 16k 84.0%</td></tr>
     <tr class="new"><td>실코딩 세션 69문항 <span class="nb">포크 추가</span></td><td>focus 원장 62–64% 대 Hindsight 44.9% (p=0.008). 같은 문항으로 튜닝해 낙관적</td></tr>
     <tr class="new"><td>이관 기록 새 질문 40문항 <span class="nb">포크 추가</span></td><td>ALC focus 8k 85.0% 대 Hindsight 8k 67.5% (p=0.09, 유의 아님)</td></tr>
     <tr class="new"><td>LoCoMo 다중 턴 300문항 (v0.6.2) <span class="nb">포크 추가</span></td><td>78.7% · 매번 회상 79.7% · Hindsight 66.7% (p=0.0008). multi-hop은 Hindsight 우세</td></tr>
@@ -925,6 +927,21 @@
   </table>
   <p class="small">25문항 판독: 답변 수정 6, 조건을 밝혀야 할 것 9, 정답표 검수가 필요한 것 10(예: 실제 날짜 차는 11주 4일인데 정답표는 15주). 답이 있는 23문항의 근거 발화 58개는 양쪽 16k 원장에 모두 전문으로 실려 있었다. 남은 오답은 검색이 아니라 읽기·계산 문제다. 같은 답을 세 번 다시 채점하면 정답 2, 오답 1로 갈린 사례도 있다(채점 흔들림).</p>
   <p class="small"><b>E25. v0.9.8 출처 검사·작은 예산·원문 형식.</b> 실제 뱅크 복사본(원문 182,416건, <code>import-transcript</code>만 사용)에 v0.9.3 규칙을 다시 적용하면 확정 연산 13건이 모두 <code>inferred</code>로 낮아졌지만, 출처 검사를 훅(<code>--log</code>)이 남긴 사용자 발화가 있는 뱅크에서만 켜면 낮아지지 않는다. 무작위 뱅크 40개 × 예산 100~2,000(7 간격) 10,880회 상태 렌더링과 실제 뱅크 읽기 400회·무작위 원문 시험 8,000회에서 예산 초과는 0회였다. 19,200자 원문을 예산 4,000으로 펼치는 중앙값은 ASCII 0.9→0.8ms, 한글 0.9→0.6ms, 울타리 줄이 있는 코드 1.2→2.0ms(v0.9.7→v0.9.8)였다.</p>
+  <h3>E26. v0.9.7 재측정 (2026-12-17, Haiku 5.5 답변, Sonnet 5.5 채점)</h3>
+  <table class="x">
+    <tr><th>구성</th><th class="r">문항 × 회</th><th class="r">정확도</th><th class="r">입력 토큰 중앙값</th></tr>
+    <tr><td>16k 원장 그대로</td><td class="r">500 × 3</td><td class="r">91.4 / 90.6 / 90.8%</td><td class="r">3.26만</td></tr>
+    <tr><td>8k 원장 그대로</td><td class="r">500 × 3</td><td class="r">90.6 / 90.0 / 89.2%</td><td class="r">2.23만</td></tr>
+    <tr><td>출시 훅 명령 (기본값, 9,500자 상한)</td><td class="r">500 × 2</td><td class="r">78.4 / 77.4%</td><td class="r">1.49만</td></tr>
+    <tr><td>대화 전체 + 답변 규칙</td><td class="r">500 × 2</td><td class="r">92.6 / 92.4%</td><td class="r">16.85만</td></tr>
+    <tr><td>이후 프롬프트 (laterBudget 8000)</td><td class="r">500 × 2</td><td class="r">87.2 / 85.2%</td><td class="r">2.25만</td></tr>
+    <tr><td>swap: ALC / Hindsight / 임베딩</td><td class="r">500 × 2/2/1</td><td class="r">89.2·90.8 / 89.6·91.0 / 73.0%</td><td class="r">문맥 1.48만 / 4.64만 / 2.60만</td></tr>
+    <tr><td>GPT <code>gpt-6.2-sol</code>(Codex CLI) 16k / 8k / 대화 전체</td><td class="r">500 × 2</td><td class="r">91.4·91.0 / 91.2·91.2 / 93.4·88.6%</td><td class="r">채점 Sonnet 5.5</td></tr>
+    <tr><td>GPT swap: ALC / Hindsight</td><td class="r">500 × 1</td><td class="r">88.0 / 88.2% (p=1.0)</td><td class="r"></td></tr>
+    <tr><td>LoCoMo 300: every / later8k (상한 켬)</td><td class="r">300 × 2</td><td class="r">74.0·72.0 / 72.7·74.0%</td><td class="r"></td></tr>
+    <tr><td>LoCoMo 300: every / later8k (상한 끔)</td><td class="r">300 × 1</td><td class="r">80.0 / 77.0%</td><td class="r"></td></tr>
+  </table>
+  <p class="small">같은 구성 두 실행 사이에 24–35문항의 판정이 바뀌었고 유의한 차이는 없었다(p ≥ 0.50). 검색 지표는 S 85.7/94.0/98.1%(4k/8k/16k), M 83.4/88.3/93.2%(8k/16k/32k). 메시지 199,508개 뱅크 하나에서 recall 중앙값 83ms, 1만 개 뱅크에서 v0.8.0 237ms · v0.9.6 181ms → v0.9.7 33ms(노트북 한 대, 다른 작업 없이 1회). 결과 파일: <code>bench/longmemeval/results/v0.9.7/</code>, <code>bench/locomo/results/v0.9.7-*</code>, <code>bench/perf/results/</code>.</p>
   <p class="small"><b>E24. v0.9.7 후보 제한 SQL.</b> 합성 1만 발화에서 <code>rowid IN (json_each)</code>를 <code>INTERSECT json_each</code>로 바꾸자 회상 중앙값이 흔한 영어 질의 120.88→38.62ms, 흔한 한국어 질의(원장 focus) 96.15→33.12ms로 줄었다(질의마다 준비 3회·측정 30회, 같은 프로세스에서 교대). 희귀어는 1~2ms로 차이가 작았고, 10개 조합 모두 결과가 같았다. 같은 버전에서 도구 입력(배열의 배열 queries, id 단수)을 너그럽게 받게 했다.</p>
   <p class="small"><b>E23. v0.9.6 티켓 회상.</b> 동일 요청을 다시 실행하자 이전 세션 칸에 같은 티켓이 선택됐다. 3k 원장에서 두 장문 노트는 964→0자, 사용자·에이전트 근거는 1,478→2,365자, 표시 묶음은 4→3개였다.</p>
   <p class="small"><b>E22. v0.9.5 원문 읽기.</b> 19,200자 영문 한 건을 4k 예산으로 자르는 시간은 중앙값 1,041.861ms에서 1.201ms로 줄었다(각 5회). 원문 출력 53쌍과 공통 예산 처리 15쌍이 이전 버전과 일치했다.</p>

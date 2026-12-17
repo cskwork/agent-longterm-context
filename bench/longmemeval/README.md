@@ -78,6 +78,47 @@ On 2026-12-07, Codex CLI 0.174.0 completed all 500 pairs. Accuracy was **470/500
 
 For a reader-instruction experiment, pass `--compare-guide <text-file>` and a new `--out`. Both readers then receive anonymous session IDs. The `baseline` arm uses the original prompt and the `candidate` arm appends the text file. `--ids` selects the same questions for both arms. The [common-error review](../../docs/codex-common-errors.ko.md) records the selected questions, instructions and paired results for two exploratory runs.
 
+## v0.9.7 rerun (2026-12-17)
+
+Every configuration below was run again on v0.9.7 with Haiku 5.5 answering and Sonnet 5.5 judging, sessions under neutral aliases (`session_id_scheme: anonymous-v1`), several runs where it was affordable. Files are in [results/v0.9.7/](results/v0.9.7/), one line per question with the question, gold answer, model answer and verdict.
+
+| File in `results/v0.9.7/` | Configuration | Questions | Accuracy |
+|---|---|---|---|
+| `s500-ledger16k-guide-r1..r3-haiku-5-5.jsonl` | auto, 16k ledger, answer rules | S, 500 × 3 | 91.4%, 90.6%, 90.8% |
+| `s500-ledger8k-guide-r1..r3-haiku-5-5.jsonl` | auto, 8k ledger, answer rules | S, 500 × 3 | 90.6%, 90.0%, 89.2% |
+| `s500-hook8k-guide-r1..r2-haiku-5-5.jsonl` | `--hook`: the ledger printed by the shipped `alc auto-recall` command with its defaults (focus ledger, `--budget 8000`, 9,500-character cap) | S, 500 × 2 | 78.4%, 77.4% |
+| `s500-full-guide-r1..r2-haiku-5-5.jsonl` | full history, answer rules | S, 500 × 2 | 92.6%, 92.4% |
+| `s500-later-w10-b8000-r1..r2-haiku-5-5.jsonl` | `later --later-budget 8000` | S, 500 × 2 | 87.2%, 85.2% |
+| `s100-ledger16k-guide-sonnet-5-5.jsonl` | auto, 16k, answer rules, Sonnet 5.5 answering | S, 100 | 97.0% |
+| `m100-ledger16k-guide-haiku-5-5.jsonl` | auto, 16k, answer rules | M, 100 | 84.0% |
+| `m100-ledger32k-guide-haiku-5-5.jsonl` | auto, 32k, answer rules | M, 100 | 86.0% |
+| `swap-s500-alc-r1..r2-haiku-5-5.jsonl` | swap, this repository, 16k ledger | S, 500 × 2 | 89.2%, 90.8% |
+| `swap-s500-hindsight-r1..r2-haiku-5-5.jsonl` | swap, Hindsight's AMB context | S, 500 × 2 | 89.6%, 91.0% |
+| `swap-s500-hybrid-search-r1-haiku-5-5.jsonl` | swap, hybrid-search AMB context | S, 500 | 73.0% |
+| `retrieval-s.jsonl`, `retrieval-m.jsonl` | `retrieval.mjs --types --out`, no LLM | S 470, M 470 | see below |
+| `gpt-s500-ledger16k-guide-r1..r2-gpt-6-2-sol-low.jsonl` | `--reader codex`: GPT `gpt-6.2-sol` (effort low, Codex CLI 0.178.0) answering, 16k, Sonnet judge | S, 500 × 2 | 91.4%, 91.0% |
+| `gpt-s500-ledger8k-guide-r1..r2-gpt-6-2-sol-low.jsonl` | same, 8k | S, 500 × 2 | 91.2%, 91.2% (455/499) |
+| `gpt-s500-full-guide-r1..r2-gpt-6-2-sol-low.jsonl` | same, full history | S, 500 × 2 | 93.4%, 88.6% |
+| `gpt-swap-s500-alc-r1-…`, `gpt-swap-s500-hindsight-r1-…` | swap with `--reader codex` | S, 500 | 88.0%, 88.2% |
+| `gpt-swap-s287-hybrid-search-partial-…` | swap, hybrid-search, stopped at 287 questions (provider capacity errors) | S, 287 | 69.3% |
+
+```sh
+# GPT through the Codex CLI answering, Claude Sonnet judging (needs a logged-in Codex CLI; on Windows ALC_BENCH_CODEX_BIN can point to codex.exe)
+node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/gpt-s500-16k --mode auto --auto-budget 16000 --guide --n 500 --reader codex --model gpt-6.2-sol --codex-effort low --judge-model claude-sonnet-5-5
+node bench/longmemeval/swap.mjs --data longmemeval_s_cleaned.json --reference hindsight-s.json.gz --memory alc --name alc --out runs/gpt-swap-alc --reader codex --model gpt-6.2-sol
+
+# the shipped hook path (what Claude Code receives from the UserPromptSubmit hook)
+node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/s500-hook8k --mode auto --hook --auto-budget 8000 --guide --n 500 --model claude-haiku-5-5
+```
+
+- **Noise.** Two runs of the same configuration differed on 24 to 35 questions, and no two such runs differed significantly (exact McNemar p ≥ 0.50). 16k against 8k: p = 0.09 to 1.0 over the nine pairings.
+- **Full history.** Run 1 was ahead of each 16k run by 6, 10 and 9 questions net (19/13, 22/12, 20/11 right only on one side; p = 0.38, 0.12, 0.15), run 2 by 5, 9 and 8 (p = 0.51, 0.20, 0.24), at 168.5k median input tokens against 32.6k.
+- **The hook path.** `alc auto-recall` caps its output at 9,500 characters because Claude Code moves longer hook output to a file. For this data that is about 2,300 tokens (median 8,737 characters). Every evidence turn was shown for 308 of 470 answerable questions (16k: 461), and accuracy on those was 95.5–95.8%; on the other 162 it was 41–43%. The model called a tool on 198 to 201 questions. Multi-session fell to 56–57%.
+- **Retrieval, no LLM.** S: session R@5/10/20 85.3/90.9/95.7%, evidence complete 85.7/94.0/98.1% at 4k/8k/16k, recall 9.3 ms per query. M: R@5/10/20 71.1/80.9/85.5%, evidence complete 83.4/88.3/93.2% at 8k/16k/32k, recall 43.8 ms per query. These timings were taken while other runs shared the machine; quiet timings are in [../perf/README.md](../perf/README.md).
+- **Not finished.** An M 100-question run at 8k was stopped by the runner's time limit and is not reported.
+- **GPT.** Codex read `~/.codex/AGENTS.md` on the test machine, which asks for Korean replies, so GPT answered in Korean. The two full-history GPT runs differed significantly (93.4% vs 88.6%, 35 vs 11, p = 0.001); the second ran during "model is at capacity" errors with twice the median answer time. Codex has no turn limit and counts input tokens differently, so its token counts are not compared.
+- **Swap pairs.** This repository against Hindsight, all four pairings: 19/21, 15/24, 23/17, 16/17 (p = 0.88, 0.20, 0.43, 1.0). Against hybrid-search: 97/16 and 100/11.
+
 ## Published runs
 
 All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples smaller than 500 are the seed-1 stratified sample.
