@@ -28,8 +28,8 @@ const note = (topic, rule) => [
 
 test('nearKey·jaccard: 문장부호·공백·대소문자는 무시하고 숫자는 남긴다', () => {
   assert.deepEqual(nearKey('- Push, PR 생성은 하지 않는다!'), { key: 'pushpr생성은하지않는다', tokens: 5 });
-  assert.equal(jaccard(shingles(nearKey('티켓 A-12 처리').key), shingles(nearKey('티켓 A-12 처리').key)), 1);
-  assert.ok(jaccard(shingles(nearKey('티켓 A20-1677 댓글 51018 처리').key), shingles(nearKey('티켓 A20-1594 댓글 51039 처리').key)) < 0.7, '숫자가 다르면 다른 줄');
+  assert.equal(jaccard(shingles(nearKey('티켓 PROJ-12 처리').key), shingles(nearKey('티켓 PROJ-12 처리').key)), 1);
+  assert.ok(jaccard(shingles(nearKey('티켓 PROJ-101 댓글 3107 처리').key), shingles(nearKey('티켓 PROJ-245 댓글 3192 처리').key)) < 0.7, '숫자가 다르면 다른 줄');
 });
 
 test('buildNearIndex: 거의 같은 줄이 서로 다른 원문 3개 이상에 있어야 틀이다', () => {

@@ -6,7 +6,7 @@ Compaction summaries (notes) repeat the standing rules of a project, and each ne
 
 ## Method (src/near-dup.mjs)
 
-- A line is normalized to lower case with everything except letters and digits removed. Digits are kept: with digits treated as equal, lines that share a skeleton but differ in content ("ts=… ticket A-12 done") were grouped in the author's bank.
+- A line is normalized to lower case with everything except letters and digits removed. Digits are kept: with digits treated as equal, lines that share a skeleton but differ in content ("ts=… ticket PROJ-12 done") were grouped in the author's bank.
 - Two lines are compared by the Jaccard similarity of their character 3-grams. MinHash signatures (24 values, 8 bands of 3) select the pairs to compare, so not every pair is compared.
 - Lines of 25 or more characters and 6 or more words in the latest 400 notes are linked when the similarity is 0.7 or more. A linked group that occurs in 3 or more different notes is a template. A line of a later note is folded when it is 0.7 or more similar to a line of such a group.
 - Only notes use this. User messages still fold only exact repeats: a user asking for similar things several times is not a template.

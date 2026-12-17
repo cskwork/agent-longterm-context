@@ -66,7 +66,7 @@ export const TEMPLATE_MIN_TOKENS = 3;
 export const TEMPLATE_WEAK_REPEATS = 2;
 const TEMPLATE_MAX_LINES = 60;
 // 회상 결과에 원문을 실을 때 접을 틀 줄: 최근 사용자 발화·노트 중 이만큼에서 3건 이상 반복된 줄.
-// 접는 줄은 TEMPLATE_FOLD_MIN_TOKENS 낱말 이상만 본다("A20-1 dev 반영해" 같은 짧은 명령 줄은 숫자만 다른 반복이어도 남긴다).
+// 접는 줄은 TEMPLATE_FOLD_MIN_TOKENS 낱말 이상만 본다("PROJ-1 dev 반영해" 같은 짧은 명령 줄은 숫자만 다른 반복이어도 남긴다).
 const TEMPLATE_SCAN_EVENTS = 400;
 const TEMPLATE_FOLD_MIN_TOKENS = 5;
 const TEMPLATE_CANDIDATES = 200;
