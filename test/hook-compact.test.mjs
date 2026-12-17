@@ -1,4 +1,4 @@
-// 0.9.8: 글자 상한이 있는 훅 원장(focus compact)과 겹친 패시지 발췌의 회귀 시험
+// 0.9.9: 글자 상한이 있는 훅 원장(focus compact)과 겹친 패시지 발췌의 회귀 시험
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { packFocus } from '../src/ledger.mjs';

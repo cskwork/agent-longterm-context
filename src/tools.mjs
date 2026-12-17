@@ -254,7 +254,8 @@ export function foldSessions(sessions, terms, store) {
     const texts = new Map();
     const turns = s.turns.map((e) => {
       if (!FOLD_ROLES.has(e.role)) return e;
-      const f = store.foldTemplate(e.text);
+      // 노트(압축 요약)는 문구만 조금 바뀐 규칙 사본도 접는다. 사용자 발화는 정확히 같은 틀 줄만.
+      const f = store.foldTemplate(e.text, { near: e.role === 'note' });
       if (f.folded === 0) return e;
       texts.set(e.id, f.text);
       return { ...e, text: f.text };
@@ -264,7 +265,7 @@ export function foldSessions(sessions, terms, store) {
       const full = texts.get(h.id);
       if (full === undefined) return [h];
       if (h.passageText === undefined) return hasTerm(full) ? [h] : [];
-      const part = store.foldTemplate(h.passageText).text;
+      const part = store.foldTemplate(h.passageText, { near: h.role === 'note' }).text;
       // 패시지 위치(start_pos·end_pos)는 접기 전 원문 기준이라 접힌 원문에서 다시 찾는다. 못 찾으면 패시지 없이 걸린 대목을 고르게 한다.
       const body = part.split('\n').filter((l) => !/^\[틀 \d+줄 접음\]$/.test(l)).join('\n');
       if (!hasTerm(body)) return [];

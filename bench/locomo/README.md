@@ -67,3 +67,14 @@ Same 30 sessions × 10 questions (seed 1), Haiku 5.5 answering, Sonnet 5.5 judgi
 ```sh
 python3 bench/locomo/report.py bench/locomo/results/v0.9.7-r1-haiku-5-5.jsonl   # PYTHONUTF8=1 on Windows
 ```
+
+## v0.9.9 check (2026-12-17)
+
+One run of `every` and `later8k` on 20 sessions × 10 questions (`--sessions-per-conv 2`, the first two of the three sessions per conversation above), same models. Paired with the same 200 questions of the v0.9.7 runs:
+
+| Condition | v0.9.9 | v0.9.7 r1 / r2 (same 200) | Right only on one side vs r1 / r2 |
+|---|---|---|---|
+| `every` | 73.0% | 74.5% / 71.5% | 8 vs 11 (p = 0.65) / 13 vs 10 (p = 0.68) |
+| `later8k` | 70.0% | 69.5% / 71.5% | 9 vs 8 (p = 1.0) / 11 vs 14 (p = 0.69) |
+
+The attached text had the same length as in v0.9.7 on all 400 prompts: LoCoMo banks hold only `user` lines (both speakers), so the 0.9.9 agent-excerpt narrowing never applies, and the near-duplicate fold only looks at notes. The differences above are answer-model noise. File: [results/v0.9.9-r1-haiku-5-5.jsonl](results/v0.9.9-r1-haiku-5-5.jsonl).

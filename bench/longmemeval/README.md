@@ -119,6 +119,81 @@ node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/s500
 - **GPT.** Codex read `~/.codex/AGENTS.md` on the test machine, which asks for Korean replies, so GPT answered in Korean. The two full-history GPT runs differed significantly (93.4% vs 88.6%, 35 vs 11, p = 0.001); the second ran during "model is at capacity" errors with twice the median answer time. Codex has no turn limit and counts input tokens differently, so its token counts are not compared.
 - **Swap pairs.** This repository against Hindsight, all four pairings: 19/21, 15/24, 23/17, 16/17 (p = 0.88, 0.20, 0.43, 1.0). Against hybrid-search: 97/16 and 100/11.
 
+## v0.9.9: where the evidence is lost, and the hook path (2026-12-17)
+
+[evidence-loss.mjs](evidence-loss.mjs) traces every evidence turn (`has_answer`) of the 470 answerable S questions through the attached ledger, without an LLM. A question takes the first stage that any of its evidence turns hits:
+
+- **a** the evidence session is not among the recall candidates;
+- **a2** the session is a candidate but the evidence turn is neither a hit nor printed (focus ledger only; the session ledger prints every user turn of a candidate session);
+- **b** the turn (or its session) is a candidate but its line is not in the output;
+- **c** the line is printed but the gold answer, found verbatim in the full turn, is cut away (testable only when the gold answer is a verbatim phrase of 4+ characters);
+- **ok** none of these. A wrong answer at **ok** is (d): the evidence was shown and the model was wrong.
+
+The ledgers are rebuilt with the code of each version; the `complete` flag matched the `auto_complete` field of every published run line (0 mismatches). Per-question rows: [evidence-loss-v0.9.7.jsonl](results/v0.9.9/evidence-loss-v0.9.7.jsonl), [evidence-loss-v0.9.9-hook.jsonl](results/v0.9.9/evidence-loss-v0.9.9-hook.jsonl).
+
+| 470 answerable questions | a | a2 | b | c | ok | every evidence turn printed |
+|---|---|---|---|---|---|---|
+| 16k ledger (v0.9.7) | 6 | | 3 | 2 | 459 | 461 |
+| 8k ledger (v0.9.7) | 6 | | 22 | 2 | 440 | 442 |
+| hook, 9,500 characters (v0.9.7) | 6 | 29 | 127 | 3 | 305 | 308 |
+| hook, 9,500 characters (v0.9.9) | 6 | 25 | 59 | 3 | 377 | 380 |
+
+Wrong answers to answerable questions, by stage:
+
+| Run | Wrong | a | a2 | b | c | (d) shown, model wrong |
+|---|---|---|---|---|---|---|
+| 16k r1 / r2 / r3 (v0.9.7) | 41 / 45 / 44 | 4 / 4 / 4 | | 2 / 1 / 2 | 0 | 35 / 40 / 38 |
+| 8k r1 / r2 / r3 (v0.9.7) | 43 / 48 / 52 | 4 / 5 / 5 | | 12 / 14 / 13 | 0 | 27 / 29 / 34 |
+| hook r1 / r2 (v0.9.7) | 106 / 109 | 4 / 5 | 20 / 22 | 69 / 68 | 1 / 1 | 12 / 13 |
+| hook r1 / r2 (v0.9.9) | 77 / 72 | 4 / 5 | 20 / 16 | 35 / 34 | 0 / 0 | 18 / 17 |
+
+- With a full ledger most wrong answers are (d): the evidence was printed. On the hook path, 64% of the v0.9.7 wrong answers (137 of 215) were (b): retrieved but cut by the 9,500-character cap. Multi-session and temporal questions made up most of them (67 and 44 of the 137 (b) answers over both runs).
+- In the v0.9.7 hook output most of the space went to agent replies: the focus ledger printed up to 1,500 characters per matched agent reply (3,600 for the top hit), the agent reply after each matched user turn, and sometimes the same passage twice when two matched passages of one message overlapped. 94% of the evidence turns are user turns.
+
+Variants of the hook output, measured the same way (every evidence turn printed, of 470; one run each, no LLM):
+
+| Hook output | Printed |
+|---|---|
+| v0.9.7 (focus ledger) | 308 |
+| session ledger in the hook (`--ledger session`) | 285 |
+| hits ledger in the hook (`--ledger hits`) | 298 |
+| focus, overlapping passage excerpts printed once | 322 |
+| + agent excerpts × 0.4 | 372 |
+| + agent excerpts × 0.4, sessions capped at 30% of the budget | 359 |
+| + agent excerpts × 0.4, sessions capped at 40% | 375 |
+| + agent excerpts × 0.4, user excerpts × 0.7 | 373 |
+| + agent excerpts × 0.4, no agent reply after a matched user turn | 380 |
+| **+ agent excerpts × 0.3 (shipped in v0.9.9)** | **380** |
+| + agent excerpts × 0.25, no agent reply after a matched user turn | 392 |
+
+v0.9.9 ships the overlap fix for every focus ledger, and the × 0.3 agent width (at least 150 characters) only when the hook output would exceed its character cap. The agent reply after a matched user turn is kept: it pairs a request with its result in coding sessions, which this benchmark does not measure.
+
+Answer accuracy with the shipped hook command, same settings as the v0.9.7 hook runs (`--mode auto --hook --auto-budget 8000 --guide`, Haiku 5.5, Sonnet 5.5 judge, all 500 questions, two runs):
+
+| LongMemEval-S, Haiku 5.5, hook command | v0.9.7 r1 / r2 | v0.9.9 r1 / r2 |
+|---|---|---|
+| **Accuracy** | 78.4 / 77.4% | **84.0 / 85.2%** |
+| single-session-user | 90.6–93.8% | 93.8–95.3% |
+| single-session-assistant | 96.4–100% | 100% |
+| single-session-preference | 60.0% | 60.0–63.3% |
+| multi-session | 56.2–57.0% | 67.8% |
+| knowledge-update | 91.7–93.1% | 98.6% |
+| temporal-reasoning | 74.8–75.6% | 81.9–87.4% |
+| abstention | 86.7–93.3% | 90.0–93.3% |
+| Every evidence turn printed (of 470) | 308 | 380 |
+| Accuracy on those | 95.5–95.8% | 95.3–95.5% |
+| Questions where the model called a tool | 198–201 | 149–150 |
+| Median characters attached | 8,737 | 8,845 |
+
+- Paired with the v0.9.7 run of the same number: 40 wrong→right and 12 right→wrong (exact McNemar p = 1.3×10⁻⁴), and 49 and 10 (p = 2.7×10⁻⁷). Files: [r1](results/v0.9.9/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](results/v0.9.9/s500-hook8k-guide-r2-haiku-5-5.jsonl).
+- Still behind the full 8k ledger (89.2–90.6%). 90 questions still miss evidence; 59 of them at stage (b).
+- The variant search and the evaluation used the same 470 questions, so the gain over v0.9.7 may be slightly optimistic for other data.
+
+```sh
+node bench/longmemeval/evidence-loss.mjs --data longmemeval_s_cleaned.json --out evidence.jsonl --cache banks   # 16k, 8k and hook; --conditions hook for the hook only
+node bench/longmemeval/evidence-loss.mjs --summary evidence.jsonl --results hook=runs/s500-hook8k/results.jsonl
+```
+
 ## Published runs
 
 All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples smaller than 500 are the seed-1 stratified sample.

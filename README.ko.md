@@ -57,7 +57,7 @@ claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-pro
 
 ## 약한 곳 (실측)
 
-- **Claude Code 훅은 위 수치보다 작은 원장을 붙인다.** Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼므로 `auto-recall` 은 출력을 9,500자(`recall.maxChars`)로 제한한다. 영어 대화에서는 8,000토큰이 아니라 약 2,300토큰이다. 출시된 훅 명령을 기본값 그대로 써서 같은 500문항을 돌리면 **78.4%, 77.4%** 였다([r1](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r2-haiku-5-5.jsonl)). 8k 원장을 그대로 붙였을 때는 90.6% 였다. 근거 메시지가 모두 실린 문항은 95.5~95.8% 를 맞혔으므로, 손실은 싣지 못한 근거에서 나온다(multi-session 56~57%). 모델은 약 40% 문항에서 스스로 검색했고, 그중 58% 를 맞혔다. 여러 세션이 필요한 질문은 `context_recall` 을 더 큰 `budget` 으로 부른다. 9,500자 상한은 훅에만 걸린다.
+- **Claude Code 훅은 위 수치보다 작은 원장을 붙인다.** Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼므로 `auto-recall` 은 출력을 9,500자(`recall.maxChars`)로 제한한다. 영어 대화에서는 8,000토큰이 아니라 약 2,300토큰이다. 출시된 훅 명령을 기본값 그대로 써서 같은 500문항을 돌리면 v0.9.9 에서 **84.0%, 85.2%** 였다([r1](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r2-haiku-5-5.jsonl)). 8k 원장을 그대로 붙였을 때는 89.2~90.6% 다. v0.9.7 에서는 78.4%, 77.4% 였다([r1](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r2-haiku-5-5.jsonl)). 오답 대부분은 근거를 찾았지만 상한 때문에 잘린 경우였다. 그래서 v0.9.9 은 상한에 걸릴 때 에이전트 답 발췌를 좁히고, 근거 메시지가 모두 실린 문항이 답할 수 있는 470문항 중 308 에서 380 으로 늘었다([자세히](bench/longmemeval/README.md#v099-where-the-evidence-is-lost-and-the-hook-path-2026-12-17)). 근거가 모두 실린 문항은 약 95% 를 맞혔다. 이 경로에서는 multi-session 이 여전히 가장 약하다(67.8%). 여러 세션이 필요한 질문은 `context_recall` 을 더 큰 `budget` 으로 부른다. 9,500자 상한은 훅에만 걸린다.
 - **여러 턴 대화(LoCoMo)는 단일 질문보다 낮고, 여기서도 상한 때문에 손해를 본다.** 이어지는 세션 30개, 300문항에서 매 프롬프트 회상은 2회 74.0%·72.0%, 기본 이후 프롬프트 방식은 72.7%·74.0% 였다. 9,500자 상한을 끄면 같은 문항에서 80.0%·77.0% 였고(매 프롬프트 회상의 짝 비교 p = 0.003), 상한을 넣기 전에 잰 79.7% 와 맞는다. [r1](bench/locomo/results/v0.9.7-r1-haiku-5-5.jsonl) · [r2](bench/locomo/results/v0.9.7-r2-haiku-5-5.jsonl)
 - **선호 질문.** single-session-preference 가 가장 약하다. 위 6회에서 63~77% 였고, 대화 전체는 83% 였다. 같은 모델로 기억만 바꾼 비교에서는 Hindsight 를 포함해 모든 기억이 47~53% 였다.
 - **어휘 검색만 한다.** 근거의 낱말을 피해서 바꿔 쓴 질문 430개에서 8k 원장이 근거를 모두 보여 준 비율은 49.5% 였다(원래 질문 90.9%). `queries` 에 낱말 묶음을 함께 주면 87.7% 로 돌아온다([자세히](bench/longmemeval/paraphrase-preregistration.md)).
@@ -87,6 +87,7 @@ S 500문항 전부, Haiku 5.5 가 답변 규칙과 함께 답하고 Sonnet 5.5 �
 | 문항당 입력 토큰 중앙값 | 3.26만 | 2.23만 | 1.49만 | 16.85만 |
 | 저장할 때 LLM 호출 | 0 | 0 | 0 | |
 
+- **v0.9.9 훅 명령:** 84.0 / 85.2% (multi-session 67.8%, temporal-reasoning 81.9~87.4%). 답할 수 있는 470문항 중 380 문항에서 근거 메시지가 모두 실렸다([r1](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r2-haiku-5-5.jsonl)). 위 표의 훅 열은 v0.9.7 수치다.
 - **실행 간 잡음.** 같은 구성을 두 번 돌리면 24~35문항의 판정이 바뀌었다. 같은 구성끼리는 어느 두 실행도 유의하게 다르지 않았다(p ≥ 0.50).
 - **16k 대 8k:** 평균 1%p 차이이고, 아홉 가지 짝 비교 어디에서도 유의하지 않았다(p = 0.09~1.0). 8k 는 문항당 입력 토큰이 1만 개 적다.
 - **대화 전체와 비교:** 여섯 짝 비교 모두 16k 가 1.0~2.0%p 뒤졌고(p = 0.12~0.51), 입력 토큰은 5.2분의 1 이었다. 대화 전체 열의 유형별 수치는 1회차다.
