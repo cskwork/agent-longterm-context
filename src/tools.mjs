@@ -6,7 +6,7 @@ import { AlcError } from './errors.mjs';
 import { NAME_PATTERN, resolveDefaultBank, resolveHome } from './paths.mjs';
 import { validate } from './schema.mjs';
 import { CERTAINTIES, KINDS, LIMITS, MAIN, MAX_QUERY_SETS, MAX_SKIP_SESSIONS, RELS, ROLES, Store } from './store.mjs';
-import { compose, checkBudget, estimateTokens, FOOTER_RESERVE, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
+import { compose, checkBudget, estimateTokens, tokenPrefix, FOOTER_RESERVE, MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
 import { packFocus, packLedger } from './ledger.mjs';
 import { isMachinePrompt } from './machine-prompts.mjs';
 
@@ -319,7 +319,7 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   return view([prefix, ...packed.lines, ...(skipNote ? [skipNote] : [])].join('\n'), packed);
 }
 
-// Pick a Markdown fence that cannot close inside the stored payload.
+// 원문 안의 ``` · ~~~ 줄이 닫을 수 없도록 그보다 긴 Markdown 울타리를 고른다.
 function readFence(body) {
   const lengths = { '`': 2, '~': 2 };
   for (const [, delimiter] of body.matchAll(/^ {0,3}(`{3,}|~{3,})/gm)) {
@@ -331,18 +331,23 @@ function readFence(body) {
 
 /**
  * 요청한 원문(asked=true)에 예산을 먼저 배정하고, 남는 예산으로 가까운 이웃 발화를 시간 순으로 채운다.
- * 긴 이웃 발화가 요청한 원문을 밀어내는 문제를 막는다.
+ * 긴 이웃 발화가 요청한 원문을 밀어내는 문제를 막는다. 못 실은 요청 원문은 남는 자리만큼 안내에 id 를 적는다.
  * @param {ReturnType<Store['read']>} evs @param {number} limit
  */
 export function renderRead(evs, limit) {
   const header = `# 원문 ${evs.length}건 (요청한 원문은 ▶ 표시)\n\n## 원문 (시간 순)`;
-  const asked = evs.filter(e => e.asked);
-  const omittedNote = (n, m) => `(예산 ${limit}에서 생략: 요청 원문 ${n}건, 이웃 원문 ${m}건. budget 을 늘리거나 ids 를 줄일 것)`;
-  let room = limit - estimateTokens(header + '\n\n' + omittedNote(asked.length, evs.length - asked.length)) - 1;
+  const asked = evs.filter((e) => e.asked);
+  // 못 실은 요청 원문의 id 는 앞에서 k 개까지 적고, 나머지는 '외 N건' 으로 줄인다(k = 0 이면 개수만).
+  const omittedNote = (/** @type {number[]} */ ids, /** @type {number} */ m, k = ids.length) => {
+    const listed = k > 0 ? `(${ids.slice(0, k).map((id) => `ev#${id}`).join(', ')}${k < ids.length ? ` 외 ${ids.length - k}건` : ''})` : '';
+    return `(예산 ${limit}에서 생략: 요청 원문 ${ids.length}건${listed}, 이웃 원문 ${m}건. budget 을 늘리거나 ids 를 줄일 것)`;
+  };
+  // 자리는 개수만 적은 안내(가장 큰 개수)만큼 남긴다. id 목록은 원문을 다 고른 뒤 남는 자리에만 넣는다.
+  let room = limit - estimateTokens(header + '\n\n' + omittedNote(asked.map((e) => e.id), evs.length - asked.length, 0)) - 1;
   const selected = new Map();
   const cost = (line) => estimateTokens(line) + 1;
 
-  // Keep requested text as stored. A fence also protects literal event headers inside a code sample.
+  // 요청한 원문은 저장된 그대로 싣는다. 울타리는 코드 예시 속의 ev# 머리 줄이 진짜 머리 줄로 읽히는 것도 막는다.
   const row = (e) => {
     const compact = flat(e.text);
     const body = e.asked ? e.text : compact;
@@ -373,8 +378,9 @@ export function renderRead(evs, limit) {
       const suffix = `\n… [${body.length}자 중 일부]`;
       const chars = [...body];
       const clipped = (length) => format(chars.slice(0, length).join('')) + suffix;
+      // 본문 접두사만으로 allowance 를 넘는 길이는 맞을 수 없으므로 tokenPrefix 로 위쪽 한계를 좁힌다.
       let lo = 0;
-      let hi = Math.min(chars.length, allowance * 4);
+      let hi = [...tokenPrefix(body, allowance)].length;
       while (lo < hi) {
         const mid = Math.ceil((lo + hi) / 2);
         if (cost(clipped(mid)) <= allowance) lo = mid;
@@ -392,7 +398,7 @@ export function renderRead(evs, limit) {
   for (const idx of askedIndices) {
     if (!selected.has(idx)) add(idx, room);
   }
-  const missingAsked = askedIndices.length - selected.size;
+  const missingIds = askedIndices.filter((i) => !selected.has(i)).map((i) => evs[i].id);
 
   const neighbors = evs.map((e, i) => ({ e, i })).filter(({ e }) => !e.asked)
     .map(({ i }) => ({ i, dist: Math.min(...askedIndices.map(a => Math.abs(i - a))) }))
@@ -401,7 +407,11 @@ export function renderRead(evs, limit) {
   for (const { i } of neighbors) add(i, room);
   const missingNeighbors = neighbors.length - (selected.size - beforeNeighbors);
   const lines = [header, ...[...selected].sort((a, b) => a[0] - b[0]).map(([, line]) => line)];
-  if (missingAsked || missingNeighbors) lines.push('', omittedNote(missingAsked, missingNeighbors));
+  if (missingIds.length || missingNeighbors) {
+    let k = missingIds.length;
+    while (k > 0 && estimateTokens([...lines, '', omittedNote(missingIds, missingNeighbors, k)].join('\n')) > limit) k--;
+    lines.push('', omittedNote(missingIds, missingNeighbors, k));
+  }
   return lines.join('\n');
 }
 

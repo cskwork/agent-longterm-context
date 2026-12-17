@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.1 · 2026-12-18
+
+Two output fixes found while reviewing the upstream pull requests kimseungdae/agent-longterm-context#41 and #43. Stored data and the schema do not change.
+
+- **Omission note fits by the real text.** `compose` checked whether the omission note fits by a running sum that adds about one token too many per line. When the per-section note did fit, it still fell back to the total-only note. It now measures the assembled text. `context_state`, `context_recall`, `context_history` and `context_diff` share `compose`. On a copy of the real bank, `context_state` at 47 of 262 budgets (268 to 541) now shows the per-section counts; item lines and every other line are unchanged.
+- **`context_read` names unshown requested events.** When the budget cannot hold every requested event, the note now lists their ids (`요청 원문 2건(ev#73837, ev#143489)`). Events are chosen exactly as in 0.10.0. The id list uses only the room left after that, and shortens to `ev#a, ev#b 외 N건`, or to the count alone, so the output stays within the budget. On a copy of the real bank, 546 of 2,400 renders changed only in that note line. Clipping searches a narrower range with `tokenPrefix` (from upstream v0.9.5) and gives the same result.
+- Checks: 221 tests. 8,000 fuzz renders (fences, tabs, CRLF, emoji, 7-digit ids, budgets 100 to 4,000): 0 budget overruns, 0 wrong counts or ids, and never fewer requested events than 0.10.0.
+
 ## 0.10.0 · 2026-12-17
 
 Three changes ported from upstream kimseungdae/agent-longterm-context. The fork skips 0.9.2–0.9.9 so its version numbers no longer collide with upstream tags.

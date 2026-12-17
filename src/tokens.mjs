@@ -22,6 +22,19 @@ export function estimateTokens(text) {
   return Math.ceil(ascii / 4 + other);
 }
 
+/** 토큰 예산 안의 가장 긴 접두사를 코드포인트 경계에서 자른다(원본 v0.9.5). @param {string} text @param {number} budget */
+export function tokenPrefix(text, budget) {
+  const maxQuarters = 4 * Math.floor(budget);
+  let quarters = 0;
+  let end = 0;
+  for (const ch of text) {
+    quarters += /** @type {number} */ (ch.codePointAt(0)) < 128 ? 1 : 4;
+    if (quarters > maxQuarters) break;
+    end += ch.length;
+  }
+  return text.slice(0, end);
+}
+
 /** @param {unknown} budget */
 export function checkBudget(budget) {
   if (!Number.isInteger(budget) || /** @type {number} */ (budget) < MIN_BUDGET || /** @type {number} */ (budget) > MAX_BUDGET) {
@@ -88,6 +101,13 @@ export function compose({ header, sections, budget, footerHint }) {
     carry = Math.max(0, cap - secUsed);
   }
   // 생략 안내도 예산 안에 넣는다. 섹션별 안내 → 합계 안내 순으로 맞춰 보고, 그래도 넘치면 뒤 줄부터 빼서 생략 수에 더한다.
+  // 맞는지는 실제로 이어 붙인 글로 잰다(줄마다 더한 used 는 실제보다 조금 크다).
+  const render = (/** @type {string} */ n) => {
+    const lines = [...header];
+    for (const b of blocks) if (b.lines.length > 0) lines.push('', b.title, ...b.lines);
+    if (n) lines.push('', n);
+    return lines.join('\n');
+  };
   let note = '';
   for (;;) {
     const omitted = blocks.reduce((n, b) => n + b.size - b.lines.length, 0);
@@ -97,7 +117,7 @@ export function compose({ header, sections, budget, footerHint }) {
       `(예산 ${budget} 근사 토큰 초과로 생략: ${perSection.join(', ')}. ${footerHint})`,
       `(예산 ${budget} 근사 토큰 초과로 ${omitted}건 생략.${footerHint ? ` ${footerHint}` : ''})`,
     ];
-    note = candidates.find((c) => used + estimateTokens(c) + 2 <= budget) ?? '';
+    note = candidates.find((c) => estimateTokens(render(c)) <= budget) ?? '';
     if (note) break;
     const last = blocks.findLast((b) => b.lines.length > 0);
     if (!last) {
@@ -107,12 +127,7 @@ export function compose({ header, sections, budget, footerHint }) {
     last.lines.pop();
     used -= /** @type {number} */ (last.costs.pop());
   }
-  const out = [...header];
-  for (const b of blocks) if (b.lines.length > 0) out.push('', b.title, ...b.lines);
   const omitted = blocks.reduce((n, b) => n + b.size - b.lines.length, 0);
-  if (note) {
-    out.push('', note);
-    used += estimateTokens(note) + 2;
-  }
-  return { text: out.join('\n'), usedTokens: used, omitted };
+  if (note) used += estimateTokens(note) + 2;
+  return { text: render(note), usedTokens: used, omitted };
 }
