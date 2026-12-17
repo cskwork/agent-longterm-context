@@ -31,6 +31,7 @@ import { elements, haystackRows, lmeDate, questionIndex, SESSION_ID_SCHEME } fro
 import { judgePrompt } from './judge.mjs';
 import { completedQuestions } from './results.mjs';
 import { sample } from './sample.mjs';
+import { runCodex } from './codex-cli.mjs';
 
 // LongMemEval dates are wall-clock times stored as UTC (see run.mjs).
 process.env.ALC_TZ = 'UTC';
@@ -50,6 +51,10 @@ const { values: opt } = parseArgs({
     budget: { type: 'string', default: '16000' },
     ledger: { type: 'string', default: 'session' },
     concurrency: { type: 'string', default: '4' },
+    // --reader codex: the answer comes from `codex exec` (--model, --codex-effort), asked for the same JSON object;
+    // no memory tools, as in the claude reader. The judge stays --judge-model (claude -p).
+    reader: { type: 'string', default: 'claude' },
+    'codex-effort': { type: 'string', default: 'low' },
   },
 });
 if (!opt.data || !opt.reference || !opt.memory || !opt.name || !opt.out) throw new Error('--data, --reference, --memory, --name and --out are required');
@@ -172,6 +177,15 @@ function claude(args, input) {
 }
 
 async function answer(q, context) {
+  if (opt.reader === 'codex') {
+    const prompt = `You are a helpful assistant.\n\n${ragPrompt(q.question, context, questionDate(q))}\nReply with only a JSON object with two string fields, "reasoning" (step-by-step explanation of how you used the context) and "answer" (the final concise answer; if the context lacks the information, say so). No other text.`;
+    const c = await runCodex({ model: opt.model, effort: opt['codex-effort'], prompt, memory: null });
+    const m = c.text.match(/\{[\s\S]*\}/);
+    let o = null;
+    try { o = m && JSON.parse(m[0]); } catch { o = null; }
+    if (!o || typeof o.answer !== 'string') throw new Error(`${q.question_id}: no JSON answer from codex: ${c.text.slice(0, 300)}`);
+    return { structured_output: { reasoning: String(o.reasoning ?? ''), answer: o.answer }, total_cost_usd: 0 };
+  }
   const args = [...BASE_ARGS, '--model', opt.model, '--max-turns', '4', '--system-prompt', 'You are a helpful assistant.', '--json-schema', SCHEMA];
   const r = await claude(args, ragPrompt(q.question, context, questionDate(q)));
   if (r.subtype !== 'success' || !r.structured_output) throw new Error(`${q.question_id}: no structured answer (${r.subtype}): ${String(r.result).slice(0, 300)}`);
@@ -196,6 +210,8 @@ async function runOne(q) {
     memory: opt.name,
     session_id_scheme: sessionIdScheme,
     model: opt.model,
+    reader: opt.reader === 'codex' ? 'codex-cli' : undefined,
+    effort: opt.reader === 'codex' ? opt['codex-effort'] : undefined,
     judge_model: opt['judge-model'],
     question: q.question,
     gold: q.answer,

@@ -14,7 +14,7 @@
 //
 //   node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/s50 --n 50 --mode alc
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,7 @@ import { elements, haystackRows, lmeDate, questionIndex, SESSION_ID_SCHEME } fro
 import { declinedPrompt, judgePrompt } from './judge.mjs';
 import { completedQuestions } from './results.mjs';
 import { sample } from './sample.mjs';
+import { runCodex } from './codex-cli.mjs';
 
 // LongMemEval dates are wall-clock times stored as UTC. Display them in UTC so labels match the dataset (src/clock.mjs).
 process.env.ALC_TZ = 'UTC';
@@ -53,11 +54,19 @@ const { values: opt } = parseArgs({
     guide: { type: 'boolean', default: false },
     multi: { type: 'boolean', default: false },
     effort: { type: 'string' },
+    // --hook: build the attached ledger with the shipped hook command (`alc auto-recall`, default settings: focus
+    // ledger, 9,500-character cap, --auto-budget as recall.budget) instead of rendering the session ledger here.
+    hook: { type: 'boolean', default: false },
+    // --reader codex: the answer comes from the Codex CLI (`codex exec`, subscription login) with --model and
+    // --codex-effort, given the same system text, question, ledger and memory tools; the judge stays --judge-model (claude -p).
+    reader: { type: 'string', default: 'claude' },
+    'codex-effort': { type: 'string', default: 'low' },
   },
 });
 if (!opt.data || !opt.out) throw new Error('--data and --out are required');
 if (!['auto', 'alc', 'full', 'later'].includes(opt.mode)) throw new Error(`--mode must be auto, alc, full or later: ${opt.mode}`);
 const sessionIdScheme = opt.mode === 'full' ? 'transcript-ordinal' : SESSION_ID_SCHEME;
+if (!['claude', 'codex'].includes(opt.reader)) throw new Error(`--reader must be claude or codex: ${opt.reader}`);
 if (opt.multi && (!opt.guide || opt.mode === 'full')) throw new Error('--multi adds a rule to --guide about a memory tool: use it with --guide and --mode auto or alc');
 
 function ingest(q, home) {
@@ -100,7 +109,24 @@ function laterContext(q, home) {
     store.close();
   }
 }
+/** --hook: what the shipped UserPromptSubmit hook prints for this question (no config.json, so the built-in defaults). */
+function hookContext(q, home) {
+  const env = { ...process.env, ALC_HOME: home, ALC_NOW: lmeDate(q.question_date), ALC_TZ: 'UTC' };
+  delete env.ALC_AUTO_RECALL;
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/alc.mjs'), 'auto-recall', '--bank', BANK, '--prompt', q.question, '--budget', opt['auto-budget']], { cwd: CLEAN_CWD, env, encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) throw new Error(`auto-recall failed: ${r.stderr.slice(0, 500)}`);
+  return r.stdout;
+}
 const REMINDER = `Past context for this session was attached at its first prompt (bank=${BANK}). For earlier decisions, reasons, or work that is not in this conversation, call context_recall, then context_read on the hits.`;
+
+/** --reader codex: run the same system text and user message through `codex exec`; shaped like the claude -p result. */
+async function codexAnswer(args, input, memory) {
+  const sp = args.indexOf('--system-prompt');
+  const system = sp >= 0 ? args[sp + 1] : '';
+  const r = await runCodex({ model: opt.model, effort: opt['codex-effort'], prompt: `${system}\n\n${input}`, memory });
+  const u = r.usage ?? {};
+  return { result: r.text, num_turns: 1 + r.toolCalls, usage: { input_tokens: u.input_tokens ?? 0, output_tokens: u.output_tokens ?? 0 }, total_cost_usd: 0 };
+}
 
 function claude(args, input) {
   return new Promise((resolve, reject) => {
@@ -167,24 +193,27 @@ async function answer(q, home, answerIds) {
   const date = q.question_date;
   if (opt.mode === 'alc' || opt.mode === 'auto' || opt.mode === 'later') {
     const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date), ALC_TZ: 'UTC' } } } };
+    const ask = (a, input) => (opt.reader === 'codex' ? codexAnswer(a, input, { home, now: lmeDate(date), bank: BANK }) : claude(a, input));
     const args = [...ANSWER_ARGS, '--model', opt.model, '--max-turns', opt['max-turns'], '--max-budget-usd', opt['max-usd'], '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', 'mcp__alc__context_recall', 'mcp__alc__context_read'];
-    if (opt.mode === 'alc') return { ...(await claude([...args, '--system-prompt', ALC_SYSTEM(date)], `Question: ${q.question}`)), auto_tokens: 0 };
+    if (opt.mode === 'alc') return { ...(await ask([...args, '--system-prompt', ALC_SYSTEM(date)], `Question: ${q.question}`)), auto_tokens: 0 };
     if (opt.mode === 'later') {
       const { weight, hits: lh } = laterContext(q, home);
       const extra = { later_weight: Math.round(weight * 10) / 10, later_attached: lh !== null, auto_tokens: lh ? estimateTokens(lh) : 0 };
-      if (lh) return { ...(await claude([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${lh}\n</memory ledger>`)), ...extra };
-      return { ...(await claude([...args, '--system-prompt', REMINDER_SYSTEM(date)], `Question: ${q.question}\n\n<memory reminder>${REMINDER}</memory reminder>`)), ...extra };
+      if (lh) return { ...(await ask([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${lh}\n</memory ledger>`)), ...extra };
+      return { ...(await ask([...args, '--system-prompt', REMINDER_SYSTEM(date)], `Question: ${q.question}\n\n<memory reminder>${REMINDER}</memory reminder>`)), ...extra };
     }
-    const hits = autoContext(q, home);
+    const hits = opt.hook ? hookContext(q, home) : autoContext(q, home);
     // Same test as retrieval.mjs "evidence complete": every has_answer turn is printed in the attached ledger.
     const shown = new Set([...hits.matchAll(/^[▶-] ev#(\d+) /gm)].map((m) => Number(m[1])));
     const complete = answerIds.length === 0 ? null : answerIds.every((id) => shown.has(id));
-    return { ...(await claude([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${hits}\n</memory ledger>`)), auto_tokens: estimateTokens(hits), auto_complete: complete };
+    return { ...(await ask([...args, '--system-prompt', AUTO_SYSTEM(date)], `Question: ${q.question}\n\n<memory ledger>\n${hits}\n</memory ledger>`)), auto_tokens: estimateTokens(hits), auto_chars: hits.length, auto_complete: complete };
   }
   const transcript = q.haystack_sessions
     .map((s, i) => `### Session ${i + 1} (${q.haystack_dates[i]})\n${s.map((t) => `${t.role}: ${t.content}`).join('\n')}`)
     .join('\n\n');
-  return claude([...ANSWER_ARGS, '--model', opt.model, '--max-turns', '1', '--system-prompt', FULL_SYSTEM(date)], `Question: ${q.question}\n\n${transcript}`);
+  const fullArgs = [...ANSWER_ARGS, '--model', opt.model, '--max-turns', '1', '--system-prompt', FULL_SYSTEM(date)];
+  if (opt.reader === 'codex') return codexAnswer(fullArgs, `Question: ${q.question}\n\n${transcript}`, null);
+  return claude(fullArgs, `Question: ${q.question}\n\n${transcript}`);
 }
 
 async function judge(q, response) {
@@ -222,7 +251,8 @@ async function runOne(q) {
     session_id_scheme: sessionIdScheme,
     guide: opt.guide,
     multi: opt.multi,
-    effort: opt.effort ?? null,
+    effort: opt.reader === 'codex' ? opt['codex-effort'] : (opt.effort ?? null),
+    reader: opt.reader === 'codex' ? 'codex-cli' : undefined,
     auto_budget: opt.mode === 'auto' ? Number(opt['auto-budget']) : opt.mode === 'later' ? Number(opt['later-budget']) : null,
     later_min_weight: opt.mode === 'later' ? Number(opt['later-min-weight']) : undefined,
     model: opt.model,
@@ -242,6 +272,8 @@ async function runOne(q) {
     later_weight: a.later_weight,
     later_attached: a.later_attached,
     auto_complete: a.auto_complete ?? null,
+    hook: opt.hook || undefined,
+    auto_chars: a.auto_chars,
     input_tokens: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
     output_tokens: u.output_tokens,
     answer_cost_usd: a.total_cost_usd,

@@ -21,10 +21,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { Store } from '../../src/store.mjs';
 import { bankFile } from '../../src/paths.mjs';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const { values: opt } = parseArgs({
   options: {
     data: { type: 'string' },
@@ -55,6 +56,10 @@ const CONDITIONS = {
   later8k: ['--later-budget', '8000'],
   // same flags as later8k, run after the reminder wording changed (0.6.2)
   later8kr: ['--later-budget', '8000'],
+  // the same two conditions with the 9,500-character hook cap (recall.maxChars, 0.8.0) turned off. Claude Code itself
+  // moves hook output over 10,000 characters to a file, so these show what the cap costs, not what Claude Code would see.
+  everynocap: ['--every-prompt', '--max-chars', '0'],
+  later8knocap: ['--later-budget', '8000', '--max-chars', '0'],
 };
 const conds = opt.conditions.split(',');
 for (const c of conds) if (!(c in CONDITIONS)) throw new Error(`unknown condition ${c}`);
