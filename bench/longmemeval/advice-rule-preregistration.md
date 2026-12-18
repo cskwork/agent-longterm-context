@@ -55,3 +55,41 @@ The rule is adopted (made the default of `--guide` and written into `skills/agen
 Otherwise the rule is not adopted and the runs are reported as measured. Either way the per-type table, both runs, and the McNemar counts are published.
 
 ---
+
+## Results (2026-12-18)
+
+**Decision: not adopted.** `--guide` and the skill keep the old advice line.
+
+Two runs with `--advice-rule`, paired with the v0.9.9 hook runs of 2026-12-17 ([advice r1](results/v0.9.9/s500-hook8k-guide-advice-r1-haiku-5-5.jsonl), [advice r2](results/v0.9.9/s500-hook8k-guide-advice-r2-haiku-5-5.jsonl)). The hook output had the same length as in the baseline on every non-abstention pair. Computed with [advice-rule-report.mjs](advice-rule-report.mjs).
+
+| Run | Baseline (2026-12-17) | With the rule | wrong→right | right→wrong | exact McNemar p |
+|---|---:|---:|---:|---:|---:|
+| 1 | 84.0% | 81.8% | 10 | 21 | 0.071 |
+| 2 | 85.2% | 80.6% | 14 | 37 | 0.0018 |
+
+| Type (both runs) | Pairs | Baseline | With the rule | Change | wrong→right | right→wrong |
+|---|---:|---:|---:|---:|---:|---:|
+| abstention | 60 | 91.7% | 81.7% | −10.0 | 0 | 6 |
+| knowledge-update | 144 | 98.6% | 97.9% | −0.7 | 1 | 2 |
+| multi-session | 242 | 67.8% | 63.2% | −4.5 | 7 | 18 |
+| single-session-assistant | 112 | 100.0% | 98.2% | −1.8 | 0 | 2 |
+| **single-session-preference** | 60 | 61.7% | 66.7% | **+5.0** | 10 | 7 |
+| single-session-user | 128 | 94.5% | 93.0% | −1.6 | 2 | 4 |
+| temporal-reasoning | 254 | 84.6% | 78.7% | −5.9 | 4 | 19 |
+
+1. Preference: 10 wrong→right, 7 right→wrong, p = 0.63. **Not met.**
+2. The other 940 pairs: 14 wrong→right, 51 right→wrong, p = 4.5×10⁻⁶. **Not met.**
+3. Types down more than 5 points: abstention, temporal reasoning. **Not met.**
+
+**Same-day control (added after the decision, not pre-registered).** The losses outside preference were large for a one-line change about advice, so the unchanged command (no `--advice-rule`) was run once more on 2026-12-18 ([r3](results/v0.9.9/s500-hook8k-guide-r3-haiku-5-5.jsonl)). It scored **80.6%**, against 84.0% for run 1 the day before (15 wrong→right, 32 right→wrong, p = 0.019), with the same hook output. So most of the drop above is day-to-day variation of the answer or judge model, not the rule. Against this same-day control:
+
+| | Control r3 | Rule r1 | Rule r2 |
+|---|---:|---:|---:|
+| All 500 | 80.6% | 81.8% (25 / 19, p = 0.45) | 80.6% (28 / 28, p = 1.0) |
+| Preference (30) | 56.7% | 66.7% (5 / 2, p = 0.45) | 66.7% |
+
+(wrong→right / right→wrong against the control.) The rule is neutral overall against the same-day run and gains 3 preference questions per run, which 30 questions cannot separate from noise. It did not remove the declines it was written for: 18 of the 60 preference answers with the rule still open with "I don't have a record …" or similar, against 15 of 60 in the baseline.
+
+**Correction to the text above the line.** The 8k and 16k ledgers scored 63–77% on preference, not 70–77% (the third 16k run had 19 of 30).
+
+**Also checked, not changed: the template prefix in the hook query.** The hook drops a leading phrase that three earlier user messages start with (d24813b1 above). Rerunning the evidence trace on all 470 answerable questions with the hook query left whole (a patched copy, not committed): 42 queries changed, the evidence was complete on 380 questions either way, one question gained its evidence (d24813b1) and one lost it (d6233ab6, "I've been feeling nostalgic …"). No change is made.
