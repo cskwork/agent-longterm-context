@@ -1,0 +1,40 @@
+{"id":"h01","kind":"ending","query":"서버 배포하기 전에","rank":1}
+{"id":"h02","kind":"ending","query":"노드 설치하는 순서","rank":5}
+{"id":"h03","kind":"ending","query":"이미지 빌드할 때","rank":1}
+{"id":"h04","kind":"ending","query":"결제 정리한 것","rank":1}
+{"id":"h05","kind":"ending","query":"테스트 삭제하면","rank":1}
+{"id":"h06","kind":"ending","query":"로그인 수정하기","rank":1}
+{"id":"h07","kind":"ending","query":"문서 구성하는 방법","rank":3}
+{"id":"h08","kind":"ending","query":"캐시 연장할 수","rank":1}
+{"id":"h09","kind":"ending","query":"데이터 이전하기","rank":1}
+{"id":"h10","kind":"ending","query":"알림 비활성화하는 법","rank":5}
+{"id":"h11","kind":"ending","query":"설정 생성되는 위치","rank":5}
+{"id":"h12","kind":"ending","query":"백업 중단된 이유","rank":1}
+{"id":"h13","kind":"ending","query":"검색 개선한 내용","rank":1}
+{"id":"h14","kind":"ending","query":"주문 변환하기","rank":1}
+{"id":"h15","kind":"ending","query":"권한 해결한 방법","rank":1}
+{"id":"n01","kind":"ending","query":"결제 오류 고치기","rank":1}
+{"id":"n02","kind":"ending","query":"회의 미루기","rank":1}
+{"id":"n03","kind":"ending","query":"캐시 지우기","rank":1}
+{"id":"n04","kind":"ending","query":"로그인 바꾸기","rank":2}
+{"id":"n05","kind":"ending","query":"노트북 옮기기","rank":1}
+{"id":"n06","kind":"ending","query":"서버 뒤지기","rank":1}
+{"id":"n07","kind":"ending","query":"테스트 잊어버린 것","rank":1}
+{"id":"n08","kind":"ending","query":"문서 보내기","rank":1}
+{"id":"n09","kind":"ending","query":"이미지 줄이기","rank":3}
+{"id":"n10","kind":"ending","query":"노드 낮추기","rank":1}
+{"id":"n11","kind":"ending","query":"알림 끄기","rank":3}
+{"id":"n12","kind":"ending","query":"주문 넣기","rank":3}
+{"id":"n13","kind":"ending","query":"데이터 보낸 것","rank":1}
+{"id":"n14","kind":"ending","query":"검색 뒤집기","rank":1}
+{"id":"n15","kind":"ending","query":"권한 빼기","rank":4}
+{"id":"s01","kind":"same","query":"배포 스크립트 재시도","rank":1}
+{"id":"s02","kind":"same","query":"설치 안내 위키","rank":1}
+{"id":"s03","kind":"same","query":"결제 승인 실패","rank":1}
+{"id":"s04","kind":"same","query":"회의록 금요일","rank":1}
+{"id":"s05","kind":"same","query":"캐시 적중률","rank":1}
+{"id":"s06","kind":"same","query":"로그인 세션 유지 시간","rank":1}
+{"id":"s07","kind":"same","query":"노트북 배터리","rank":1}
+{"id":"s08","kind":"same","query":"이미지 업로드 한도","rank":1}
+{"id":"s09","kind":"same","query":"주문 취소","rank":1}
+{"id":"s10","kind":"same","query":"토큰 만료 시간","rank":1}

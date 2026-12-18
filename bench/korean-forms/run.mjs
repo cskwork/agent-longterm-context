@@ -8,7 +8,10 @@
 // Every probe sentence and every filler is its own session in one bank. The focus ledger's search (recall with
 // passages, limit 10) runs per query; a probe is found @k when its sentence is among the first k events.
 //
-//   node bench/korean-forms/run.mjs [--root <checkout of another version>] [--out results.jsonl]
+// --korean-forms off runs the same code without the Korean predicate rule (K1), to time it apart. The time is the mean
+// of --repeat passes over all 40 queries, after one warm-up pass.
+//
+//   node bench/korean-forms/run.mjs [--root <checkout of another version>] [--korean-forms on|off] [--repeat 20] [--out results.jsonl]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +19,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const { values: opt } = parseArgs({ options: { root: { type: 'string', default: path.resolve(HERE, '../..') }, out: { type: 'string' } } });
+const { values: opt } = parseArgs({ options: { root: { type: 'string', default: path.resolve(HERE, '../..') }, out: { type: 'string' }, 'korean-forms': { type: 'string', default: 'on' }, repeat: { type: 'string', default: '20' } } });
+const koreanForms = opt['korean-forms'] !== 'off';
 const { Store } = await import(pathToFileURL(path.join(path.resolve(opt.root), 'src/store.mjs')).href);
 
 const probes = fs.readFileSync(path.join(HERE, 'probes.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -27,14 +31,14 @@ const ids = store.importEvents(texts.map((text, i) => ({ ts: '2026-11-01T00:00:0
 const target = new Map(probes.map((p, i) => [p.id, ids[fillers.length + i]]));
 
 const rows = [];
-let ms = 0;
 for (const p of probes) {
-  const t0 = performance.now();
-  const r = store.recall({ query: p.query, limit: 10, passages: true });
-  ms += performance.now() - t0;
+  const r = store.recall({ query: p.query, limit: 10, passages: true, koreanForms });
   const rank = r.events.findIndex((e) => e.id === target.get(p.id)) + 1;
   rows.push({ id: p.id, kind: p.kind, query: p.query, rank });
 }
+const t0 = performance.now();
+for (let i = 0; i < Number(opt.repeat); i++) for (const p of probes) store.recall({ query: p.query, limit: 10, passages: true, koreanForms });
+const ms = performance.now() - t0;
 store.close();
 if (opt.out) fs.writeFileSync(opt.out, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
 for (const kind of ['ending', 'same']) {
@@ -43,4 +47,4 @@ for (const kind of ['ending', 'same']) {
   console.log(`${kind} (${g.length}): @1 ${at(1)} · @3 ${at(3)} · @10 ${at(10)}`);
 }
 console.log(`misses @3: ${rows.filter((r) => !(r.rank >= 1 && r.rank <= 3)).map((r) => `${r.id} "${r.query}" (${r.rank || '-'})`).join(', ') || 'none'}`);
-console.log(`recall time: ${(ms / rows.length).toFixed(1)} ms per query (mean)`);
+console.log(`recall time: ${(ms / (rows.length * Number(opt.repeat))).toFixed(2)} ms per query (mean of ${opt.repeat} passes, Korean forms ${koreanForms ? 'on' : 'off'})`);

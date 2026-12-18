@@ -125,3 +125,68 @@ Before the full runs, each script runs on the first 10 questions to check the pr
 ---
 
 ## Results
+
+### K1, S1, S2: retrieval (2026-12-18)
+
+Script: [paraphrase-fixes-retrieval.mjs](paraphrase-fixes-retrieval.mjs). Per-question results: [results/paraphrase-fixes-retrieval.jsonl](results/paraphrase-fixes-retrieval.jsonl). Each candidate was turned on by a `recall` option on the same code, so `base` is the search before this change.
+
+**Evidence complete @8k (primary).**
+
+| Set | base | K1 | S1 | S2 |
+|---|---|---|---|---|
+| A, all answerable (470) | 90.9% | 90.9% (0 lost / 0 won) | **88.9%** (−1.9 pt; 11 / 2, p = 0.022) | **89.1%** (−1.7 pt; 14 / 6, p = 0.12) |
+| B, paraphrases (430) | 52.6% | 52.6% | 54.2% (+1.6 pt; 20 / 27, p = 0.38) | 53.3% (+0.7 pt; 27 / 30, p = 0.79) |
+
+**Secondary.**
+
+| Set and metric | base | S1 | S2 |
+|---|---|---|---|
+| A entered @8k (470) | 97.9% | 97.0% | 96.2% (8 / 0, p = 0.008) |
+| A complete @16k (470) | 95.1% | 94.5% | 94.9% |
+| B complete @16k | 66.5% | **71.6%** (+5.1 pt; 15 / 37, p = 0.003) | **72.1%** (+5.6 pt; 14 / 38, p = 0.001) |
+| B entered @16k | 86.7% | 89.5% | 91.4% |
+| B with no word shared with the evidence (156), complete @8k | 37.8% | 47.4% (+9.6 pt) | 46.2% |
+| B, same, complete @16k | 48.7% | 61.5% | 60.9% |
+| Aq (original + first-call keyword sets), complete @8k | 95.3% | 95.6% | 94.7% |
+| Bq (paraphrase + first-call keyword sets), complete @8k | 90.7% | 88.6% (−2.1 pt) | 89.5% |
+| recall ms, A, median / p95 | 11.8 / 26.2 | 14.4 / 34.8 | 18.4 / 39.3 |
+| mean ledger tokens, B @8k | 7,754 | 7,797 | 7,807 |
+
+**Decisions, by the rules in section 2:**
+- **S1 fails.** B gains +1.6 points, below the +5.0 bar, and A loses 1.9 points, beyond the −0.5 floor. Not shipped.
+- **S2 fails** for the same two reasons (+0.7 and −1.7). Not shipped.
+- The latency test (`scale.mjs`) was not run, because both failed on retrieval.
+- The synonym code stays in `src/lexicon.mjs` as an option that runs only when a bench passes a table (`recall({ lexicon })`), so this result can be reproduced. No table is shipped, and the default path does not change.
+
+**Why the synonym search costs evidence at 8k.** It adds one more ranked list to the fusion. Its top passages share a synonym with the question but are often from the wrong session, and at 8k they take the place of answer turns that the question's own words had found. At 16k there is room for both, and B gains 5 points. The thesaurus also does not help when the agent already sends `queries` (Bq −2.1 points): the agent's sets name the same things better.
+
+**K1 on this English set:** every A and B ledger, at 8k and 16k, printed the same evidence ids with and without K1. Recall time did not change (median 11.4 vs 11.8 ms).
+
+**K1 on the Korean probe set** ([../korean-forms/run.mjs](../korean-forms/run.mjs), results in [../korean-forms/results-k1.jsonl](../korean-forms/results-k1.jsonl)):
+
+| | top 1 | top 3 | top 10 |
+|---|---|---|---|
+| "ending" probes (30), before | 1 | 11 | 30 |
+| "ending" probes (30), K1 | **21** | **26** | 30 |
+| "same" controls (10), before and K1 | 10 | 10 | 10 |
+
+- Mean recall time on the probe bank, measured as 20 passes after a warm-up, twice: 2.11 and 2.39 ms without K1, 2.32 and 1.95 ms with K1.
+- Procedural fix: the first timing included the first call's one-time costs. The runner now times 20 passes after a warm-up, and its `--korean-forms off` option turns K1 off on the same code. The rule and the thresholds did not change.
+- `npm test`: all pass.
+- **K1 passes all five criteria and ships.**
+
+Misses after K1:
+- **n15 "빼기":** the stem has one syllable, and rule 2 needs two.
+- **h02 "설치하는", h10 "비활성화하는", h11 "생성되는":** an interaction that the rules did not foresee. The particle step runs first and removes "는" as if it were the topic particle, which leaves "설치하", "비활성화하" and "생성되". Rule 1 has no bare "하" or "되" ending, so nothing more happens. This is handled by the addendum below, which is pre-registered separately.
+
+### Addendum K1b (pre-registered 2026-12-18, before the change)
+
+Add the bare endings **하** and **되** to rule 1's list. They are what remains of "하는"/"되는" after the particle step. The other conditions stay the same: the longest ending is removed and at least 2 syllables must remain.
+
+Pass criteria:
+- probe set "ending" @3 ≥ 26/30, the K1 level, with no probe that K1 found @3 lost;
+- "same" controls 10/10 ranked first;
+- the A and B ledgers identical to base (as for K1);
+- `npm test` passes.
+
+Risk to watch: a noun that ends in 하 or 되 and has 3 or more syllables would be cut. Examples are "이하", "상하" and "폐하", but these have 2 syllables, so their 1-syllable remainder is not allowed. An example with 3 syllables would be "무조건하", which is rare.
