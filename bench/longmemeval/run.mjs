@@ -60,6 +60,9 @@ const { values: opt } = parseArgs({
     // --reader codex: the answer comes from the Codex CLI (`codex exec`, subscription login) with --model and
     // --codex-effort, given the same system text, question, ledger and memory tools; the judge stays --judge-model (claude -p).
     reader: { type: 'string', default: 'claude' },
+    // --paraphrase <paraphrase-s.jsonl>: ask the reworded question instead (paraphrase-fixes.md). Only rows that passed the
+    // same-answer check are run (all of them unless --ids); the judge sees the reworded question and the same gold answer.
+    paraphrase: { type: 'string' },
     'codex-effort': { type: 'string', default: 'low' },
   },
 });
@@ -258,6 +261,7 @@ async function runOne(q) {
     model: opt.model,
     judge_model: opt['judge-model'],
     question: q.question,
+    original_question: q.original_question,
     gold: q.answer,
     hypothesis: a.result,
     correct: j.correct,
@@ -285,7 +289,10 @@ async function runOne(q) {
 // then the chosen questions one at a time, so memory holds at most --concurrency haystacks.
 const index = questionIndex(opt.data);
 if (opt.ids) for (const id of opt.ids.split(',')) if (!index.some((q) => q.question_id === id)) throw new Error(`no question ${id}`);
-const picked = new Set((opt.ids ? opt.ids.split(',') : sample(index, Number(opt.n), Number(opt.seed)).map((q) => q.question_id)));
+const paraphrases = opt.paraphrase
+  ? new Map(fs.readFileSync(opt.paraphrase, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.same).map((r) => [r.question_id, r.paraphrase]))
+  : null;
+const picked = new Set(opt.ids ? opt.ids.split(',') : paraphrases ? [...paraphrases.keys()] : sample(index, Number(opt.n), Number(opt.seed)).map((q) => q.question_id));
 fs.mkdirSync(CLEAN_CWD, { recursive: true });
 const resultsFile = path.join(opt.out, 'results.jsonl');
 const done = completedQuestions(resultsFile, { mode: opt.mode, session_id_scheme: sessionIdScheme });
@@ -294,7 +301,15 @@ console.log(`${picked.size} picked, ${picked.size - todoCount} already done, ${t
 
 function* todoQuestions() {
   if (todoCount === 0) return;
-  for (const q of elements(opt.data)) if (picked.has(q.question_id) && !done.has(q.question_id)) yield q;
+  for (const q of elements(opt.data)) {
+    if (!picked.has(q.question_id) || done.has(q.question_id)) continue;
+    if (paraphrases) {
+      if (!paraphrases.has(q.question_id)) throw new Error(`no kept paraphrase for ${q.question_id}`);
+      q.original_question = q.question;
+      q.question = paraphrases.get(q.question_id);
+    }
+    yield q;
+  }
 }
 const todo = todoQuestions();
 let failed = 0;
