@@ -1,6 +1,10 @@
 # agent-longterm-context
 
+[![Glama MCP server](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context/badge)](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context)
+
 [English README](README.md) · [변경 기록](CHANGELOG.md)
+
+[Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context) 에 등록되어 있다. 그곳에서 도구 목록과 품질 점수를 보고, MCP Inspector 로 서버를 온라인에서 시험해 볼 수 있다.
 
 **SQLite 파일 하나로 된 AI 에이전트용 장기 기억. 저장할 때 LLM 호출 없음, 임베딩 없음, 서버 없음, 외부 의존성 0.**
 

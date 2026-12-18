@@ -1,6 +1,6 @@
 # agent-longterm-context (ALC)
 
-[![M8ven Score](https://m8ven.ai/badge/mcp/kimseungdae-agent-longterm-context-qyyzav?v=3a8955784970ffeba63295a3dd45cb81)](https://m8ven.ai/mcp/kimseungdae-agent-longterm-context-qyyzav?s=readme)
+[![M8ven Score](https://m8ven.ai/badge/mcp/kimseungdae-agent-longterm-context-qyyzav?v=3a8955784970ffeba63295a3dd45cb81)](https://m8ven.ai/mcp/kimseungdae-agent-longterm-context-qyyzav?s=readme) [![Glama MCP server](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context/badge)](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context)
 
 **Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies.**
 
@@ -9,6 +9,8 @@ On [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) (all 500 questions
 It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. Raw history is stored append-only and searched lexically. On top of it sits a *current understanding state* that explicit, atomic operations update (`ADD / UPDATE / CONFIRM / REJECT / LINK / BRANCH / MERGE`), with user-confirmed instructions kept apart from what the agent only inferred.
 
 [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
+
+Listed on [Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context): see the tool list and quality score there, and try the server online with the MCP Inspector.
 
 ## Quick install
 
