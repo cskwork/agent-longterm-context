@@ -15,6 +15,11 @@ const MACHINE_PROMPTS = [
   { kind: 'worker', test: (t) => t.startsWith('You are working inside Orca') },
   // 작업자가 코디네이터에게 보낸 보고·질문(코디네이터 세션에 사용자 줄로 들어온다)
   { kind: null, test: (t) => t.startsWith('──── From:') },
+  // Herdr 오케스트레이터·워커 봉투 및 합성 벤치마크·프로브 프롬프트
+  { kind: 'worker', test: (t) => t.startsWith('<hc from=') },
+  { kind: 'automation', test: (t) => /^Reply with (?:exactly|ONLY)(?::\s*|\s+the word\s+)(?:OK|YES|READY|ACK)\b/i.test(t) || /^Reply yes only\.?$/i.test(t) },
+  { kind: 'automation', test: (t) => /^Do not use any tools\.\s*List the absolute file paths/i.test(t) },
+  { kind: 'automation', test: (t) => t.startsWith('You are a personal assistant with long-term memory of your past chat sessions') || /^Part \d+ of \d+ of the past chat session transcripts\b/.test(t) },
 ];
 
 /** @param {string} text */

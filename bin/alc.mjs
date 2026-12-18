@@ -463,6 +463,13 @@ ${bd}
   return 0;
 }
 
+/** 임시 프로브·벤치마크 경로에서 실행된 훅 세션은 원장에 넣지 않는다. */
+function isEphemeralProbe(cwd, file) {
+  if (typeof cwd === 'string' && /^\/(?:private\/)?tmp\/(?:ctxprobe|cc-measure|rv-repo)(?:[-/]|$)/.test(cwd)) return true;
+  if (typeof file === 'string' && /-(?:private-)?tmp-(?:ctxprobe|cc-measure|rv-repo)/.test(file)) return true;
+  return false;
+}
+
 /** 대화 기록 가져오기 (Stop 훅). 새 줄만 넣고 아무것도 출력하지 않는다(--verbose 면 요약). @param {string[]} args */
 async function importTranscriptCmd(args) {
   const t0 = performance.now();
@@ -481,6 +488,7 @@ async function importTranscriptCmd(args) {
     file = hook.transcript_path;
     cwd = typeof hook.cwd === 'string' ? hook.cwd : cwd;
     sessionId = typeof hook.session_id === 'string' ? hook.session_id : undefined;
+    if (isEphemeralProbe(cwd, file)) return 0;
   }
   if (v.format !== undefined && v.format !== 'claude' && v.format !== 'codex') throw new AlcError('INVALID_INPUT', `--format 은 claude 또는 codex: ${v.format}`);
   const { createContext } = await import('../src/tools.mjs');
