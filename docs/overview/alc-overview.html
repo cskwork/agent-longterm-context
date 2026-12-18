@@ -57,7 +57,7 @@
 <!-- ============ 1. 표지 + 한 장 요약 ============ -->
 <section class="page">
   <div style="margin-top:2mm">
-    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.10.3 · 원본 v0.9.3·v0.9.5·v0.9.7 반영 · 기준 a146c33</span><span class="tag">2026-12-18 기준</span>
+    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.10.4 · 원본 v0.9.3·v0.9.5·v0.9.7 반영 · 기준 a146c33</span><span class="tag">2026-12-19 기준</span>
     <h1>agent-longterm-context<br><span style="font-size:15pt;color:#4b5563;font-weight:600">구조와 원리 — 다이어그램으로 읽기</span></h1>
     <p class="lead">한 줄 요약: <b>대화 원문은 손대지 않고 SQLite에 쌓기만 하고, 질문이 오면 낱말로 찾아서 "원장(ledger)"이라는 읽기 좋은 형태로 붙여 준다.</b> 그 위에 사용자의 결정·제약을 <b>명시적인 연산</b>으로 관리하는 "현재 이해 상태" 층이 따로 있다.</p>
   </div>
@@ -691,6 +691,7 @@
     <tr class="new"><td>v0.10.1 출력 정정 <span class="nb">포크</span></td><td>–</td><td class="hl">생략 안내가 들어가는지를 실제로 이어 붙인 글로 잰다(<code>context_state</code> 등이 섹션별 생략 개수를 다시 보여 줌). <code>context_read</code>가 예산에 못 실은 요청 원문의 id를 남는 자리만큼 안내에 적는다(<code>외 N건</code>으로 줄임). 실린 원문은 v0.10.0과 같고, 무작위 8,000회에서 예산 초과 0회</td></tr>
     <tr class="new"><td>v0.10.2 원문 자르기 속도 <span class="nb">포크</span></td><td>–</td><td class="hl"><code>context_read</code>가 긴 원문을 자를 때 글자별 비용 합을 한 번만 세고 셈만으로 탐색한다. 19,200자 원문 하나 5.2→0.8 ms(코드 6.1→2.0 ms), 출력은 v0.10.1과 같다(무작위 15,000회·실제 읽기 3,000회)</td></tr>
     <tr class="new"><td>v0.10.3 오래된 Hermes 호환 <span class="nb">포크</span></td><td>–</td><td class="hl">Hermes 플러그인이 <code>spawn_context_thread</code>가 없는 Hermes(v0.20.4)에서도 불러와진다. 없으면 같은 일을 하는 자체 함수를 쓴다. Windows 실제 Hermes에서 확인</td></tr>
+    <tr class="new"><td>v0.10.4 기계 프롬프트 설정 <span class="nb">포크</span></td><td>–</td><td class="hl">Claude Code 하위 에이전트 보고·다른 세션 메시지(<code>Another Claude session sent a message:</code>)에 자동 회상이 붙지 않는다(7일 대화 기록 307개 중 25개 세션에서 372번). Herdr 봉투·시험용 프롬프트도 거른다. 이 PC의 자동화 도구가 보내는 프롬프트는 <code>config.json</code>의 <code>machinePrompts</code> 접두어로 더한다</td></tr>
   </table>
 </section>
 

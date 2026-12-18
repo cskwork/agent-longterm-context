@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.4 · 2026-12-19
+
+Auto-recall no longer runs on Claude Code subagent reports or on Herdr and probe prompts, and a new `machinePrompts` setting covers prompts that local tools send.
+
+- **Subagent reports.** Claude Code puts a subagent's final report, or a message from another session, into the session as a user line that starts with `Another Claude session sent a message:`. The auto-recall hook took it for a typed prompt and attached recalled memory to it. In 7 days of transcripts (307 files) this happened 372 times in 25 sessions, and the reports averaged 4,012 characters. These lines are now machine prompts: auto-recall skips them and ledgers leave them out. The transcript import already skipped them, because Claude Code marks them as meta lines.
+- **`machinePrompts` setting.** A local tool that sends prompts in place of a person can list their prefixes in `<ALC_HOME>/config.json` as `"machinePrompts": [{"prefix": "…", "kind": "worker"}]`. A user line that starts with a prefix (leading whitespace ignored) is handled like the built-in machine prompts. Auto-recall skips it and the transcript import does not store it. With `kind` (`worker` or `automation`), continuation does not pick a session that starts with the prompt. Sessions imported earlier keep their kind. An invalid entry fails with a `CONFIG` error. The MCP server reads the setting at startup.
+- **Herdr and probe prompts.** Herdr orchestrator and worker envelopes (`<hc from=`) and synthetic probe and benchmark prompts (`Reply with exactly: OK`, the LongMemEval reader prompts) are machine prompts. `import-transcript` skips hook sessions that ran in throwaway probe folders under `/tmp` (`ctxprobe`, `cc-measure`, `rv-repo`).
+- **Indexing stays fixed.** Passage indexing at write time checks only the built-in machine prompts, so a configured prefix never changes what gets indexed. Copies stored before a prefix was configured stay in the passage index, so a search can still find them. A session ledger leaves them out unless they are the only turns of their session.
+- **Order.** `auto-recall` checks the built-in machine prompts first, so they stay silent even when `config.json` is invalid. It then reads `config.json` and checks the configured prefixes.
+- **Checked.** The new tests fail on 0.10.3 and pass now. On a real bank, 0.10.3 attached about 10,100 characters of recall to one subagent report and 0.10.4 attaches none. A typed question still gets the same 8,333 characters.
+
 ## 0.10.3 · 2026-12-18
 
 The Hermes plugin loads again on Hermes versions without `spawn_context_thread`.

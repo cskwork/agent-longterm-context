@@ -224,7 +224,7 @@ async function autoRecall(args) {
   if (v.cwd !== undefined) cwd = v.cwd;
   else if (cwd === undefined && prompt !== undefined && session !== undefined) cwd = process.cwd();
   const { isMachinePrompt } = await import('../src/machine-prompts.mjs');
-  if (isMachinePrompt(prompt)) return 0;
+  if (isMachinePrompt(prompt)) return 0; // 코드에 넣은 것(설정이 깨져 있어도 조용히 넘어간다)
   const { LOGGED_PROMPT_CHARS } = await import('../src/transcript.mjs');
   const { passageTerms, rankTerms, selectLaterItems } = await import('../src/search.mjs');
   const { createContext, renderRecall } = await import('../src/tools.mjs');
@@ -232,6 +232,7 @@ async function autoRecall(args) {
   const { LATER_MODES, LEDGER_MODES, PROJECT_SCOPES } = await import('../src/config.mjs');
   const ctx = createContext({ cwd });
   try {
+    if (isMachinePrompt(prompt)) return 0; // config.json 을 읽은 뒤: 그 machinePrompts 도 본다
     const bank = await hookBank(v, ctx.config, cwd);
     if (bank === null) return 0;
     const d = ctx.config.recall;

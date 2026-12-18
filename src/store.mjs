@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
-import { isMachinePrompt } from './machine-prompts.mjs';
+import { isBuiltInMachinePrompt, isMachinePrompt } from './machine-prompts.mjs';
 import { normalizeProjectKey } from './project.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { MAX_SEARCH_TERMS, countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
@@ -491,12 +491,12 @@ export class Store {
   }
 
   /**
-   * 원문 하나를 패시지로 나눠 색인한다. 도구 줄·기계 프롬프트는 넣지 않는다.
+   * 원문 하나를 패시지로 나눠 색인한다. 도구 줄·코드에 넣은 기계 프롬프트는 넣지 않는다(설정의 machinePrompts 는 색인을 바꾸지 않는다).
    * 같은 내용(passageHash)이 이미 있으면 더 늦은 원문이 그 자리를 차지하고(색인도 바꿈), 더 이른 원문은 개수만 센다.
    * @param {{id: number, ts: string, role: string, session: string|null, text: string}} e
    */
   #indexPassages({ id, ts, role, session, text: body }) {
-    if (role === 'tool' || isMachinePrompt(body)) return;
+    if (role === 'tool' || isBuiltInMachinePrompt(body)) return;
     const byHash = this.db.prepare('SELECT id, ts FROM passages WHERE family_hash = ?');
     const occurrence = this.db.prepare('INSERT INTO passage_occurrences (passage_id, event_id, start_pos, end_pos) VALUES (?, ?, ?, ?)');
     const literal = this.db.prepare('INSERT INTO passage_literals (literal, occurrence_id) VALUES (?, ?)');
