@@ -35,3 +35,29 @@ Files: [v0.9.7 10k/50k](results/v0.9.7-10k-50k.json) · [v0.9.7 100k/all](result
 - **Storing.** 880 to 1,270 messages per second in these runs, with no LLM or embedding call. The storing code is the same in 0.9.6 and 0.9.7, and their rates differed by up to 40% between runs, so this measurement cannot rank versions on storing speed.
 - **Load matters.** The same measurement taken earlier the same day, while several benchmark runs shared the machine, gave a 0.9.7 median of 97 ms at 10,000 messages and 249 ms at 199,508. Those runs are not published because the load changed during them.
 - **Limits.** One run per version, one machine, LongMemEval chat text (short English messages). Long pasted prompts are slower: on the author's coding bank (2,663 messages) a `recall` took 470 ms at the median before 0.9.7.
+
+## Schema upgrade on a large bank (2026-12-18)
+
+[upgrade.mjs](upgrade.mjs) builds a bank with v0.9.4 code (schema 3) and opens copies of it with a newer checkout, the way a user (`alc state`) or the auto-recall hook would. No LLM, no cost.
+
+```sh
+git archive v0.9.4 src package.json | tar -x -C <v0.9.4 dir>
+node bench/perf/upgrade.mjs build --data longmemeval_s_cleaned.json --root <v0.9.4 dir> --events 182000 --db old.db
+node bench/perf/upgrade.mjs time --db old.db --runs 3 --out after.json [--repo <checkout of another version>]
+```
+
+- **Bank.** The first 182,000 LongMemEval-S messages in date order, each cut to 400 characters (53.7M characters, 567 MB, schema 3). The message count is close to the author's bank in the 0.9.8 note (182,416 events, 489 MB).
+- **Per run.** A fresh copy is opened once with `alc state` (no time limit). Another fresh copy gets one `auto-recall` hook process per prompt until the bank reaches schema 4. Each process is timed from start to exit.
+- **Machine.** The same laptop as above, Node 24.24.0, but **other benchmark jobs were running at the same time** (four parallel hook processes of another measurement). Times are slower than on an idle machine and vary between runs; the 0.9.8 note measured 9.4–19.9 s on the author's 489 MB bank.
+
+| Code | `alc state` (full upgrade) | Hook processes until upgraded | Hook time: min / median / max |
+|---|---|---|---|
+| Before (feb19cc, one transaction) | 87.7 s, 78.2 s, 115.5 s | 1 each (the hook itself upgraded) | 75.7 s, 97.0 s, 98.4 s |
+| After (chunks of 1,000 events, hook limit 4 s) | 60.8 s, 58.1 s, 85.3 s | 12, 25, 18 | 4.4 / 4.6 / 5.1 s · 4.6 / 4.9 / 11.3 s · 5.1 / 5.6 / 7.3 s |
+
+Files: [before](results/upgrade-182k-before.json) · [after](results/upgrade-182k-after.json)
+
+- **Before**, the first hook after the update ran 76 to 98 seconds. Under a 15 s hook limit it would be killed, the transaction rolled back, and the next hook would start over, so the bank would never be upgraded from hooks alone.
+- **After**, every hook but the last printed one line (`Memory (bank=…) is rebuilding its search index after an update (23,000 of 182,000 events, 12%), so memory was not searched for this prompt. …`, 326–328 characters) and returned. The last hook finished the upgrade and attached the normal recall output, 8,767 characters, the same length as with the old code. Each process committed its progress, so a killed hook loses at most one chunk.
+- **Over the limit.** 2 of 55 hook processes took more than 10 s (10.0 and 11.3 s in run 2, while the load from the other jobs grew), which exceeds the Pi and Hermes recall limit of 10 s. Being killed there is safe: the chunk in progress is rolled back and the next call continues. In one process on the same copy (no process start), each open spent 4.2–5.2 s, including the last chunk and the table swap.
+- **Not measured:** an idle machine, and the author's real bank.
