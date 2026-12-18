@@ -190,3 +190,17 @@ Pass criteria:
 - `npm test` passes.
 
 Risk to watch: a noun that ends in 하 or 되 and has 3 or more syllables would be cut. Examples are "이하", "상하" and "폐하", but these have 2 syllables, so their 1-syllable remainder is not allowed. An example with 3 syllables would be "무조건하", which is rare.
+
+### K1b: result (2026-12-18)
+
+| | top 1 | top 3 | top 10 |
+|---|---|---|---|
+| "ending" probes (30), K1 | 21 | 26 | 30 |
+| "ending" probes (30), K1 + K1b | **25** | **29** | 30 |
+| "same" controls (10) | 10 | 10 | 10 |
+
+- No probe that K1 found @3 was lost. The one remaining miss is n15 "빼기", whose stem has one syllable.
+- Results: [../korean-forms/results-k1b.jsonl](../korean-forms/results-k1b.jsonl).
+- The LongMemEval ledgers are identical by construction. The Korean rule runs only when a search word contains Hangul, and none of the 500 questions, the 430 paraphrases or the keyword sets contains any (checked).
+- `npm test` passes.
+- **K1b passes and ships with K1.**

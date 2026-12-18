@@ -8,6 +8,9 @@ test('koreanForms: 하다·되다 서술어는 명사로 바꾼다', () => {
   assert.deepEqual(koreanForms('배포했어요'), { replace: '배포' });
   assert.deepEqual(koreanForms('정리한'), { replace: '정리' });
   assert.deepEqual(koreanForms('중단된'), { replace: '중단' });
+  // 조사 떼기 뒤에 남는 "하"·"되"("설치하는" → "설치하")
+  assert.deepEqual(koreanForms('설치하'), { replace: '설치' });
+  assert.deepEqual(koreanForms('생성되'), { replace: '생성' });
   // 남는 글자가 2자 미만이면 명사로 바꾸지 않는다(끝 받침 규칙만 남고, 그것은 뱅크에 그 낱말이 없을 때만 쓴다)
   assert.equal(koreanForms('대한').replace, undefined);
   assert.deepEqual(expandKoreanTerms(['대한'], () => false), ['대한']);
