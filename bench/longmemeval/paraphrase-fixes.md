@@ -204,3 +204,27 @@ Risk to watch: a noun that ends in 하 or 되 and has 3 or more syllables would 
 - The LongMemEval ledgers are identical by construction. The Korean rule runs only when a search word contains Hangul, and none of the 500 questions, the 430 paraphrases or the keyword sets contains any (checked).
 - `npm test` passes.
 - **K1b passes and ships with K1.**
+
+**Scope note (K1).** Section 2 calls the passage search "the one the hook and `context_recall` use". That holds for the hook. `context_recall` uses it only when `config.json` sets `"ledger": "focus"`, which is the recommended setting; with no `config.json` the tool uses the older event search, which K1 does not change. State items are not changed either.
+
+### N1: LLM-free guard (2026-12-18)
+
+The hook condition of [evidence-loss.mjs](evidence-loss.mjs) was run on the 470 answerable questions with the base code and with N1 (a separate checkout of the base commit with only the line added).
+
+| | Evidence complete in the hook output | Mean characters |
+|---|---|---|
+| base | 380 / 470 (80.9%) | 8,803 |
+| N1 | 380 / 470 (80.9%), 2 lost and 2 won | 8,946 |
+
+The guard (a fall of at most 0.5 points) holds, so the LLM test runs. Per-question output with N1: [results/paraphrase-fixes/evidence-loss-hook-n1.jsonl](results/paraphrase-fixes/evidence-loss-hook-n1.jsonl). The base output is the same as the v0.9.9 hook numbers in the README (380 of 470).
+
+### Paraphrases through the hook, base (2026-12-18)
+
+The run was `run.mjs --paraphrase results/paraphrase-s.jsonl --mode auto --hook --guide --auto-budget 8000` on the base code, with Haiku 5.5 answering and Sonnet 5.5 judging. File: [results/paraphrase-fixes/para430-hook8k-guide-base-haiku-5-5.jsonl](results/paraphrase-fixes/para430-hook8k-guide-base-haiku-5-5.jsonl).
+
+| 430 kept questions | Correct | Tool called (`answer_turns > 1`) | Hook printed all evidence |
+|---|---|---|---|
+| original wording, v0.9.9 r1 / r2 | 84.9% / 85.8% | 24.7% / 24.7% | — |
+| paraphrase, base | **63.5%** | **67.7%** | 154 (35.8%) |
+
+With the guide, the model already searches again on two thirds of the reworded questions. The 21-point gap is what remains after that.
