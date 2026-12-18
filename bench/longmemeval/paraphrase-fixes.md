@@ -228,3 +228,42 @@ The run was `run.mjs --paraphrase results/paraphrase-s.jsonl --mode auto --hook 
 | paraphrase, base | **63.5%** | **67.7%** | 154 (35.8%) |
 
 With the guide, the model already searches again on two thirds of the reworded questions. The 21-point gap is what remains after that.
+
+### N1: LLM test (2026-12-18)
+
+The runs used the same settings as the baseline, from the separate N1 checkout. Comparison script: [paraphrase-fixes-report.mjs](paraphrase-fixes-report.mjs). Files: [para430 N1](results/paraphrase-fixes/para430-hook8k-guide-n1-haiku-5-5.jsonl) and [S500 N1](results/paraphrase-fixes/s500-hook8k-guide-n1-haiku-5-5.jsonl).
+
+| Run | Correct | Tool called | Mean turns |
+|---|---|---|---|
+| paraphrases (430), base | 63.5% | 67.7% | 2.03 |
+| paraphrases (430), N1 | 62.3% | 68.4% | 2.14 |
+| original S500, v0.9.9 r1 / r2 | 84.0% / 85.2% | 30.0% / 29.8% | 1.38 / 1.41 |
+| original S500, N1 | **82.6%** | 31.2% | 1.41 |
+
+- **Paraphrases:**
+  - 48 questions were right only in base and 43 only with N1 (exact McNemar p = 0.68);
+  - the criterion (a rise with p < 0.05) fails.
+- **Original S500:**
+  - 82.6% against the r1/r2 mean of 84.6%, a fall of 2.0 points;
+  - the floor (−1.0) fails;
+  - paired: r1 21 vs 14 (p = 0.31), r2 26 vs 13 (p = 0.053).
+- **The line hardly changes what the model does.** The share of questions with a tool call rose by 0.7 points on the paraphrases and by about 1.3 points on the original questions. With `--guide`, the model already searches again on two thirds of the reworded questions. The line adds nothing measurable to that.
+- **N1 fails and is not shipped.** The hook output does not change, so there is no overlap with the branch that splits the hook output.
+
+## Summary
+
+| Candidate | Result | Shipped |
+|---|---|---|
+| K1 + K1b, Korean predicate endings (query side) | probes @3 11 → 29 of 30; English ledgers identical; time unchanged | **yes** |
+| S1, WordNet synonyms | paraphrases +1.6, original −1.9 points (8k) | no |
+| S2, S1 + one step broader/narrower | paraphrases +0.7, original −1.7 points (8k) | no |
+| N1, one hint line in the hook | paraphrases −1.2 (p = 0.68), original −2.0 points | no |
+
+What the measurements leave open:
+- **Rules for the reader.** Two thirds of the lost evidence words were replaced by descriptions. Only a reader that understands the question can bridge them, and the agent already does this through `queries`.
+- **Optional features outside the design rules** (not tested here):
+  - an embedding index computed when storing;
+  - a local model that rewrites the hook's query into keyword sets before the search.
+
+  Both would break "no LLM or embedding call when storing" (the second only at query time, but it would need a model in the hook).
+- **The thesaurus helped at 16k (+5 points) and on paraphrases that share no word with the evidence (+9.6 points).** A variant that adds synonyms only when the question's own search is weak could be tested. But the earlier signal test found no runtime signal that separates weak searches on paraphrases (AUC 0.48), so such a variant would first need a better signal.

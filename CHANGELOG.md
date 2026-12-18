@@ -16,6 +16,11 @@ All notable changes to this project. Every benchmark number below comes from a r
   - original wording: −1.9 and −1.7 points (the floor was −0.5).
   At 16k the reworded questions gained 5.1 and 5.6 points; at 8k the extra list displaced answer turns. With agent-written `queries`, the table did not help (−2.1 and −1.2 points). The code stays as a bench-only option (`recall({ lexicon })`), and no table is shipped.
 - **Reworded questions through the hook (Haiku 5.5 answering, Sonnet 5.5 judging, 430 questions).** 63.5% correct, against 84.9% and 85.8% for the same questions as written (v0.9.9 hook runs). The model called a tool on 68% of the reworded questions and on 25% of the original ones.
+- **A hook hint line was tested and not shipped.** One pre-registered line at the end of the first-prompt ledger asked the model to call `context_recall` with keyword sets when the ledger lacks the answer. Results:
+  - reworded questions: 62.3% (63.5% without it; 48 vs 43, p = 0.68);
+  - original 500: 82.6% against 84.0% and 85.2% without it;
+  - tool-call rate: rose by only 0.7–1.3 points.
+  The hook output is unchanged ([bench/longmemeval/paraphrase-fixes.md](bench/longmemeval/paraphrase-fixes.md#n1-llm-test-2026-12-18)).
 - **Limits.** The hook path is still 5 to 6 points behind the full 8k ledger; preference questions did not improve (60–63%). Near-duplicate folding misses 11–12% of the synthetic rule copies and can fold a note line whose content differs only in a few words from lines in three other notes. The coding-session effect of narrower agent excerpts in the hook is not measured.
 - **Checked on top of 0.9.8.** The 0.9.8 changes (provenance gate, small-budget state, `context_read` format) do not change the recall ledger. Rebuilt on 0.9.8, the hook output for all 470 answerable S questions was byte-identical to the pre-rebase code, and the evidence-loss stages and character counts (16k, 8k, hook), the synthetic fold results (three seeds) and the LongMemEval user-line fold count (683) matched. The hook accuracy above was measured on the pre-rebase code and was not re-run.
 
