@@ -36,10 +36,10 @@ Seeds 2 and 3 give the same picture ([results/](results/)). Over the three seeds
 | Data | User lines folded | Note lines folded |
 |---|---|---|
 | LongMemEval-S, 470 banks (`lme`) | 683 of 180,760 (0.378%), 0.9.7 and 0.9.9 alike | (no notes) |
-| Author's Claude Code transcripts, 628 files, one bank (`bank`) | 80,833 of 155,271, 0.9.7 and 0.9.9 alike | 748 → 1,019 of 12,313 (6.1% → 8.3%) |
+| Author's Claude Code transcripts, 628 files, one bank (`bank`) | 80,833 of 155,271, 0.9.7 and 0.9.9 alike | 748 → 1,016 of 12,313 (6.1% → 8.3%) |
 
 - User lines are unchanged by construction. The 0.378% on LongMemEval are exact repeats folded since 0.9.4 (that data has no templates, so these are false positives of the older rule). The author's bank folds half of the user lines because its prompts carry long relay headers.
-- In the author's bank 271 more note lines fold (1,019 against 748); 268 lines fold only because of near-duplicate matching. In a systematic sample of 60 of those (read by the author; the bank is private), 51 were standing rules, tool lists or boilerplate copied from summary to summary, 1 was a session description repeated across summaries, 6 were copies of the same user quote in several summaries (the quote itself is a user message and still folds only if repeated exactly), and 2 were specific items with a shared skeleton (a numbered request line, a "last action" line). An earlier trial with threshold 0.6 folded 410 lines, and about 8 to 10% of its sample were specific items.
+- In the author's bank 268 more note lines fold (1,016 against 748), all of them through near-duplicate matching (re-measured on 2026-12-18). In a systematic sample of 60 of those (read by the author; the bank is private), 51 were standing rules, tool lists or boilerplate copied from summary to summary, 1 was a session description repeated across summaries, 6 were copies of the same user quote in several summaries (the quote itself is a user message and still folds only if repeated exactly), and 2 were specific items with a shared skeleton (a numbered request line, a "last action" line). An earlier trial with threshold 0.6 folded 410 lines, and about 8 to 10% of its sample were specific items.
 - Inside the synthetic bank, 4 of 2,040 content lines folded with seed 2 (lines that differ only in topic).
 
 ## Cost
