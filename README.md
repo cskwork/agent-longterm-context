@@ -12,6 +12,23 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 Listed on [Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context): see the tool list and quality score there, and try the server online with the MCP Inspector.
 
+## What it feels like
+
+Your agent forgets everything between sessions. With ALC, what you told it
+weeks ago is still there — in one SQLite file on your machine, with no LLM
+call and no embedding when it was stored.
+
+> **Three weeks ago:** "For this project, always run the tests before committing.
+> And I prefer short commit messages."
+>
+> **Today, new session:** "Commit this fix."
+>
+> The agent recalls both instructions before acting — and keeps what you
+> *confirmed* apart from what it only *inferred*, so a guess never silently
+> becomes a rule.
+
+*(Illustrative example of the recall flow, not a captured session.)*
+
 ## Quick install
 
 Requires **Node.js 22.13+**. No npm packages (`npm install` is not needed).
