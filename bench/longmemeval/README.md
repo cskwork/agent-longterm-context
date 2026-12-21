@@ -78,6 +78,122 @@ On 2026-12-07, Codex CLI 0.174.0 completed all 500 pairs. Accuracy was **470/500
 
 For a reader-instruction experiment, pass `--compare-guide <text-file>` and a new `--out`. Both readers then receive anonymous session IDs. The `baseline` arm uses the original prompt and the `candidate` arm appends the text file. `--ids` selects the same questions for both arms. The [common-error review](../../docs/codex-common-errors.ko.md) records the selected questions, instructions and paired results for two exploratory runs.
 
+## v0.9.7 rerun (2026-12-17)
+
+Every configuration below was run again on v0.9.7 with Haiku 5.5 answering and Sonnet 5.5 judging, sessions under neutral aliases (`session_id_scheme: anonymous-v1`), several runs where it was affordable. Files are in [results/v0.9.7/](results/v0.9.7/), one line per question with the question, gold answer, model answer and verdict.
+
+| File in `results/v0.9.7/` | Configuration | Questions | Accuracy |
+|---|---|---|---|
+| `s500-ledger16k-guide-r1..r3-haiku-5-5.jsonl` | auto, 16k ledger, answer rules | S, 500 × 3 | 91.4%, 90.6%, 90.8% |
+| `s500-ledger8k-guide-r1..r3-haiku-5-5.jsonl` | auto, 8k ledger, answer rules | S, 500 × 3 | 90.6%, 90.0%, 89.2% |
+| `s500-hook8k-guide-r1..r2-haiku-5-5.jsonl` | `--hook`: the ledger printed by the shipped `alc auto-recall` command with its defaults (focus ledger, `--budget 8000`, 9,500-character cap) | S, 500 × 2 | 78.4%, 77.4% |
+| `s500-full-guide-r1..r2-haiku-5-5.jsonl` | full history, answer rules | S, 500 × 2 | 92.6%, 92.4% |
+| `s500-later-w10-b8000-r1..r2-haiku-5-5.jsonl` | `later --later-budget 8000` | S, 500 × 2 | 87.2%, 85.2% |
+| `s100-ledger16k-guide-sonnet-5-5.jsonl` | auto, 16k, answer rules, Sonnet 5.5 answering | S, 100 | 97.0% |
+| `m100-ledger16k-guide-haiku-5-5.jsonl` | auto, 16k, answer rules | M, 100 | 84.0% |
+| `m100-ledger32k-guide-haiku-5-5.jsonl` | auto, 32k, answer rules | M, 100 | 86.0% |
+| `swap-s500-alc-r1..r2-haiku-5-5.jsonl` | swap, this repository, 16k ledger | S, 500 × 2 | 89.2%, 90.8% |
+| `swap-s500-hindsight-r1..r2-haiku-5-5.jsonl` | swap, Hindsight's AMB context | S, 500 × 2 | 89.6%, 91.0% |
+| `swap-s500-hybrid-search-r1-haiku-5-5.jsonl` | swap, hybrid-search AMB context | S, 500 | 73.0% |
+| `retrieval-s.jsonl`, `retrieval-m.jsonl` | `retrieval.mjs --types --out`, no LLM | S 470, M 470 | see below |
+| `gpt-s500-ledger16k-guide-r1..r2-gpt-6-2-sol-low.jsonl` | `--reader codex`: GPT `gpt-6.2-sol` (effort low, Codex CLI 0.178.0) answering, 16k, Sonnet judge | S, 500 × 2 | 91.4%, 91.0% |
+| `gpt-s500-ledger8k-guide-r1..r2-gpt-6-2-sol-low.jsonl` | same, 8k | S, 500 × 2 | 91.2%, 91.2% (455/499) |
+| `gpt-s500-full-guide-r1..r2-gpt-6-2-sol-low.jsonl` | same, full history | S, 500 × 2 | 93.4%, 88.6% |
+| `gpt-swap-s500-alc-r1-…`, `gpt-swap-s500-hindsight-r1-…` | swap with `--reader codex` | S, 500 | 88.0%, 88.2% |
+| `gpt-swap-s287-hybrid-search-partial-…` | swap, hybrid-search, stopped at 287 questions (provider capacity errors) | S, 287 | 69.3% |
+
+```sh
+# GPT through the Codex CLI answering, Claude Sonnet judging (needs a logged-in Codex CLI; on Windows ALC_BENCH_CODEX_BIN can point to codex.exe)
+node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/gpt-s500-16k --mode auto --auto-budget 16000 --guide --n 500 --reader codex --model gpt-6.2-sol --codex-effort low --judge-model claude-sonnet-5-5
+node bench/longmemeval/swap.mjs --data longmemeval_s_cleaned.json --reference hindsight-s.json.gz --memory alc --name alc --out runs/gpt-swap-alc --reader codex --model gpt-6.2-sol
+
+# the shipped hook path (what Claude Code receives from the UserPromptSubmit hook)
+node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --out runs/s500-hook8k --mode auto --hook --auto-budget 8000 --guide --n 500 --model claude-haiku-5-5
+```
+
+- **Noise.** Two runs of the same configuration differed on 24 to 35 questions, and no two such runs differed significantly (exact McNemar p ≥ 0.50). 16k against 8k: p = 0.09 to 1.0 over the nine pairings.
+- **Full history.** Run 1 was ahead of each 16k run by 6, 10 and 9 questions net (19/13, 22/12, 20/11 right only on one side; p = 0.38, 0.12, 0.15), run 2 by 5, 9 and 8 (p = 0.51, 0.20, 0.24), at 168.5k median input tokens against 32.6k.
+- **The hook path.** `alc auto-recall` caps its output at 9,500 characters because Claude Code moves longer hook output to a file. For this data that is about 2,300 tokens (median 8,737 characters). Every evidence turn was shown for 308 of 470 answerable questions (16k: 461), and accuracy on those was 95.5–95.8%; on the other 162 it was 41–43%. The model called a tool on 198 to 201 questions. Multi-session fell to 56–57%.
+- **Retrieval, no LLM.** S: session R@5/10/20 85.3/90.9/95.7%, evidence complete 85.7/94.0/98.1% at 4k/8k/16k, recall 9.3 ms per query. M: R@5/10/20 71.1/80.9/85.5%, evidence complete 83.4/88.3/93.2% at 8k/16k/32k, recall 43.8 ms per query. These timings were taken while other runs shared the machine; quiet timings are in [../perf/README.md](../perf/README.md).
+- **Not finished.** An M 100-question run at 8k was stopped by the runner's time limit and is not reported.
+- **GPT.** Codex read `~/.codex/AGENTS.md` on the test machine, which asks for Korean replies, so GPT answered in Korean. The two full-history GPT runs differed significantly (93.4% vs 88.6%, 35 vs 11, p = 0.001); the second ran during "model is at capacity" errors with twice the median answer time. Codex has no turn limit and counts input tokens differently, so its token counts are not compared.
+- **Swap pairs.** This repository against Hindsight, all four pairings: 19/21, 15/24, 23/17, 16/17 (p = 0.88, 0.20, 0.43, 1.0). Against hybrid-search: 97/16 and 100/11.
+
+## v0.9.9: where the evidence is lost, and the hook path (2026-12-17)
+
+[evidence-loss.mjs](evidence-loss.mjs) traces every evidence turn (`has_answer`) of the 470 answerable S questions through the attached ledger, without an LLM. A question takes the first stage that any of its evidence turns hits:
+
+- **a** the evidence session is not among the recall candidates;
+- **a2** the session is a candidate but the evidence turn is neither a hit nor printed (focus ledger only; the session ledger prints every user turn of a candidate session);
+- **b** the turn (or its session) is a candidate but its line is not in the output;
+- **c** the line is printed but the gold answer, found verbatim in the full turn, is cut away (testable only when the gold answer is a verbatim phrase of 4+ characters);
+- **ok** none of these. A wrong answer at **ok** is (d): the evidence was shown and the model was wrong.
+
+The ledgers are rebuilt with the code of each version; the `complete` flag matched the `auto_complete` field of every published run line (0 mismatches). Per-question rows: [evidence-loss-v0.9.7.jsonl](results/v0.9.9/evidence-loss-v0.9.7.jsonl), [evidence-loss-v0.9.9-hook.jsonl](results/v0.9.9/evidence-loss-v0.9.9-hook.jsonl).
+
+| 470 answerable questions | a | a2 | b | c | ok | every evidence turn printed |
+|---|---|---|---|---|---|---|
+| 16k ledger (v0.9.7) | 6 | | 3 | 2 | 459 | 461 |
+| 8k ledger (v0.9.7) | 6 | | 22 | 2 | 440 | 442 |
+| hook, 9,500 characters (v0.9.7) | 6 | 29 | 127 | 3 | 305 | 308 |
+| hook, 9,500 characters (v0.9.9) | 6 | 25 | 59 | 3 | 377 | 380 |
+
+Wrong answers to answerable questions, by stage:
+
+| Run | Wrong | a | a2 | b | c | (d) shown, model wrong |
+|---|---|---|---|---|---|---|
+| 16k r1 / r2 / r3 (v0.9.7) | 41 / 45 / 44 | 4 / 4 / 4 | | 2 / 1 / 2 | 0 | 35 / 40 / 38 |
+| 8k r1 / r2 / r3 (v0.9.7) | 43 / 48 / 52 | 4 / 5 / 5 | | 12 / 14 / 13 | 0 | 27 / 29 / 34 |
+| hook r1 / r2 (v0.9.7) | 106 / 109 | 4 / 5 | 20 / 22 | 69 / 68 | 1 / 1 | 12 / 13 |
+| hook r1 / r2 (v0.9.9) | 77 / 72 | 4 / 5 | 20 / 16 | 35 / 34 | 0 / 0 | 18 / 17 |
+
+- With a full ledger most wrong answers are (d): the evidence was printed. On the hook path, 64% of the v0.9.7 wrong answers (137 of 215) were (b): retrieved but cut by the 9,500-character cap. Multi-session and temporal questions made up most of them (67 and 44 of the 137 (b) answers over both runs).
+- In the v0.9.7 hook output most of the space went to agent replies: the focus ledger printed up to 1,500 characters per matched agent reply (3,600 for the top hit), the agent reply after each matched user turn, and sometimes the same passage twice when two matched passages of one message overlapped. 94% of the evidence turns are user turns.
+
+Variants of the hook output, measured the same way (every evidence turn printed, of 470; one run each, no LLM):
+
+| Hook output | Printed |
+|---|---|
+| v0.9.7 (focus ledger) | 308 |
+| session ledger in the hook (`--ledger session`) | 285 |
+| hits ledger in the hook (`--ledger hits`) | 298 |
+| focus, overlapping passage excerpts printed once | 322 |
+| + agent excerpts × 0.4 | 372 |
+| + agent excerpts × 0.4, sessions capped at 30% of the budget | 359 |
+| + agent excerpts × 0.4, sessions capped at 40% | 375 |
+| + agent excerpts × 0.4, user excerpts × 0.7 | 373 |
+| + agent excerpts × 0.4, no agent reply after a matched user turn | 380 |
+| **+ agent excerpts × 0.3 (shipped in v0.9.9)** | **380** |
+| + agent excerpts × 0.25, no agent reply after a matched user turn | 392 |
+
+v0.9.9 ships the overlap fix for every focus ledger, and the × 0.3 agent width (at least 150 characters) only when the hook output would exceed its character cap. The agent reply after a matched user turn is kept: it pairs a request with its result in coding sessions, which this benchmark does not measure.
+
+Answer accuracy with the shipped hook command, same settings as the v0.9.7 hook runs (`--mode auto --hook --auto-budget 8000 --guide`, Haiku 5.5, Sonnet 5.5 judge, all 500 questions, two runs):
+
+| LongMemEval-S, Haiku 5.5, hook command | v0.9.7 r1 / r2 | v0.9.9 r1 / r2 |
+|---|---|---|
+| **Accuracy** | 78.4 / 77.4% | **84.0 / 85.2%** |
+| single-session-user | 90.6–93.8% | 93.8–95.3% |
+| single-session-assistant | 96.4–100% | 100% |
+| single-session-preference | 60.0% | 60.0–63.3% |
+| multi-session | 56.2–57.0% | 67.8% |
+| knowledge-update | 91.7–93.1% | 98.6% |
+| temporal-reasoning | 74.8–75.6% | 81.9–87.4% |
+| abstention | 86.7–93.3% | 90.0–93.3% |
+| Every evidence turn printed (of 470) | 308 | 380 |
+| Accuracy on those | 95.5–95.8% | 95.3–95.5% |
+| Questions where the model called a tool | 198–201 | 149–150 |
+| Median characters attached | 8,737 | 8,845 |
+
+- Paired with the v0.9.7 run of the same number: 40 wrong→right and 12 right→wrong (exact McNemar p = 1.3×10⁻⁴), and 49 and 10 (p = 2.7×10⁻⁷). Files: [r1](results/v0.9.9/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](results/v0.9.9/s500-hook8k-guide-r2-haiku-5-5.jsonl).
+- Still behind the full 8k ledger (89.2–90.6%). 90 questions still miss evidence; 59 of them at stage (b).
+- The variant search and the evaluation used the same 470 questions, so the gain over v0.9.7 may be slightly optimistic for other data.
+
+```sh
+node bench/longmemeval/evidence-loss.mjs --data longmemeval_s_cleaned.json --out evidence.jsonl --cache banks   # 16k, 8k and hook; --conditions hook for the hook only
+node bench/longmemeval/evidence-loss.mjs --summary evidence.jsonl --results hook=runs/s500-hook8k/results.jsonl
+```
+
 ## Published runs
 
 All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples smaller than 500 are the seed-1 stratified sample.

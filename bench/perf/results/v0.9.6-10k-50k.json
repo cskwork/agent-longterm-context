@@ -1,0 +1,32 @@
+{
+  "version": "0.9.6",
+  "node": "v24.24.0",
+  "platform": "win32 x64",
+  "cpu": "Intel(R) Core(TM) Ultra 5 125H",
+  "budget": 8000,
+  "queries": 200,
+  "steps": [
+    {
+      "events": 10000,
+      "chars": 9718422,
+      "db_mb": 102.6,
+      "ingest_events_per_s": 1270,
+      "recall_ms_p50": 181.1,
+      "recall_ms_p95": 341.3,
+      "recall_render_ms_p50": 229.2,
+      "recall_render_ms_p95": 389.8,
+      "recall_render_ms_max": 539
+    },
+    {
+      "events": 50000,
+      "chars": 49478031,
+      "db_mb": 511.3,
+      "ingest_events_per_s": 1189,
+      "recall_ms_p50": 252.6,
+      "recall_ms_p95": 505.3,
+      "recall_render_ms_p50": 296,
+      "recall_render_ms_p95": 558.6,
+      "recall_render_ms_max": 800.8
+    }
+  ]
+}

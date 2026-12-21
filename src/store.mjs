@@ -27,6 +27,7 @@ import { countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, 
 import { chunkText, passageHash, passageLiterals, withoutPassageLiterals } from './passages.mjs';
 import { sanitizeText } from './sanitize.mjs';
 import { estimateTokens } from './tokens.mjs';
+import { buildNearIndex } from './near-dup.mjs';
 
 export const KINDS = ['constraint', 'goal', 'decision', 'preference', 'fact', 'intent', 'question'];
 export const CERTAINTIES = ['confirmed', 'inferred'];
@@ -65,10 +66,19 @@ export const TEMPLATE_MIN_TOKENS = 3;
 export const TEMPLATE_WEAK_REPEATS = 2;
 const TEMPLATE_MAX_LINES = 60;
 // 회상 결과에 원문을 실을 때 접을 틀 줄: 최근 사용자 발화·노트 중 이만큼에서 3건 이상 반복된 줄.
-// 접는 줄은 TEMPLATE_FOLD_MIN_TOKENS 낱말 이상만 본다("A20-1 dev 반영해" 같은 짧은 명령 줄은 숫자만 다른 반복이어도 남긴다).
+// 접는 줄은 TEMPLATE_FOLD_MIN_TOKENS 낱말 이상만 본다("PROJ-1 dev 반영해" 같은 짧은 명령 줄은 숫자만 다른 반복이어도 남긴다).
 const TEMPLATE_SCAN_EVENTS = 400;
 const TEMPLATE_FOLD_MIN_TOKENS = 5;
 const TEMPLATE_CANDIDATES = 200;
+// 문구만 조금 바뀐 틀 줄(압축 요약을 새로 쓸 때 다시 들어간 규칙 사본): 노트에서만 찾고 접는다(near-dup.mjs).
+// 글자 3-gram Jaccard 가 NEAR_THRESHOLD 이상으로 이어진 줄 묶음이 서로 다른 노트 NEAR_MIN_EVENTS 개 이상에 나오면 틀로 본다.
+// 사용자 발화에는 쓰지 않는다: 사용자가 비슷한 요청을 여러 번 하는 것은 틀이 아니다(정확히 같은 줄만 접는 기존 규칙 유지).
+const NEAR_THRESHOLD = 0.7;
+const NEAR_MIN_CHARS = 25;
+const NEAR_MIN_TOKENS = 6;
+const NEAR_MIN_EVENTS = 3;
+/** 접은 결과를 기억해 두는 원문 수 상한(MCP 서버처럼 오래 도는 프로세스에서 메모리가 늘지 않게) */
+const FOLD_CACHE_MAX = 5000;
 /** recall 의 queries(낱말 묶음) 최대 개수 */
 export const MAX_QUERY_SETS = 6;
 /** recall 의 skipSessions 최대 개수 */
@@ -1470,13 +1480,52 @@ export class Store {
   #templateCache = null;
 
   /**
+   * 노트에서 문구만 조금 바뀐 채 반복되는 줄의 색인(near-dup.mjs). 최근 TEMPLATE_SCAN_EVENTS 개 노트에서 만든다.
+   * 마지막 원문 id 가 같으면 다시 만들지 않는다.
+   * @returns {{size: number, has: (line: string) => boolean}}
+   */
+  nearTemplateIndex() {
+    const last = /** @type {any} */ (this.db.prepare('SELECT MAX(id) AS id FROM events').get()).id ?? 0;
+    if (this.#nearCache?.last === last) return this.#nearCache.index;
+    const rows = /** @type {{id: number, text: string}[]} */ (this.db.prepare(`SELECT id, text FROM events WHERE role = 'note' ORDER BY id DESC LIMIT ${TEMPLATE_SCAN_EVENTS}`).all());
+    const index = buildNearIndex(rows.map((r) => ({ id: r.id, lines: String(r.text).split(/\r?\n/) })), {
+      threshold: NEAR_THRESHOLD,
+      minChars: NEAR_MIN_CHARS,
+      minTokens: NEAR_MIN_TOKENS,
+      minEvents: NEAR_MIN_EVENTS,
+    });
+    this.#nearCache = { last, index };
+    return index;
+  }
+
+  /** @type {{last: number, index: {size: number, has: (line: string) => boolean}} | null} */
+  #nearCache = null;
+
+  /**
    * 원문에서 틀 줄(templateLineSet)을 접는다. 이어진 틀 줄은 "[틀 N줄 접음]" 한 줄로 바꾼다.
+   * near 면 문구만 조금 바뀐 틀 줄(nearTemplateIndex, 노트용)도 접는다.
    * 접고 나서 남는 글이 없으면 접지 않는다(틀 모양이어도 그 발화의 내용 전부이면 그대로 보여야 찾을 수 있다).
    * 회상 결과에 원문을 실을 때 쓴다(저장된 원문은 그대로, context_read 로 전문을 본다).
-   * @param {string} text @returns {{text: string, folded: number}}
+   * @param {string} text @param {{near?: boolean}} [o] @returns {{text: string, folded: number}}
    */
-  foldTemplate(text) {
+  foldTemplate(text, { near = false } = {}) {
     const set = this.templateLineSet();
+    // 훅은 글자 상한에 맞출 때 원장을 여러 번 다시 조립하므로 같은 원문을 다시 접지 않는다(뱅크가 바뀌면 비운다)
+    const last = /** @type {{last: number}} */ (this.#templateCache).last;
+    if (this.#foldCache?.last !== last || this.#foldCache.map.size > FOLD_CACHE_MAX) this.#foldCache = { last, map: new Map() };
+    const cacheKey = `${near ? 1 : 0}\u0000${text}`;
+    const hit = this.#foldCache.map.get(cacheKey);
+    if (hit) return hit;
+    const result = this.#foldTemplate(text, set, near ? this.nearTemplateIndex() : null);
+    this.#foldCache.map.set(cacheKey, result);
+    return result;
+  }
+
+  /** @type {{last: number, map: Map<string, {text: string, folded: number}>} | null} */
+  #foldCache = null;
+
+  /** @param {string} text @param {Set<string>} set @param {{has: (line: string) => boolean} | null} nearIndex */
+  #foldTemplate(text, set, nearIndex) {
     const out = [];
     let run = 0;
     let folded = 0;
@@ -1488,7 +1537,7 @@ export class Store {
       // 틀 묶음 사이의 빈 줄은 묶음을 끊지 않는다(표시 한 줄로 합친다)
       if (run > 0 && line.trim() === '') continue;
       const k = templateKey(line, TEMPLATE_FOLD_MIN_TOKENS);
-      if (k !== null && set.has(k)) {
+      if ((k !== null && set.has(k)) || (nearIndex !== null && nearIndex.has(line))) {
         run++;
         folded++;
         continue;

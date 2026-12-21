@@ -4,7 +4,7 @@
 
 **Long-term memory for AI agents in one SQLite file. No LLM calls to store, no embeddings, no server, zero dependencies.**
 
-On [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) (all 500 questions) Claude Haiku 5.5 answers **92.6%** correctly with this memory, at **$0.0065 per question**. The same model reading the whole history in its prompt scored 92.0% on a 50-question sample at $0.25 per question.
+On [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) (all 500 questions, v0.9.7, rerun on 2026-12-17) Claude Haiku 5.5 answered **90.6–91.4%** correctly in three runs with a 16k-token memory ledger, while reading **5× fewer input tokens** than the same model given the whole history (92.6% and 92.4%, two runs). Storing the history took **no LLM call**. These numbers attach the full ledger; the Claude Code hook delivers less (see [where it is weaker](#where-it-is-weaker-measured)).
 
 It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. Raw history is stored append-only and searched lexically. On top of it sits a *current understanding state* that explicit, atomic operations update (`ADD / UPDATE / CONFIRM / REJECT / LINK / BRANCH / MERGE`), with user-confirmed instructions kept apart from what the agent only inferred.
 
@@ -50,25 +50,89 @@ claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-pro
 
 Recommended coding setup, the auto-recall hook, and other clients: [Quick install details](#quick-install-details).
 
+## Highlights (v0.9.7, measured 2026-12-17)
+
+Every number below was measured on 2026-12-17 with v0.9.7, on all 500 LongMemEval-S questions unless stated, with Claude Haiku 5.5 answering and Claude Sonnet 5.5 judging with the official LongMemEval prompts. Each link opens the result file, which holds the question, the gold answer, the model's answer and the verdict for every question.
+
+| What was measured | Result | Files |
+|---|---|---|
+| 16k-token ledger attached to the question | **91.4%, 90.6%, 90.8%** (three runs), median 32.6k input tokens | [r1](bench/longmemeval/results/v0.9.7/s500-ledger16k-guide-r1-haiku-5-5.jsonl) · [r2](bench/longmemeval/results/v0.9.7/s500-ledger16k-guide-r2-haiku-5-5.jsonl) · [r3](bench/longmemeval/results/v0.9.7/s500-ledger16k-guide-r3-haiku-5-5.jsonl) |
+| 8k-token ledger (the default `recall.budget`) | **90.6%, 90.0%, 89.2%** (three runs), median 22.3k input tokens | [r1](bench/longmemeval/results/v0.9.7/s500-ledger8k-guide-r1-haiku-5-5.jsonl) · [r2](bench/longmemeval/results/v0.9.7/s500-ledger8k-guide-r2-haiku-5-5.jsonl) · [r3](bench/longmemeval/results/v0.9.7/s500-ledger8k-guide-r3-haiku-5-5.jsonl) |
+| Whole history in the prompt, same model, rules and judge | 92.6%, 92.4% (two runs), median **168.5k** input tokens | [r1](bench/longmemeval/results/v0.9.7/s500-full-guide-r1-haiku-5-5.jsonl) · [r2](bench/longmemeval/results/v0.9.7/s500-full-guide-r2-haiku-5-5.jsonl) |
+| GPT (`gpt-6.2-sol`, Codex CLI) with the 16k / 8k ledger, same Sonnet judge | **91.4%, 91.0%** / 91.2%, 91.2% (two runs each; the second has 499 answers) | [details](#same-measurements-with-gpt-codex-cli) |
+| Sonnet 5.5 with the 16k ledger, 100-question stratified sample | **97.0%** (97/100) | [file](bench/longmemeval/results/v0.9.7/s100-ledger16k-guide-sonnet-5-5.jsonl) |
+| Same reader, only the memory swapped: this repository / Hindsight / embedding baseline | **89.2%, 90.8%** / 89.6%, 91.0% / 73.0%, with median context of **14.8k** / 46.4k / 26.0k tokens | [details](#measured-same-reader-different-memory) |
+| LLM or embedding calls to store a message | **0** | |
+| Recall on one bank of 199,508 real chat messages (198M characters, 2.0 GB file) | median **83 ms** per `recall`, 134 ms including an 8k ledger (one laptop, one run) | [details](bench/perf/README.md) |
+| Recall on a 10,000-message bank, v0.9.7 vs v0.9.6 vs v0.8.0 | median **33 ms** vs 181 ms vs 237 ms | [details](bench/perf/README.md) |
+
 ## Why use it
 
-- **Within reach of Hindsight, with a quarter of the context and no LLM to store.** Same reader (Haiku 5.5), same prompt, same judge on all 500 LongMemEval-S questions: 89.2% against Hindsight's 90.6% (not a significant difference, p = 0.35) and 74.6% for an embedding baseline, from 12.7k tokens of context against 46.4k. Storing the 500 haystacks took about a minute here; Hindsight's published run took 8.4 hours. [Details](#compared-with-hindsight-and-plain-rag)
-- **Full-history accuracy at a fraction of the cost.** On the same 50 LongMemEval-S questions, Sonnet 5.5 scored 94.0% with this memory and 94.0% with the whole history in its prompt, at $0.086 versus $0.744 per question. Haiku 5.5 scored 94.0% versus 92.0%, at $0.0065 versus $0.254.
-- **Strong with the smallest model.** 92.6% on all 500 questions with Haiku 5.5 (95% CI 90.0–94.6), and 92.0% in a rerun with the current code. Reading only the answer sessions, the same model tops out at 94.8%. The answer rules behind these numbers were written after reading this benchmark's errors. Without them, and before two small ledger changes, the ledger scored 90.0% ([caveats](#limits-and-caveats)).
-- **Storing is free and instant.** No LLM call and no embedding when a message is saved: about 490 messages go in within 0.36 seconds. Nothing leaves your machine until the model reads the result.
-- **Works past the context window.** On LongMemEval-M, about 1.5 million tokens of history per question, Haiku 5.5 answered 87.0% of a 100-question sample with a 32k ledger.
-- **Nothing to run.** One SQLite file per bank, Node 22's built-in `node:sqlite`, zero npm dependencies, no server and no vector database. An MCP server and a CLI.
+- **Nothing runs when you store.** No LLM call, no embedding, no background job: a message becomes a SQLite row and full-text index entries. Mem0, Zep/Graphiti, Letta, LangMem and Hindsight all call an LLM to extract or edit memories ([comparison](#compared-with-other-memory-tools)).
+- **As accurate as an LLM-extraction memory, with a third of the context.** With the same reader, prompt and judge, this repository scored 89.2% and 90.8% in two runs and Hindsight scored 89.6% and 91.0%. None of the four pairings was significant (exact McNemar p = 0.20 to 1.0), and with GPT as the reader it was 88.0% against 88.2% (p = 1.0). The reader got a median of 14.8k tokens of context from this memory and 46.4k from Hindsight. Against an embedding baseline (73.0%) the gap is about 17 points and significant.
+- **Close to the whole history, at a fifth of the tokens.** 90.6–91.4% with a 16k ledger against 92.4–92.6% with the full history in the prompt. The full history was ahead in all six pairings, by 1.0 to 2.0 points, and none was significant (p = 0.12 to 0.51). GPT read the same ledgers just as well (91.0–91.4% at 16k). Once the history no longer fits in the context window, the full-history option is gone; this memory keeps working (LongMemEval-M, about 1.5M tokens per question: 84.0% at 16k and 86.0% at 32k on 100 questions).
+- **Nothing to run.** One SQLite file per bank, Node 22's built-in `node:sqlite`, zero npm dependencies, no server, no vector database, no API key. An MCP server, a CLI, and a `UserPromptSubmit` hook that searches before the model answers.
 - **It says what it did not show.** The ledger ends with the sessions that did not fit the budget, and cut messages carry their full length, so the model knows when to look further instead of guessing.
-- **Keeps what the user said apart from what the agent guessed.** Every state item is `confirmed` or `inferred`, changes are versioned, raw history is append-only, and any past state can be rebuilt.
+- **Keeps what the user said apart from what the agent guessed.** Every state item is `confirmed` or `inferred`. Since 0.9.3, in banks that log the user's messages, an item is stored as `confirmed` only when its quote matches what the user actually typed. Changes are versioned, raw history is append-only, and any past state can be rebuilt.
 - **Every number can be checked.** Every answer of every run is published, and the retrieval metrics run for free without an LLM.
+
+## Where it is weaker (measured)
+
+- **The Claude Code hook delivers a smaller ledger than the numbers above.** Claude Code moves a hook's output to a file when it is longer than 10,000 characters, so `auto-recall` caps its output at 9,500 characters (`recall.maxChars`). For English chat that is about 2,300 tokens, not 8,000. Run through the shipped hook command with its defaults, the same 500 questions scored **84.0% and 85.2%** on v0.9.9 ([r1](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r2-haiku-5-5.jsonl)) against 89.2–90.6% with the full 8k ledger. On v0.9.7 they scored 78.4% and 77.4% ([r1](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.7/s500-hook8k-guide-r2-haiku-5-5.jsonl)): most wrong answers had their evidence retrieved and then cut by the cap, so v0.9.9 narrows agent-reply excerpts when the cap binds, and every evidence message fit for 380 of 470 answerable questions instead of 308 ([details](bench/longmemeval/README.md#v099-where-the-evidence-is-lost-and-the-hook-path-2026-12-17)). When every evidence message fit, accuracy was about 95%; multi-session questions are still the weakest on this path (67.8%). For questions that need several sessions, call `context_recall` with a larger `budget`; the 9,500-character cap applies only to the hook.
+- **Multi-turn chat (LoCoMo) is lower than single questions and also lost to the cap.** Over 300 questions in 30 continued sessions, recall on every prompt scored 74.0% and 72.0% in two runs, and the default later-prompt mode 72.7% and 74.0%. Without the 9,500-character cap the same questions scored 80.0% and 77.0% (paired p = 0.003 for every-prompt recall), which matches the 79.7% measured before the cap was added. [r1](bench/locomo/results/v0.9.7-r1-haiku-5-5.jsonl) · [r2](bench/locomo/results/v0.9.7-r2-haiku-5-5.jsonl)
+- **Preference questions.** Single-session preference is the weakest type: 63–77% in the six runs above, against 83% with the whole history. In the same-reader comparison every memory scored 47–53% on it, Hindsight included.
+- **Lexical search only.** On 430 questions reworded to avoid the evidence's words, the 8k ledger showed all the evidence for 49.5% of them (90.9% with the original wording); keyword sets in `queries` bring it back to 87.7% ([details](bench/longmemeval/paraphrase-preregistration.md)).
+- **Earlier headline numbers were a little higher.** The 92.6% and 92.0% runs of 2026-12-04 and 2026-12-07 stored sessions under the dataset's own names and ran on older code; the v0.9.7 runs use neutral names. Paired with the first v0.9.7 run the differences were not significant (p = 0.31 and 0.68), and a paired Codex test had found that the names make no measurable difference ([details](bench/longmemeval/README.md#paired-codex-evaluation)). Quote the v0.9.7 numbers.
 
 ## Benchmark: LongMemEval
 
 ![LongMemEval-S: accuracy and answer cost per question, this memory vs. the whole history in the prompt](bench/longmemeval/chart.svg)
 
-[LongMemEval](https://github.com/xiaowu0162/LongMemEval) (ICLR 2025) asks 500 questions about a user's past chat sessions. In the S set each question comes with about 48 sessions (~490 messages, ~115k tokens). Every message was stored as a raw event with **no LLM call**. To answer, the question itself is searched and the result, a 16k-token *memory ledger*, is attached to the prompt. That is what the shipped `UserPromptSubmit` hook does. The model can search or expand further with two tools.
+[LongMemEval](https://github.com/xiaowu0162/LongMemEval) (ICLR 2025) asks 500 questions about a user's past chat sessions. In the S set each question comes with about 48 sessions (~490 messages, ~115k tokens). Every message was stored as a raw event with **no LLM call**. To answer, the question itself is searched and the result, a 16k-token *memory ledger*, is attached to the prompt. The shipped `UserPromptSubmit` hook makes the same search, but in Claude Code its output is capped at 9,500 characters ([where it is weaker](#where-it-is-weaker-measured)). The model can search or expand further with two tools.
 
-### Results
+### Rerun on v0.9.7 (2026-12-17)
+
+All 500 S questions, Haiku 5.5 answering with the answer rules, Sonnet 5.5 judging, sessions stored under neutral names (`S000001`, …). Every run is a separate file in [results/v0.9.7/](bench/longmemeval/results/v0.9.7/).
+
+| LongMemEval-S, Haiku 5.5 | 16k ledger, 3 runs | 8k ledger, 3 runs | Hook command (9,500 chars), 2 runs | Whole history, 2 runs |
+|---|---|---|---|---|
+| **Accuracy** | **91.4 / 90.6 / 90.8%** | **90.6 / 90.0 / 89.2%** | 78.4 / 77.4% | 92.6 / 92.4% |
+| single-session-user | 95.3–98.4% | 95.3–96.9% | 90.6–93.8% | 95.3% |
+| single-session-assistant | 96.4–98.2% | 98.2% | 96.4–100% | 100% |
+| single-session-preference | 63.3–70.0% | 73.3–76.7% | 60.0% | 83.3% |
+| multi-session | 82.6–86.0% | 80.2–83.5% | 56.2–57.0% | 84.3% |
+| knowledge-update | 100% | 95.8–98.6% | 91.7–93.1% | 100% |
+| temporal-reasoning | 90.6–91.3% | 88.2–91.3% | 74.8–75.6% | 92.9% |
+| abstention | 93.3% | 86.7–93.3% | 86.7–93.3% | 96.7% |
+| Every evidence message in the ledger (of 470 answerable) | 461 | 442 | 308 | (all) |
+| Median input tokens per question | 32.6k | 22.3k | 14.9k | 168.5k |
+| LLM calls to store | 0 | 0 | 0 | |
+
+- **Hook command on v0.9.9:** 84.0 / 85.2% (multi-session 67.8%, temporal-reasoning 81.9–87.4%), with 380 of 470 answerable questions showing every evidence message ([r1](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.9/s500-hook8k-guide-r2-haiku-5-5.jsonl)). The column above is v0.9.7.
+- **Run-to-run noise.** Between two runs of the same configuration 24 to 35 questions changed verdict; no two runs of the same configuration differed significantly (p ≥ 0.50).
+- **16k vs 8k:** 1 point apart on average, not significant in any of the nine pairings (p = 0.09 to 1.0). 8k needs 10k fewer input tokens per question.
+- **Against the whole history:** 1.0 to 2.0 points behind with 16k in all six pairings (p = 0.12 to 0.51), with 5.2 times fewer input tokens. The per-type columns for the whole history are from run 1.
+- **Later prompts** (the question as a later prompt of a session, `laterBudget` 8000): 87.2% and 85.2% ([r1](bench/longmemeval/results/v0.9.7/s500-later-w10-b8000-r1-haiku-5-5.jsonl), [r2](bench/longmemeval/results/v0.9.7/s500-later-w10-b8000-r2-haiku-5-5.jsonl)); 85.8% on 2026-12-08.
+- **LongMemEval-M**, 100-question sample: 84.0% at 16k and 86.0% at 32k ([16k](bench/longmemeval/results/v0.9.7/m100-ledger16k-guide-haiku-5-5.jsonl), [32k](bench/longmemeval/results/v0.9.7/m100-ledger32k-guide-haiku-5-5.jsonl)); 82.0% and 87.0% on 2026-12-04.
+- **Sonnet 5.5**, 16k, 100-question sample: 97.0% ([file](bench/longmemeval/results/v0.9.7/s100-ledger16k-guide-sonnet-5-5.jsonl)). Haiku got 89 of the same 100 right in its first 16k run.
+
+### Same measurements with GPT (Codex CLI)
+
+The same 500 S questions, with GPT answering through the Codex CLI (`codex exec`, version 0.178.0, model `gpt-6.2-sol`, reasoning effort `low`, subscription login) and the **same Sonnet 5.5 judge**, so the numbers sit next to the Claude runs above. The reader got the same system text, question, ledger and memory tools (`--reader codex` in [run.mjs](bench/longmemeval/run.mjs) and [swap.mjs](bench/longmemeval/swap.mjs)). Files are in [results/v0.9.7/](bench/longmemeval/results/v0.9.7/) (`gpt-…`).
+
+| LongMemEval-S, 500 questions | GPT (`gpt-6.2-sol`, low) | Claude Haiku 5.5 (above) |
+|---|---|---|
+| 16k ledger | **91.4%, 91.0%** | 91.4%, 90.6%, 90.8% |
+| 8k ledger | **91.2%, 91.2% (455/499; one question kept timing out)** | 90.6%, 90.0%, 89.2% |
+| Whole history in the prompt | 93.4%, 88.6% | 92.6%, 92.4% |
+| Same reader, memory swapped: this repository / Hindsight / hybrid-search | **88.0%** / 88.2% / 69.3% (stopped at 287 of 500; this memory 83.3% on the same 287, p < 0.001) | 89.2%, 90.8% / 89.6%, 91.0% / 73.0% |
+
+- **The ledger result carries over to another model family.** GPT scored 91.0–91.4% with the 16k ledger and 91.2% in both 8k runs, against 90.6–91.4% and 89.2–90.6% for Haiku. No pairing between GPT runs of the ledger configurations was significant (p ≥ 0.88).
+- **Against Hindsight with GPT reading:** 21 questions right only with this memory, 22 only with Hindsight (p = 1.0), with a median 14.8k tokens of context against 46.4k.
+- **Whole history with GPT was unstable.** The two runs scored 93.4% and 88.6%, a significant difference between identical runs (35 vs 11, p = 0.001). The second run hit "model is at capacity" errors and its median answer time doubled (7.8 s to 15.0 s); whether the service changed is unknown. Against the 16k ledger the first run was ahead (p = 0.08 and 0.09) and the second behind (p = 0.06 and 0.10), none significant.
+- **Caveats.** Codex on this machine read its global instruction file (`~/.codex/AGENTS.md`), which asks for Korean replies, so GPT answered in Korean and the judge compared Korean answers with English gold answers. Codex has no turn limit like `--max-turns 12`. Codex counts input tokens differently (the two 8k runs reported medians of 56.9k and 17.8k), so token counts are not compared. The earlier Codex evaluation, judged by GPT itself with a different prompt, gave 93.6% for the 16k ledger ([Paired Codex evaluation](bench/longmemeval/README.md#paired-codex-evaluation)); with the Sonnet judge the first 16k run scored 91.4% (17 vs 6 questions, p = 0.035), so the choice of judge alone moves the score by about 2 points.
+
+### Results of 2026-12-04 (dataset session names)
 
 | LongMemEval-S, final configuration | Haiku 5.5, **all 500 questions** | Sonnet 5.5, 50-question sample |
 |---|---|---|
@@ -120,6 +184,8 @@ With the final configuration, the ledger showed **every** evidence message for 4
 |---|---|---|---|---|---|---|
 | **S**: ~48 sessions, ~490 messages per question | 86.6% | 94.3% | 97.9% | | | |
 | **M**: ~475 sessions, ~4,900 messages per question | 71.7% | 83.6% | 88.5% | 91.7% | 93.4% | 95.1% |
+
+Rerun with v0.9.7 on 2026-12-17: S 85.7% / 94.0% / 98.1% at 4k / 8k / 16k, M 83.4% / 88.3% / 93.2% at 8k / 16k / 32k, all within 0.9 points of the table ([S](bench/longmemeval/results/v0.9.7/retrieval-s.jsonl), [M](bench/longmemeval/results/v0.9.7/retrieval-m.jsonl), one line per question).
 
 The M set is about 1.5M tokens per question, more than the context window of the models used here, so there is no full-history baseline for it. Storing one M history takes about 3 seconds with no LLM call, and a search takes about 0.2 seconds.
 
@@ -303,27 +369,61 @@ The CLI adds `alc auto-recall` for the hook. Input formats are in [AGENTS.md](AG
 
 ---
 
-## Compared with Hindsight and plain RAG
+## Compared with other memory tools
+
+### At a glance
+
+What each project's own documentation says, read on 2026-12-17. Only the left column was tested here; the others summarize the linked pages.
+
+| | agent-longterm-context | [Mem0](https://github.com/mem0ai/mem0) (open source) | [Zep](https://www.getzep.com/) / [Graphiti](https://github.com/getzep/graphiti) | [Letta](https://github.com/letta-ai/letta) (MemGPT) | [LangMem](https://github.com/langchain-ai/langmem) | [Hindsight](https://github.com/vectorize-io/hindsight) | [Claude Code memory](https://code.claude.com/docs/en/memory) |
+|---|---|---|---|---|---|---|---|
+| LLM call when storing | **None** | Yes: fact extraction ([quickstart](https://docs.mem0.ai/open-source/python-quickstart): `gpt-5-mini` by default) | Yes: "You supply the graph database, LLM, and embedder" | Yes: the agent edits its memory blocks with tool calls | Yes: a background manager "extracts, consolidates, and updates" | Yes: "retain uses an LLM to extract key facts" | The model writes markdown files itself |
+| Embeddings | **None** (lexical: BM25 + rarity-weighted coverage) | Yes (`text-embedding-3-small` by default) | Yes | Archival memory is a vector store | Through the LangGraph store's index | Yes (semantic + BM25 + graph + temporal) | None |
+| What you run | **One SQLite file per bank**, Node 22 built-in, 0 npm dependencies | Python, Qdrant + SQLite by default, OpenAI key by default | Python 3.11+, a graph database (Neo4j, FalkorDB, Neptune or Relate) | A Letta server | Python, a LangGraph store (in-memory or Postgres) | PostgreSQL + pgvector, or an embedded Postgres in Docker | Built in |
+| Raw history kept | **Every message, append-only** | Extracted facts and a change history | Not checked | Past messages (recall memory) | Extracted memories | Extracted facts and observations | Only what the model wrote down |
+| Recall before the model answers | **`UserPromptSubmit` hook, 0 LLM calls** | API call | API call, or its reference MCP server | The agent searches with tools | The agent searches with tools | Hook or API | `CLAUDE.md` and the first 200 lines / 25 KB of `MEMORY.md` load at start; no search |
+| Confirmed vs inferred | **Required on every state item; `confirmed` checked against the user's own words** | Not described | Not described | Not described | Not described | Not described | Not described |
+| License | MIT | Apache-2.0 | Apache-2.0 | Apache-2.0 | MIT | MIT | Anthropic's terms (part of Claude Code) |
+
+"Not described" means the pages linked above do not mention it, not that the feature is absent.
+
+### Published numbers from other projects (not comparable)
+
+Each project measures with its own answer model, judge and setup, so these numbers cannot be ranked against each other or against this repository's. They are listed with their sources so you can read the conditions.
+
+| Project | Reported | Conditions, as published |
+|---|---|---|
+| Mem0 | LongMemEval 94.4% (472/500), LoCoMo 92.5% | Mem0 platform, top-200 retrieval ([memory-benchmarks](https://github.com/mem0ai/memory-benchmarks), [research page](https://mem0.ai/research-3)); the platform tables do not name the answer or judge model. Self-hosted open source with GPT-5 as extractor, answerer and judge: 91.0% |
+| Zep | LongMemEval-S by question type, e.g. temporal reasoning 62.4% vs 45.1% for the full history | GPT-4o answering, unnamed LLM judge, 2025 ([blog](https://www.getzep.com/blog/state-of-the-art-agent-memory/), [paper](https://arxiv.org/abs/2501.13956)) |
+| Hindsight | LongMemEval-S 94.6% | Gemini 3.1 Pro answering, Agent Memory Benchmark ([AMB](https://github.com/vectorize-io/agent-memory-benchmark)) |
+| Letta | No LongMemEval number found. Its LoCoMo filesystem post could not be read here (HTTP 403) | |
+| LangMem, Claude Code memory | No benchmark numbers published | |
+| **This repository** | LongMemEval-S 90.6–91.4% (three runs) | Haiku 5.5 answering, Sonnet 5.5 judging with the official prompts, 16k ledger attached in full (see [above](#highlights-v097-measured-2026-12-17)) |
+
+Only Hindsight could be compared under the same conditions here, because AMB publishes the exact context Hindsight retrieved for every question. Mem0, Zep, Letta and LangMem need an LLM (and for Mem0 and Zep an OpenAI key by default) to store the 500 haystacks, so they were not run.
 
 ### Measured: same reader, different memory
 
-Published accuracies cannot be compared when the answer models differ. Hindsight's 94.6% on LongMemEval-S in the [Agent Memory Benchmark](https://github.com/vectorize-io/agent-memory-benchmark) (AMB) was answered by Gemini 3.1 Pro. So here only the memory changes. AMB publishes, for every question, the exact context each system retrieved. That context, and this repository's 16k ledger, went into AMB's own LongMemEval answer prompt (copied verbatim), were answered by Claude Haiku 5.5, and were scored by the official LongMemEval judge prompts with Sonnet 5.5. All 500 LongMemEval-S questions, 2026-12-07.
+Published accuracies cannot be compared when the answer models differ. So here only the memory changes. AMB publishes, for every question, the exact context each system retrieved. That context, and this repository's 16k ledger, went into AMB's own LongMemEval answer prompt (copied verbatim), were answered by Claude Haiku 5.5, and were scored by the official LongMemEval judge prompts with Sonnet 5.5. All 500 LongMemEval-S questions, two runs per memory on 2026-12-17 with v0.9.7 (one run for hybrid-search).
 
 | | agent-longterm-context | Hindsight | hybrid-search (AMB baseline) |
 |---|---|---|---|
-| **Accuracy** | **89.2%** (446/500) | **90.6%** (453/500) | **74.6%** (373/500) |
-| 95% confidence interval | 86.2–91.6 | 87.7–92.9 | 70.6–78.2 |
-| Context per question (mean, chars / 4) | **12.7k tokens** | 46.4k tokens | 26.0k tokens |
+| **Accuracy, run 1 / run 2** | **89.2% / 90.8%** | **89.6% / 91.0%** | **73.0%** |
+| 95% confidence interval, run 1 | 86.2–91.6 | 86.6–92.0 | 68.9–76.7 |
+| Context per question (median, chars / 4) | **14.8k tokens** | 46.4k tokens | 26.0k tokens |
 | Work done to store | SQLite inserts, no LLM, no embedding | LLM extraction | Dense + sparse embeddings |
-| Time to store all 500 haystacks | **1.1 min** (measured here, one laptop) | 8.4 h (published AMB run) | 16.1 h (published AMB run) |
-| Retrieval per question (median) | 22 ms (in process) | 675 ms (published, over HTTP) | 1,218 ms (published) |
+| Time to store all 500 haystacks | **1.1 min** (2026-12-07 run, one laptop) | 8.4 h (published AMB run) | 16.1 h (published AMB run) |
+| Retrieval per question (median) | 22 ms (2026-12-07 run, in process) | 675 ms (published, over HTTP) | 1,218 ms (published) |
 
-- **Against Hindsight the gap is not statistically significant.** On the same 500 questions Hindsight alone was right on 24 and this memory alone on 17 (exact McNemar p = 0.35). The reader got 3.6 times less text from this memory.
-- **Against the embedding baseline the gap is large and significant:** 99 questions only this memory got right, 26 only hybrid-search did (p = 3.2 × 10⁻¹¹), mostly temporal reasoning (92.9% vs 44.9%) and knowledge updates (100% vs 70.8%).
-- **Where Hindsight is ahead:** single-session preference (56.7% vs 36.7%, 30 questions) and multi-session (86.0% vs 82.6%). Hindsight's extracted facts summarize what the user likes; the ledger shows raw messages, found by their words.
-- **What changed since the first run.** The first run of this comparison, with the 0.2.0 ledger, scored 88.2% (31 vs 19 against Hindsight, p = 0.12). The ledger now shows the top-ranked assistant reply, and assistant replies only a little longer than an excerpt, in full. Single-session assistant went from 92.9% to 98.2%; overall the two runs are within noise (15 vs 10, p = 0.42).
+Files: [alc r1](bench/longmemeval/results/v0.9.7/swap-s500-alc-r1-haiku-5-5.jsonl) · [alc r2](bench/longmemeval/results/v0.9.7/swap-s500-alc-r2-haiku-5-5.jsonl) · [Hindsight r1](bench/longmemeval/results/v0.9.7/swap-s500-hindsight-r1-haiku-5-5.jsonl) · [Hindsight r2](bench/longmemeval/results/v0.9.7/swap-s500-hindsight-r2-haiku-5-5.jsonl) · [hybrid-search](bench/longmemeval/results/v0.9.7/swap-s500-hybrid-search-r1-haiku-5-5.jsonl)
 
-Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall response; here the reader gets the `context` string AMB stored, which carries the same facts in a different layout. All three used the question date AMB used (midnight UTC). Store and retrieval times are not from the same machine. The 22 ms is for LongMemEval haystacks (about 50 sessions of chat per question). On the author's real coding bank (2,663 messages, many of them long pasted outputs, 3,791 passages), the same `recall` call over the last 293 user prompts took 470 ms at the median, 1.6 s at the 95th percentile and 2.0 s at the 99th (in process, one laptop, two runs). The slow cases are long pasted prompts: the 95th-percentile prompt was 5,200 characters. With this repository's own answer rules instead of AMB's generic prompt, the same ledger scores 92.0–92.6% (see above). Every answer is in [bench/longmemeval/results/](bench/longmemeval/results/), and the method in [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory).
+- **Against Hindsight there is no measurable difference.** In the four pairings of the two runs each, the questions only one side got right were 19 vs 21, 15 vs 24, 23 vs 17 and 16 vs 17 (exact McNemar p = 0.88, 0.20, 0.43, 1.0). The same reader with the same memory changed its verdict on 24 questions between two runs, so run-to-run noise is about as large as the gap. The reader got about a third of the text from this memory.
+- **Against the embedding baseline the gap is large and significant:** 97 and 100 questions only this memory got right against 16 and 11 only hybrid-search did (p < 10⁻¹¹), mostly temporal reasoning (89.8–92.9% vs 44.1%) and knowledge updates (98.6–100% vs 70.8%).
+- **By type** the two memories trade places: this memory was ahead on knowledge updates (98.6–100% vs 95.8–97.2%) and abstention (93.3% vs 86.7%), Hindsight on single-session user (98.4–100% vs 95.3–96.9%) and temporal reasoning (92.1–94.5% vs 89.8–92.9%). Single-session preference was 47–53% for both.
+- **With GPT reading** (`gpt-6.2-sol` through the Codex CLI, same judge): this memory 88.0%, Hindsight 88.2%, 21 vs 22 questions right only on one side (p = 1.0) ([details](#same-measurements-with-gpt-codex-cli)).
+- **Earlier runs.** On 2026-12-07 the same comparison gave 89.2% for this memory (current code then) and 90.6% for Hindsight, with 0.2.0 at 88.2% ([files](bench/longmemeval/results/)).
+
+Caveats. In Hindsight's own run Gemini read the JSON of Hindsight's recall response; here the reader gets the `context` string AMB stored, which carries the same facts in a different layout. All three used the question date AMB used (midnight UTC). Store and retrieval times are not from the same machine. The 22 ms is for LongMemEval haystacks (about 50 sessions of chat per question); on one bank of 199,508 messages a `recall` took 83 ms at the median ([bench/perf](bench/perf/README.md)). On the author's real coding bank (2,663 messages, many of them long pasted outputs, 3,791 passages), the same `recall` call over the last 293 user prompts took 470 ms at the median, 1.6 s at the 95th percentile and 2.0 s at the 99th (in process, one laptop, two runs, before v0.9.7). With this repository's own answer rules instead of AMB's generic prompt, the same ledger scores 90.6–91.4% (see above). The method is in [bench/longmemeval/README.md](bench/longmemeval/README.md#same-reader-different-memory).
 
 ### Design
 

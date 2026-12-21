@@ -93,9 +93,9 @@ test('foldTemplate: 3건 이상 반복된 긴 줄을 접고, 빈 줄로 나뉜 �
 test('foldTemplate: 접고 나면 남는 글이 없거나 짧은 명령 줄이면 접지 않는다', (t) => {
   const s = memStore(t);
   for (let i = 1; i <= 4; i++) s.log({ role: 'user', session: `s${i}`, text: `배포 일정 논의 ${i}: 목요일 오후 점검 시간 확인` });
-  for (let i = 1; i <= 4; i++) s.log({ role: 'user', session: `t${i}`, text: `A20-${i} dev 반영해\n다른 것도 봐줘 ${i}` });
+  for (let i = 1; i <= 4; i++) s.log({ role: 'user', session: `t${i}`, text: `PROJ-${i} dev 반영해\n다른 것도 봐줘 ${i}` });
   assert.equal(s.foldTemplate('배포 일정 논의 9: 목요일 오후 점검 시간 확인').folded, 0, '발화 전체가 틀 모양이면 그대로');
-  assert.equal(s.foldTemplate('A20-9 dev 반영해\n결제도 봐줘').folded, 0, '5낱말 미만 줄은 접지 않는다');
+  assert.equal(s.foldTemplate('PROJ-9 dev 반영해\n결제도 봐줘').folded, 0, '5낱말 미만 줄은 접지 않는다');
 });
 
 test('context_recall: 틀 줄에만 걸린 사용자 발화는 빼고, 실린 발화의 틀 줄은 접는다', (t) => {

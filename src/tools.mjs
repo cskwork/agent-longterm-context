@@ -233,7 +233,7 @@ function compactStateHeader(st, n, room) {
   return candidates.find((h) => estimateTokens(h.join('\n')) <= room) ?? candidates[candidates.length - 1];
 }
 
-/** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts] */
+/** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus', compact?: boolean}} [opts] */
 /** 틀 줄을 접는 역할: 중계 머리말·세션 안내(사용자)와 압축 요약의 고정 문구(노트) */
 const FOLD_ROLES = new Set(['user', 'note']);
 
@@ -254,7 +254,8 @@ export function foldSessions(sessions, terms, store) {
     const texts = new Map();
     const turns = s.turns.map((e) => {
       if (!FOLD_ROLES.has(e.role)) return e;
-      const f = store.foldTemplate(e.text);
+      // 노트(압축 요약)는 문구만 조금 바뀐 규칙 사본도 접는다. 사용자 발화는 정확히 같은 틀 줄만.
+      const f = store.foldTemplate(e.text, { near: e.role === 'note' });
       if (f.folded === 0) return e;
       texts.set(e.id, f.text);
       return { ...e, text: f.text };
@@ -264,7 +265,7 @@ export function foldSessions(sessions, terms, store) {
       const full = texts.get(h.id);
       if (full === undefined) return [h];
       if (h.passageText === undefined) return hasTerm(full) ? [h] : [];
-      const part = store.foldTemplate(h.passageText).text;
+      const part = store.foldTemplate(h.passageText, { near: h.role === 'note' }).text;
       // 패시지 위치(start_pos·end_pos)는 접기 전 원문 기준이라 접힌 원문에서 다시 찾는다. 못 찾으면 패시지 없이 걸린 대목을 고르게 한다.
       const body = part.split('\n').filter((l) => !/^\[틀 \d+줄 접음\]$/.test(l)).join('\n');
       if (!hasTerm(body)) return [];
@@ -284,9 +285,10 @@ export function renderRecall(r, depth, limit, store, opts = {}) {
 
 /**
  * 회상 글과 진단값(#9). 진단값은 글에 넣지 않는다(모델이 보는 토큰은 그대로). 평가 하니스·런타임이 "한 번으로 충분했나"를 판단하는 데 쓴다.
- * @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts]
+ * compact: 원장 'focus' 의 에이전트 발췌를 좁힌다(글자 상한이 있는 훅 출력용, packFocus).
+ * @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus', compact?: boolean}} [opts]
  */
-export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) {
+export function recallView(r, depth, limit, store, { ledger = 'session', compact = false } = {}) {
   const view = (/** @type {string} */ text, /** @type {{shown: number, omitted: number}|null} */ packed) => ({
     text,
     diagnostics: {
@@ -363,7 +365,7 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   const marked = changed.size === 0 ? r.sessions : r.sessions.map((s) => ({ ...s, turns: s.turns.map((e) => (changed.has(e.id) ? { ...e, changed: changed.get(e.id) } : e)) }));
   const sessions = foldSessions(marked, r.searchTerms ?? r.terms, store);
   const packed = ledger === 'focus'
-    ? packFocus({ sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now() })
+    ? packFocus({ sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now(), compact })
     : packLedger({ sessions, terms: r.terms, noteTerms: r.searchTerms ?? r.terms, termWeights: r.termWeights, budget: room, now: store.now(), mode: ledger });
   return view([prefix, ...packed.lines, ...(skipNote ? [skipNote] : [])].join('\n'), packed);
 }

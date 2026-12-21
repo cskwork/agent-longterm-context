@@ -1,0 +1,67 @@
+{
+  "seed": 1,
+  "sessions": 40,
+  "templateKeys": 41,
+  "ruleShareOfNoteChars": 0.10479166368053665,
+  "fold": {
+    "user": {
+      "events": 160,
+      "eventsFolded": 0,
+      "lines": 160,
+      "folded": 0,
+      "rate": 0
+    },
+    "note": {
+      "events": 40,
+      "eventsFolded": 40,
+      "lines": 2480,
+      "folded": 281,
+      "rate": 0.11330645161290323
+    }
+  },
+  "noteLabels": {
+    "rule": {
+      "lines": 320,
+      "folded": 281
+    },
+    "content": {
+      "lines": 2040,
+      "folded": 0
+    }
+  },
+  "ledgers": {
+    "session@4000": {
+      "n": 120,
+      "chars": 774000,
+      "lines": 9448,
+      "ruleChars": 10131,
+      "ruleNotes": 219,
+      "noteLines": 424,
+      "sessions": 1804,
+      "target": 120,
+      "folded": 1490
+    },
+    "session@2000": {
+      "n": 120,
+      "chars": 379188,
+      "lines": 4207,
+      "ruleChars": 4982,
+      "ruleNotes": 108,
+      "noteLines": 182,
+      "sessions": 784,
+      "target": 113,
+      "folded": 737
+    },
+    "focus@2300": {
+      "n": 120,
+      "chars": 428194,
+      "lines": 5349,
+      "ruleChars": 11699,
+      "ruleNotes": 303,
+      "noteLines": 348,
+      "sessions": 840,
+      "target": 120,
+      "folded": 0
+    }
+  }
+}
