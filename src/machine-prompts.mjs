@@ -7,11 +7,17 @@
  * @typedef {{kind: 'worker'|'automation'|null, test: (t: string) => boolean}} MachinePrompt
  * @type {MachinePrompt[]}
  */
+/** 하위 에이전트 보고·다른 세션 메시지(앞 문장은 있어도 없어도 된다). 태그 이름 뒤는 공백·> 만(<agent-message-x> 는 아님) */
+const AGENT_MESSAGE = /^(?:Another Claude session sent a message(?: while you were working)?:\s*)?<(?:agent-message|cross-session-message)(?=[\s>/])/;
+
 const MACHINE_PROMPTS = [
-  { kind: null, test: (t) => t.startsWith('<task-notification>') },
+  { kind: null, test: (t) => /^<task-notification(?=[\s>/])/.test(t) },
   // Claude Code 가 하위 에이전트 보고·다른 세션 메시지를 사용자 줄로 넣는 글. 사람이 친 글이 아니다.
   // 실측(2026-12-12~18, 대화 기록 307개): 25개 세션에 372번, 평균 4,012자. 보고마다 자동 회상이 돌았다.
-  { kind: null, test: (t) => /^Another Claude session sent a message:\s*<(?:agent-message|cross-session-message)\b/.test(t) },
+  // 대화 기록에는 "Another Claude session sent a message:" 한 줄이 앞에 붙지만, UserPromptSubmit 훅의 prompt 는
+  // `<agent-message from="…">` 로 바로 시작한다(0.10.7). 작업 중에 온 메시지는 "… sent a message while you were working:" 이다.
+  // 글 맨 앞에서만 본다: 사람이 글 중간에 태그를 인용한 프롬프트는 회상한다.
+  { kind: null, test: (t) => AGENT_MESSAGE.test(t) },
   { kind: 'automation', test: (t) => t.startsWith("Name this chat from the user's first request") },
   // Orca 가 만드는 글 그대로(첫 줄과 둘째 줄). 사람이 "Generate a short git branch name …" 으로 묻는 글은 사용자 발화로 남긴다.
   { kind: 'automation', test: (t) => /^Generate a short git branch name that summarizes the (?:coding task|code changes) described below\.\r?\nOutput ONLY the branch name on a single line, nothing else\./.test(t) },

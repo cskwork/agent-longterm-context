@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.7 · 2026-12-21
+
+Subagent reports no longer trigger auto-recall on the live hook. The 0.10.4 rule matched only the transcript form of the report.
+
+- **Problem.** 0.10.4 skipped Claude Code subagent reports and cross-session messages only when they began with `Another Claude session sent a message:`. That sentence appears in the transcript, but the `prompt` of the UserPromptSubmit hook payload starts directly with `<agent-message from="…">`. So every report still got a recall block (about 1–2k characters each in the maintainer's sessions). A real hand-back without its first line printed a full `# 회상` block on 0.10.6 and prints nothing now.
+- **Fix.** A prompt is a machine prompt when, after trimming, it starts with `<agent-message` or `<cross-session-message`, optionally after `Another Claude session sent a message:` or `Another Claude session sent a message while you were working:`. `<task-notification` is matched the same way (a tag with attributes also counts). The rule is anchored at the start: a typed prompt that quotes the tag later still gets recall.
+- **Unchanged.** On the 53 replayed prompts, which include no machine prompts, output is byte-identical to 0.10.6 with the gate on.
+- **Checks.** 262 tests (2 new, 1 extended); the new tests fail on 0.10.6.
+
 ## 0.10.6 · 2026-12-21
 
 Gate hints are shown once per session. 0.10.5 listed the same weak titles again on every later prompt.
