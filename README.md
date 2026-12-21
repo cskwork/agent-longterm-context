@@ -10,7 +10,7 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
-Listed on [Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context): see the tool list and quality score there, and try the server online with the MCP Inspector.
+Listed on [Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context): see the tool list and quality score there, and try the server online with the MCP Inspector. To run it in Docker: `docker build -t alc . && docker run -i --rm -v alc-data:/data alc` (stdio, bank `default`, data in the `alc-data` volume).
 
 ## What it feels like
 
