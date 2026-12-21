@@ -25,6 +25,7 @@ import { normalizeProjectKey, ticketFromPrompt } from './project.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
 import { chunkText, passageHash, passageLiterals, withoutPassageLiterals } from './passages.mjs';
+import { expandKoreanTerms, synonymQuery } from './lexicon.mjs';
 import { sanitizeText } from './sanitize.mjs';
 import { estimateTokens } from './tokens.mjs';
 import { buildNearIndex } from './near-dup.mjs';
@@ -1715,7 +1716,7 @@ export class Store {
    *   예산에 다 못 싣는 경우 오래된 세션 대신 최근 세션이 실린다(바뀐 규칙의 새 버전이 빠지는 것을 줄인다).
    * @param {{query: string, queries?: string[], skipSessions?: string[], since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}, passages?: boolean}} o
    */
-  recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false, project: rawProject = null, projectScope = 'prefer', aliases = true, customAliases }) {
+  recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false, project: rawProject = null, projectScope = 'prefer', aliases = true, customAliases, lexicon, koreanForms = true }) {
     if (passages && !this.passagesReady()) {
       const p = this.upgradePending;
       throw new AlcError('CONFIG', `뱅크 ${this.bank} 의 색인 갱신이 끝나지 않음(원문 ${p?.done}/${p?.total}건). 훅 밖에서 alc state --bank ${this.bank} 를 한 번 실행하면 끝난다`);
@@ -1734,6 +1735,9 @@ export class Store {
       throw new AlcError('INVALID_INPUT', `skipSessions 는 세션 이름 ${MAX_SKIP_SESSIONS}개 이하여야 함`);
     }
     const aliasExtra = aliases !== false ? expandAliasQuery(query, customAliases) : '';
+    // 영어 동의어 표로 만든 보조 질의(별칭과 같은 가중치의 검색 한 번 더). 측정용으로만 쓴다: 표(lexicon)를 넘길 때만.
+    // 기본 경로에는 넣지 않았다(bench/longmemeval/paraphrase-fixes.md: 원래 질문의 근거 완전 비율이 떨어졌다)
+    const synonymExtra = lexicon ? synonymQuery(query, lexicon) : '';
     const aliasTerms = aliasExtra ? passageTerms(aliasExtra) : [];
     // 항목·probe 검색과 원장 강조에는 묶음의 낱말도 쓴다(query 의 낱말이 앞)
     const terms = interleave([own.length ? own : pOwn, ...queries.map((q) => rankTerms(q))], MAX_SEARCH_TERMS);
@@ -1828,7 +1832,7 @@ export class Store {
     const multiProject = Boolean(project && distinctProjects.size > 1);
     const find = (/** @type {string} */ q, { projectOnly = false } = {}) => {
       const r = passages
-        ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip, project: projectOnly ? project : null, projectOnly })
+        ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip, project: projectOnly ? project : null, projectOnly, koreanForms })
         : this.search({ query: q, since, until, limit: SESSION_POOL, excludeRoles, skipSessions: skip, project: projectOnly ? project : null, projectOnly });
       for (const x of r.skipped) skippedSeen.add(x);
       return r;
@@ -1842,6 +1846,7 @@ export class Store {
     if (local) extraPasses.push({ r: local, w: 1 });
     for (const qx of queries) extraPasses.push({ r: find(qx, { projectOnly: Boolean(project && projectScope === 'only') }), w: 1 });
     if (aliasExtra) extraPasses.push({ r: find(aliasExtra, { projectOnly: Boolean(project && projectScope === 'only') }), w: 1 });
+    if (synonymExtra) extraPasses.push({ r: find(synonymExtra, { projectOnly: Boolean(project && projectScope === 'only') }), w: 1 });
     if (extraPasses.length) {
       // 원 질의는 가중치 2(목록 두 번), 보조 묶음·별칭은 가중치 1로 RRF 합산해 원 질의 일치가 항상 우선한다
       const all = [res, ...extraPasses.map((x) => x.r)];
@@ -1969,11 +1974,17 @@ export class Store {
    * 두 bm25 목록과 희소성(실제 df 로 계산한 IDF) 가중 커버리지 목록을 RRF 로 합친다. 결과는 패시지 단위(같은 원문의 여러 조각이 따로 걸릴 수 있음).
    * @param {{query: string, since?: string, until?: string, limit?: number}} o
    */
-  searchPassages({ query, since, until, limit = 20, skipSessions = new Set(), project = null, projectOnly = false }) {
+  searchPassages({ query, since, until, limit = 20, skipSessions = new Set(), project = null, projectOnly = false, koreanForms = true }) {
     const rawTerms = passageTerms(query);
     const literals = passageLiterals(query).slice(0, MAX_SEARCH_TERMS);
     const rest = literals.length ? withoutPassageLiterals(query).trim() : query;
-    const lexical = literals.length ? (rest ? passageTerms(rest) : []) : rawTerms;
+    const words0 = literals.length ? (rest ? passageTerms(rest) : []) : rawTerms;
+    // 한국어 서술어 어미 정규화("배포하기" → "배포", "고치기" → "고치"·"고쳐"·"고쳤"). 끝 받침 ㄴ/ㄹ 규칙은 그 낱말이 뱅크에 없을 때만
+    const unseen = (/** @type {string} */ w) => {
+      const ph = koPhrase(w);
+      return !ph || !this.db.prepare('SELECT 1 FROM pass_ko WHERE pass_ko MATCH ? LIMIT 1').get(ph);
+    };
+    const lexical = koreanForms && words0.some(hasHangul) ? expandKoreanTerms(words0, unseen) : words0;
     const terms = [...literals, ...lexical].slice(0, MAX_SEARCH_TERMS);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new AlcError('INVALID_INPUT', `limit 은 1~500 정수여야 함: ${limit}`);
     const s = since === undefined ? null : isoTime('since', since);
