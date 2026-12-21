@@ -78,8 +78,22 @@ test('context_read: 알아볼 수 없는 id 와 개수 초과는 여전히 거�
 
 test('도구 설명과 스키마에 올바른 입력 예시가 있다', () => {
   const tools = Object.fromEntries(toolList().map((x) => [x.name, x]));
-  assert.match(tools.context_recall.inputSchema.properties.queries.description, /올바른 예: \["강아지 반려견"/);
-  assert.match(tools.context_read.description, /먼저 context_recall 로 찾고/);
+  assert.match(tools.context_recall.inputSchema.properties.queries.description, /Correct example: \["dog puppy pet"/);
+  assert.match(tools.context_read.description, /Search with context_recall first/);
   assert.match(tools.context_read.description, /\{"ids": \[123, 130\]\}/);
   assert.equal(tools.context_read.inputSchema.properties.id.type, 'integer');
+});
+
+test('도구 정의는 영어이고 모든 입력 속성에 설명이 있다', () => {
+  for (const t of toolList()) {
+    assert.doesNotMatch(t.title, /[가-힣]/, `${t.name} title`);
+    // 한국어 예시(조사 검색, 원장 머리줄의 "세션")만 허용한다
+    const desc = t.description.replace(/토큰은|토큰을/g, '');
+    assert.doesNotMatch(desc, /[가-힣]/, `${t.name} description`);
+    for (const [k, p] of Object.entries(t.inputSchema.properties)) {
+      if (k === 'ops') continue;
+      assert.ok(typeof p.description === 'string' && p.description.length > 0, `${t.name}.${k} description`);
+      assert.doesNotMatch(p.description.replace(/"세션"/g, ''), /[가-힣]/, `${t.name}.${k} description`);
+    }
+  }
 });

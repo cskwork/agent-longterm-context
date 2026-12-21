@@ -179,11 +179,11 @@ test('낱말 묶음 안내와 도구 호출 계측: 켜져 있을 때 묶음 수
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ telemetry: true }));
   const srv = startServer(t, home);
   const init = await srv.request('initialize', INIT);
-  assert.match(init.result.instructions, /queries 에 다른 낱말 묶음 2~3개를 항상 함께/);
+  assert.match(init.result.instructions, /always also pass 2-3 different keyword sets in queries/);
   srv.notify('notifications/initialized');
   const recallTool = (await srv.request('tools/list', {})).result.tools.find((x) => x.name === 'context_recall');
-  assert.match(recallTool.description, /매 호출에 queries 로/);
-  assert.match(recallTool.inputSchema.properties.queries.description, /매 호출에 2~3개를 함께/);
+  assert.match(recallTool.description, /on every call also pass 2-3 keyword sets in queries/);
+  assert.match(recallTool.inputSchema.properties.queries.description, /Pass 2-3 sets on every call \(from the first call\)/);
 
   await srv.request('tools/call', { name: 'context_log', arguments: { events: [{ role: 'user', text: '강아지 보리를 동물병원에 데려갔다' }] } });
   const ok = await srv.request('tools/call', { name: 'context_recall', arguments: { query: '반려견 진료', queries: ['강아지 보리', '동물병원 수의사'], skip_sessions: ['s9'] } });
