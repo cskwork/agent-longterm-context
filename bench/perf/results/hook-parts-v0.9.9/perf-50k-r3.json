@@ -1,0 +1,56 @@
+{
+  "node": "v24.24.0",
+  "platform": "win32 x64",
+  "cpu": "Intel(R) Core(TM) Ultra 5 125H",
+  "events": 50000,
+  "parts": 4,
+  "baseline": {
+    "code": "base44",
+    "noop": {
+      "p50": 322,
+      "p95": 1820
+    },
+    "singleFirst": {
+      "p50": 1546,
+      "p95": 4422
+    },
+    "singleLater": {
+      "p50": 660,
+      "p95": 3229
+    }
+  },
+  "latency": {
+    "prompts": 100,
+    "laterPart1P50": 907,
+    "laterPart1P95": 3793,
+    "firstSlowestP50": 2128,
+    "firstSlowestP95": 4968,
+    "laterParts2toNP50": 513,
+    "laterParts2toNP95": 2099,
+    "meanPagesWithOutput": 3.96
+  },
+  "noWriter": {
+    "trials": 200,
+    "paged": 199,
+    "identicalToSequential": 200,
+    "boundaryErrors": 0
+  },
+  "withWriter": {
+    "trials": 200,
+    "paged": 199,
+    "boundaryErrors": 0,
+    "fpMismatch": 0,
+    "duplicateLines": 0,
+    "singleHookMs": {
+      "p50": 1407,
+      "p95": 2271,
+      "max": 2633
+    },
+    "partsSlowestMs": {
+      "p50": 2462,
+      "p95": 6365,
+      "max": 10591
+    },
+    "walMaxMB": 16
+  }
+}

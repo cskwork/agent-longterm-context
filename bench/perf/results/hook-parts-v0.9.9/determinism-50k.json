@@ -1,0 +1,11 @@
+{
+  "events": 50000,
+  "parts": 4,
+  "trials": 200,
+  "recompute_per_part_no_writer": { "identicalToSequential": 1, "boundaryErrors": 2, "note": "first harness: reference run after the trial, so it saw part 1's --log line; boundary errors counted with the final definition" },
+  "handoff_no_writer": { "paged": 199, "identicalToSequential": 200, "boundaryErrors": 0 },
+  "writer_every_10ms": {
+    "completed_trials": 0,
+    "note": "not measurable: one call of the existing single hook took 296,513 ms under the writer; the four parts did not finish in 873,986 ms (killed). The WAL grew to 8,977 MB in 1,170 s (72,085 writes of 300 chars)."
+  }
+}

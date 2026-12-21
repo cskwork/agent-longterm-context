@@ -1,0 +1,18 @@
+{
+  "node": "v24.24.0",
+  "platform": "win32 x64",
+  "cpu": "Intel(R) Core(TM) Ultra 5 125H",
+  "prompts": 100,
+  "noop": {
+    "p50": 1055,
+    "p95": 2645
+  },
+  "singleFirst": {
+    "p50": 3548,
+    "p95": 6437
+  },
+  "singleLater": {
+    "p50": 2054,
+    "p95": 4917
+  }
+}

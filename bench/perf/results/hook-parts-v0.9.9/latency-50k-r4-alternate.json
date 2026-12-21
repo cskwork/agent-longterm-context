@@ -1,0 +1,33 @@
+{
+  "node": "v24.24.0",
+  "platform": "win32 x64",
+  "cpu": "Intel(R) Core(TM) Ultra 5 125H",
+  "events": 50000,
+  "parts": 4,
+  "baseline": {
+    "code": "base44",
+    "alternate": true,
+    "noop": {
+      "p50": 274,
+      "p95": 1326
+    },
+    "singleFirst": {
+      "p50": 1186,
+      "p95": 3448
+    },
+    "singleLater": {
+      "p50": 591,
+      "p95": 2385
+    }
+  },
+  "latency": {
+    "prompts": 100,
+    "laterPart1P50": 631,
+    "laterPart1P95": 2801,
+    "firstSlowestP50": 1501,
+    "firstSlowestP95": 3598,
+    "laterParts2toNP50": 401,
+    "laterParts2toNP95": 1651,
+    "meanPagesWithOutput": 3.96
+  }
+}

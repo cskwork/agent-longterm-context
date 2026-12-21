@@ -1,0 +1,15 @@
+{
+  "node": "v24.24.0",
+  "platform": "win32 x64",
+  "cpu": "Intel(R) Core(TM) Ultra 5 125H",
+  "events": 50000,
+  "parts": 4,
+  "latency": {
+    "prompts": 100,
+    "firstSlowestP50": 2453,
+    "firstSlowestP95": 6623,
+    "laterParts2toNP50": 821,
+    "laterParts2toNP95": 3403,
+    "meanPagesWithOutput": 3.96
+  }
+}

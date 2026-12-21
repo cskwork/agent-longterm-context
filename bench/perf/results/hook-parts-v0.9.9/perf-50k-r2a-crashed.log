@@ -1,0 +1,27 @@
+baseline {
+  code: '.tmp/base44',
+  noop: { p50: 451, p95: 729 },
+  singleFirst: { p50: 2400, p95: 3454 },
+  singleLater: { p50: 917, p95: 1918 }
+}
+latency {
+  prompts: 100,
+  laterPart1P50: 1200,
+  laterPart1P95: 2403,
+  firstSlowestP50: 3190,
+  firstSlowestP95: 4550,
+  laterParts2toNP50: 678,
+  laterParts2toNP95: 1097,
+  meanPagesWithOutput: 3.96
+}
+<repo>/bench/perf/parts.mjs:107
+    child.on('close', (code) => (code === 0 ? resolve({ out, ms: performance.now() - t0 }) : reject(new Error(`${args.slice(1, 6).join(' ')}: ${err.slice(0, 300)}`))));
+                                                                                                    ^
+
+Error: auto-recall --bank perf --part 1/4: 오류 [INTERNAL] Error: ENOENT: no such file or directory, rename '<repo>\.tmp\perf50k\pages\perf\d15347177d99cd9e3d42d60e743d3c7e96a6e57f\p3.json.tmp' -> '<repo>...
+    at ChildProcess.<anonymous> (<repo>/bench/perf/parts.mjs:107:101)
+    at ChildProcess.emit (node:events:514:28)
+    at maybeClose (node:internal/child_process:1172:16)
+    at ChildProcess._handle.onexit (node:internal/child_process:335:5)
+
+Node.js v24.24.0
