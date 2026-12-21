@@ -22,7 +22,8 @@ const MAX_READ_IDS = 20;
 // ───────────────────────── 실행 맥락 ─────────────────────────
 
 /**
- * @param {{home?: string, defaultBank?: string, now?: () => string, cwd?: string}} [o]
+ * @param {{home?: string, defaultBank?: string, now?: () => string, cwd?: string, upgradeMs?: number}} [o]
+ *   upgradeMs: 뱅크를 열 때 스키마 갱신에 쓸 시간 상한(훅용). 없으면 끝까지 한다.
  */
 export function createContext(o = {}) {
   const home = o.home ?? resolveHome();
@@ -44,7 +45,7 @@ export function createContext(o = {}) {
       const name = bank ?? defaultBank;
       let s = stores.get(name);
       if (!s) {
-        s = Store.open({ home, bank: name, now: o.now });
+        s = Store.open({ home, bank: name, now: o.now, upgradeMs: o.upgradeMs });
         stores.set(name, s);
       }
       return s;

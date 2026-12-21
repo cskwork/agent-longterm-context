@@ -194,6 +194,14 @@ node bench/longmemeval/evidence-loss.mjs --data longmemeval_s_cleaned.json --out
 node bench/longmemeval/evidence-loss.mjs --summary evidence.jsonl --results hook=runs/s500-hook8k/results.jsonl
 ```
 
+## v0.9.9 preference questions and a third hook run (2026-12-18)
+
+Why single-session preference stays the weakest type, and a pre-registered answer-rule change that was not adopted: [advice-rule-preregistration.md](advice-rule-preregistration.md). [preference-loss.mjs](preference-loss.mjs) traces the evidence turns of the 30 preference questions through the hook output (no LLM).
+
+- With the 16k ledger, all 29 wrong preference answers (three v0.9.7 runs) had their evidence printed. On the hook path, 12 of the 23 wrong answers (two v0.9.9 runs) did not: the evidence session ranked 1st to 21st among 33–41 candidates for general questions ("Any tips?"), and the 9,500-character cap printed 3–4 sessions.
+- `--advice-rule` (always give concrete suggestions even when the named trip or event is not in memory; build them on related preferences): preference 61.7% → 66.7% over two runs (p = 0.63), all 500 questions 84.0 / 85.2% → 81.8 / 80.6%. Not adopted.
+- **A third run of the unchanged hook command, one day later, scored 80.6%** (r3, [file](results/v0.9.9/s500-hook8k-guide-r3-haiku-5-5.jsonl)), with the same hook output as r1 and r2 (15 wrong→right and 32 right→wrong against r1, p = 0.019). Run-to-run and day-to-day variation of the answer and judge models reaches 3–5 points on this path; compare runs made on the same day.
+
 ## Published runs
 
 All runs: judge `claude-sonnet-5-5`, one run per question, 2026-12-04. Samples smaller than 500 are the seed-1 stratified sample.

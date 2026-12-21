@@ -144,8 +144,13 @@ const WORDS_DDL = "CREATE VIRTUAL TABLE events_words USING fts5(text, tokenize =
 
 // 패시지 색인(스키마 3): 도구가 아닌 원문을 약 1,100자 조각으로 나눠, 같은 내용은 최신 1건만 둔다(src/passages.mjs).
 // pass_words = 낱말 색인(bm25), pass_ko = 한글 2자 묶음 색인(bm25 와 실제 df). 원문(events)은 그대로 두고 색인만 더한다.
-const PASSAGES_DDL = `
-CREATE TABLE passages (
+/** 패시지 색인 표 이름. 스키마 갱신 중에는 같은 모양의 표를 _next 이름으로 만들어 채운 뒤 마지막에 이름을 바꾼다. */
+const PASSAGE_TABLES = { passages: 'passages', words: 'pass_words', ko: 'pass_ko', occ: 'passage_occurrences', lit: 'passage_literals' };
+const NEXT_TABLES = Object.fromEntries(Object.entries(PASSAGE_TABLES).map(([k, v]) => [k, `${v}_next`]));
+
+/** 패시지 표(passages·pass_words·pass_ko). 보조 색인은 withIndexes 일 때만(갱신 중에는 마지막에 만든다) @param {typeof PASSAGE_TABLES} t */
+const passagesDdl = (t, withIndexes = true) => `
+CREATE TABLE ${t.passages} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   event_id INTEGER NOT NULL REFERENCES events(id),
   ts TEXT NOT NULL,
@@ -157,28 +162,41 @@ CREATE TABLE passages (
   dup_count INTEGER NOT NULL DEFAULT 1,
   text TEXT NOT NULL
 );
-CREATE INDEX passages_event ON passages(event_id);
-CREATE VIRTUAL TABLE pass_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
-CREATE VIRTUAL TABLE pass_ko USING fts5(text, tokenize = 'unicode61');
+${withIndexes ? PASSAGE_INDEX_DDL : ''}
+CREATE VIRTUAL TABLE ${t.words} USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE ${t.ko} USING fts5(text, tokenize = 'unicode61');
 `;
+const PASSAGE_INDEX_DDL = 'CREATE INDEX passages_event ON passages(event_id);';
+const OCCURRENCE_INDEX_DDL = 'CREATE INDEX occurrence_passage ON passage_occurrences(passage_id, event_id);';
 
 // 본문 색인은 중복 조각마다 한 번만 두고 출처·구간과 정규화 전 식별자를 따로 찾는다.
-const OCCURRENCES_DDL = `
-CREATE TABLE passage_occurrences (
+/** @param {typeof PASSAGE_TABLES} t */
+const occurrencesDdl = (t, withIndexes = true) => `
+CREATE TABLE ${t.occ} (
   id INTEGER PRIMARY KEY,
-  passage_id INTEGER NOT NULL REFERENCES passages(id),
+  passage_id INTEGER NOT NULL REFERENCES ${t.passages}(id),
   event_id INTEGER NOT NULL REFERENCES events(id),
   start_pos INTEGER NOT NULL,
   end_pos INTEGER NOT NULL,
   UNIQUE(event_id, start_pos)
 );
-CREATE INDEX occurrence_passage ON passage_occurrences(passage_id, event_id);
-CREATE TABLE passage_literals (
+${withIndexes ? OCCURRENCE_INDEX_DDL : ''}
+CREATE TABLE ${t.lit} (
   literal TEXT NOT NULL,
-  occurrence_id INTEGER NOT NULL REFERENCES passage_occurrences(id),
+  occurrence_id INTEGER NOT NULL REFERENCES ${t.occ}(id),
   PRIMARY KEY(literal, occurrence_id)
 ) WITHOUT ROWID;
 `;
+const PASSAGES_DDL = passagesDdl(PASSAGE_TABLES);
+const OCCURRENCES_DDL = occurrencesDdl(PASSAGE_TABLES);
+
+// 스키마 4 갱신(패시지 색인 재생성)의 진행 표. 이 표가 있으면 갱신 중이다: _next 표에 cursor 까지의 원문이 들어 있다.
+// 갱신은 UPGRADE_CHUNK 건씩 따로 커밋하므로 중간에 프로세스가 끊겨도 마지막 커밋부터 이어 간다. 끝나는 트랜잭션에서
+// 옛 표를 지우고 _next 표 이름을 바꾸고 user_version 을 올린다. 그 전까지 user_version 은 옛 값이라, 이전 버전(0.9.4 이하)은
+// 옛 색인을 그대로 쓰고, 0.9.5~0.9.8 은 자기 방식대로 처음부터 다시 만든다(_next 표는 남지만 쓰지 않는다).
+const UPGRADE_DDL = 'CREATE TABLE schema_upgrade (target INTEGER NOT NULL, cursor INTEGER NOT NULL)';
+/** 갱신 한 트랜잭션에 넣는 원문 수(약 0.1~0.3초) */
+const UPGRADE_CHUNK = 1000;
 
 // 세션 메타(대화 기록 가져오기가 채운다): 프로젝트·종류·마지막 활동 시각·작업 폴더·수정 파일·명령. 원문과 따로 두는 보조 표라 스키마 버전을 올리지 않는다
 // (이전 버전은 이 표를 모른 채 그대로 읽는다).
@@ -206,6 +224,8 @@ CREATE TABLE IF NOT EXISTS event_trust (
 CREATE VIRTUAL TABLE IF NOT EXISTS items_words USING fts5(subject, body, tokenize = 'porter unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE IF NOT EXISTS items_ko USING fts5(subject, body, tokenize = 'unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS session_artifacts_fts USING fts5(session UNINDEXED, files, commands, errors, tokenize = 'porter unicode61 remove_diacritics 2');
+`;
+const PASSAGE_AUX_DDL = `
 CREATE INDEX IF NOT EXISTS passages_ts ON passages(ts);
 CREATE INDEX IF NOT EXISTS passages_session ON passages(session);
 `;
@@ -380,10 +400,11 @@ export function isoTime(field, v) {
 
 export class Store {
   /**
-   * @param {{file: string, bank: string, now?: () => string}} o
+   * @param {{file: string, bank: string, now?: () => string, upgradeMs?: number}} o
    *   file 이 ':memory:' 면 메모리 DB. now 는 시각 공급 함수(테스트용).
+   *   upgradeMs: 스키마 갱신에 쓸 시간 상한(밀리초, 기본 끝까지). 훅처럼 제한 시간이 있는 경로가 준다. 다 못 끝내면 upgradePending 이 남는다.
    */
-  constructor({ file, bank, now }) {
+  constructor({ file, bank, now, upgradeMs = Infinity }) {
     this.bank = validateName('bank', bank);
     this.file = file;
     this.now = now ?? (() => new Date().toISOString());
@@ -391,7 +412,9 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL;');
-    this.#migrate();
+    /** 스키마 갱신이 끝나지 않았으면 진행 정도(이 프로세스는 패시지 색인을 쓰지 않는다) @type {{done: number, total: number}|null} */
+    this.upgradePending = null;
+    this.#migrate(upgradeMs);
     this.#initAux();
   }
 
@@ -399,6 +422,7 @@ export class Store {
   #initAux() {
     this.tx(() => {
       this.db.exec(SESSION_META_DDL);
+      if (this.upgradePending === null) this.db.exec(PASSAGE_AUX_DDL);
       const cols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_meta)').all()).map((r) => r.name));
       for (const col of ['cwd', 'files', 'commands', 'errors']) {
         if (!cols.has(col)) this.db.exec(`ALTER TABLE session_meta ADD COLUMN ${col} TEXT`);
@@ -431,46 +455,116 @@ export class Store {
     });
   }
 
-  /** @param {{home: string, bank: string, now?: () => string}} o */
-  static open({ home, bank, now }) {
-    return new Store({ file: bankFile(home, bank), bank, now });
+  /** @param {{home: string, bank: string, now?: () => string, upgradeMs?: number}} o */
+  static open({ home, bank, now, upgradeMs }) {
+    return new Store({ file: bankFile(home, bank), bank, now, upgradeMs });
+  }
+
+  /** 패시지 색인을 쓸 수 있는가. 이 프로세스가 갱신을 다 못 끝냈어도 다른 프로세스가 끝냈으면 true */
+  passagesReady() {
+    if (this.upgradePending === null) return true;
+    if (this.#version() !== SCHEMA_VERSION) return false;
+    this.upgradePending = null;
+    return true;
   }
 
   close() {
     this.db.close();
   }
 
-  #migrate() {
-    this.tx(() => {
-      const v = /** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version;
-      if (v === SCHEMA_VERSION) return;
-      if (v === 1 || v === 2 || v === 3) {
-        // 스키마 1 → 2: 낱말 색인을 만들고 기존 원문을 채운다
-        if (v === 1) {
-          this.db.exec(WORDS_DDL);
-          this.db.exec('INSERT INTO events_words (rowid, text) SELECT id, text FROM events');
-        }
-        if (v === 3) {
-          // 대표만 남은 옛 색인은 원문에서 재생성한다. 열 이름도 바뀌므로 이전 프로세스가
-          // 계속 쓰더라도 옛 쓰기 트랜잭션은 실패하고 출처 없는 새 패시지가 생기지 않는다.
-          this.db.exec('DROP TABLE pass_words; DROP TABLE pass_ko; DROP TABLE passages;');
-        }
-        this.db.exec(PASSAGES_DDL);
-        this.db.exec(OCCURRENCES_DDL);
-        const previous = this.db.prepare("SELECT id, ts, role, session, text FROM events WHERE role != 'tool' ORDER BY id");
-        for (const e of previous.iterate()) this.#indexPassages(e);
-      } else if (v === 0) {
+  /**
+   * 스키마를 이 버전에 맞춘다. 스키마 1~3 → 4 는 원문으로 패시지 색인을 다시 만드는 일이라 큰 뱅크에서 오래 걸린다(원문 18만 건에 10~20초).
+   * 그래서 UPGRADE_CHUNK 건씩 따로 커밋하고(끊겨도 이어 간다), upgradeMs 가 지나면 멈춘다. 멈추면 upgradePending 에 진행 정도가 남고,
+   * 이 프로세스는 패시지 색인을 쓰지 않는다(recall 의 passages 는 오류, 새 원문은 나중에 갱신이 색인한다).
+   * @param {number} upgradeMs
+   */
+  #migrate(upgradeMs) {
+    const start = performance.now();
+    const v0 = this.tx(() => {
+      const v = this.#version();
+      if (v === SCHEMA_VERSION) {
+        // 0.9.5~0.9.8 이 갱신 중인 뱅크를 처음부터 다시 만들어 끝냈으면 쓰지 않는 _next 표와 진행 표가 남는다
+        if (this.#hasTable('schema_upgrade')) this.#dropNextTables();
+        return v;
+      }
+      if (v === 0) {
         this.db.exec(DDL);
         this.db.exec(PASSAGES_DDL);
         this.db.exec(OCCURRENCES_DDL);
         this.db
           .prepare("INSERT INTO branches (name, base, status, reason, created_at) VALUES (?, NULL, 'open', '기본 분기', ?)")
           .run(MAIN, '0000-01-01T00:00:00.000Z');
-      } else {
-        throw new AlcError('CONFIG', `뱅크 ${this.bank} 의 스키마 버전 ${v} 을 이 버전(스키마 ${SCHEMA_VERSION})이 읽을 수 없음`);
+        this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        return v;
       }
-      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      if (v !== 1 && v !== 2 && v !== 3) throw new AlcError('CONFIG', `뱅크 ${this.bank} 의 스키마 버전 ${v} 을 이 버전(스키마 ${SCHEMA_VERSION})이 읽을 수 없음`);
+      if (v === 1) {
+        // 스키마 1 → 2: 낱말 색인을 만들고 기존 원문을 채운다(한 트랜잭션)
+        this.db.exec(WORDS_DDL);
+        this.db.exec('INSERT INTO events_words (rowid, text) SELECT id, text FROM events');
+        this.db.exec('PRAGMA user_version = 2');
+      }
+      if (!this.#hasTable('schema_upgrade')) {
+        this.#dropNextTables();
+        this.db.exec(passagesDdl(NEXT_TABLES, false));
+        this.db.exec(occurrencesDdl(NEXT_TABLES, false));
+        this.db.exec(UPGRADE_DDL);
+        this.db.prepare('INSERT INTO schema_upgrade (target, cursor) VALUES (?, 0)').run(SCHEMA_VERSION);
+      }
+      return v;
     });
+    if (v0 === SCHEMA_VERSION || v0 === 0) return;
+    while (!this.#upgradeStep()) {
+      if (performance.now() - start >= upgradeMs) {
+        this.upgradePending = this.upgradeProgress();
+        return;
+      }
+    }
+  }
+
+  /** 한 덩어리를 색인한다. 끝났으면(이 호출이 끝냈거나 다른 프로세스가 끝냈으면) true */
+  #upgradeStep() {
+    return this.tx(() => {
+      if (this.#version() === SCHEMA_VERSION) return true;
+      const { cursor } = /** @type {any} */ (this.db.prepare('SELECT cursor FROM schema_upgrade').get());
+      const rows = /** @type {any[]} */ (this.db.prepare('SELECT id, ts, role, session, text FROM events WHERE id > ? ORDER BY id LIMIT ?').all(cursor, UPGRADE_CHUNK));
+      for (const e of rows) this.#indexPassages(e, NEXT_TABLES);
+      if (rows.length === UPGRADE_CHUNK) {
+        this.db.prepare('UPDATE schema_upgrade SET cursor = ?').run(rows.at(-1).id);
+        return false;
+      }
+      // 마지막 덩어리: 같은 트랜잭션에서 옛 색인을 지우고 새 표로 바꾼다. 이 사이에 다른 프로세스는 원문을 넣지 못한다(BEGIN IMMEDIATE).
+      for (const t of [...Object.values(PASSAGE_TABLES)].reverse()) this.db.exec(`DROP TABLE IF EXISTS ${t}`);
+      for (const [k, t] of Object.entries(NEXT_TABLES)) this.db.exec(`ALTER TABLE ${t} RENAME TO ${PASSAGE_TABLES[k]}`);
+      this.db.exec(PASSAGE_INDEX_DDL);
+      this.db.exec(OCCURRENCE_INDEX_DDL);
+      this.db.exec(PASSAGE_AUX_DDL);
+      this.db.exec('DROP TABLE schema_upgrade');
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      return true;
+    });
+  }
+
+  /** 갱신 진행 정도. 갱신 중이 아니면 null @returns {{done: number, total: number}|null} */
+  upgradeProgress() {
+    if (this.#version() === SCHEMA_VERSION || !this.#hasTable('schema_upgrade')) return null;
+    const { cursor } = /** @type {any} */ (this.db.prepare('SELECT cursor FROM schema_upgrade').get());
+    const n = (/** @type {string} */ sql, ...a) => /** @type {any} */ (this.db.prepare(sql).get(...a)).n;
+    return { done: n('SELECT COUNT(*) AS n FROM events WHERE id <= ?', cursor), total: n('SELECT COUNT(*) AS n FROM events') };
+  }
+
+  #version() {
+    return /** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version;
+  }
+
+  /** @param {string} name */
+  #hasTable(name) {
+    return this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+  }
+
+  #dropNextTables() {
+    for (const t of [...Object.values(NEXT_TABLES)].reverse()) this.db.exec(`DROP TABLE IF EXISTS ${t}`);
+    this.db.exec('DROP TABLE IF EXISTS schema_upgrade');
   }
 
   /**
@@ -507,7 +601,8 @@ export class Store {
     const id = Number(this.db.prepare('INSERT INTO events (ts, role, session, text) VALUES (?, ?, ?, ?)').run(ts, role, sess, cleanBody).lastInsertRowid);
     this.db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)').run(id, cleanBody);
     this.db.prepare('INSERT INTO events_words (rowid, text) VALUES (?, ?)').run(id, expandIndexText(cleanBody));
-    this.#indexPassages({ id, ts, role, session: sess, text: cleanBody });
+    // 갱신 중이면 색인하지 않는다: 이 원문 id 는 갱신 진행 위치보다 뒤라 갱신이 이어서 색인한다
+    if (this.passagesReady()) this.#indexPassages({ id, ts, role, session: sess, text: cleanBody });
     if (channel !== undefined) this.db.prepare('INSERT INTO event_trust (event_id, channel) VALUES (?, ?)').run(id, oneOfValues('channel', channel, TRUST_CHANNELS));
     return { id, ts, role, session: sess, text: cleanBody };
   }
@@ -516,35 +611,36 @@ export class Store {
    * 원문 하나를 패시지로 나눠 색인한다. 도구 줄·기계 프롬프트는 넣지 않는다.
    * 같은 내용(passageHash)이 이미 있으면 더 늦은 원문이 그 자리를 차지하고(색인도 바꿈), 더 이른 원문은 개수만 센다.
    * @param {{id: number, ts: string, role: string, session: string|null, text: string}} e
+   * @param {typeof PASSAGE_TABLES} [t] 표 이름(스키마 갱신 중에는 _next 표)
    */
-  #indexPassages({ id, ts, role, session, text: body }) {
+  #indexPassages({ id, ts, role, session, text: body }, t = PASSAGE_TABLES) {
     if (role === 'tool' || isMachinePrompt(body)) return;
-    const byHash = this.db.prepare('SELECT id, ts FROM passages WHERE family_hash = ?');
-    const occurrence = this.db.prepare('INSERT INTO passage_occurrences (passage_id, event_id, start_pos, end_pos) VALUES (?, ?, ?, ?)');
-    const literal = this.db.prepare('INSERT INTO passage_literals (literal, occurrence_id) VALUES (?, ?)');
+    const byHash = this.db.prepare(`SELECT id, ts FROM ${t.passages} WHERE family_hash = ?`);
+    const occurrence = this.db.prepare(`INSERT INTO ${t.occ} (passage_id, event_id, start_pos, end_pos) VALUES (?, ?, ?, ?)`);
+    const literal = this.db.prepare(`INSERT INTO ${t.lit} (literal, occurrence_id) VALUES (?, ?)`);
     for (const ch of chunkText(body)) {
       const h = passageHash(ch.text);
       const ex = /** @type {any} */ (byHash.get(h));
       let pid = ex?.id;
       if (!ex) {
-        pid = Number(this.db.prepare('INSERT INTO passages (event_id, ts, role, session, start_pos, end_pos, family_hash, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        pid = Number(this.db.prepare(`INSERT INTO ${t.passages} (event_id, ts, role, session, start_pos, end_pos, family_hash, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
           .run(id, ts, role, session, ch.start, ch.end, h, ch.text).lastInsertRowid);
       }
       const occId = occurrence.run(pid, id, ch.start, ch.end).lastInsertRowid;
       for (const value of passageLiterals(ch.text)) literal.run(value, occId);
       if (ex && ts < ex.ts) {
-        this.db.prepare('UPDATE passages SET dup_count = dup_count + 1 WHERE id = ?').run(ex.id);
+        this.db.prepare(`UPDATE ${t.passages} SET dup_count = dup_count + 1 WHERE id = ?`).run(ex.id);
         continue;
       }
       if (ex) {
-        this.db.prepare('UPDATE passages SET event_id = ?, ts = ?, role = ?, session = ?, start_pos = ?, end_pos = ?, dup_count = dup_count + 1, text = ? WHERE id = ?')
+        this.db.prepare(`UPDATE ${t.passages} SET event_id = ?, ts = ?, role = ?, session = ?, start_pos = ?, end_pos = ?, dup_count = dup_count + 1, text = ? WHERE id = ?`)
           .run(id, ts, role, session, ch.start, ch.end, ch.text, pid);
-        this.db.prepare('DELETE FROM pass_words WHERE rowid = ?').run(pid);
-        this.db.prepare('DELETE FROM pass_ko WHERE rowid = ?').run(pid);
+        this.db.prepare(`DELETE FROM ${t.words} WHERE rowid = ?`).run(pid);
+        this.db.prepare(`DELETE FROM ${t.ko} WHERE rowid = ?`).run(pid);
       }
-      this.db.prepare('INSERT INTO pass_words (rowid, text) VALUES (?, ?)').run(pid, expandIndexText(ch.text));
+      this.db.prepare(`INSERT INTO ${t.words} (rowid, text) VALUES (?, ?)`).run(pid, expandIndexText(ch.text));
       const ko = koBigrams(ch.text);
-      if (ko) this.db.prepare('INSERT INTO pass_ko (rowid, text) VALUES (?, ?)').run(pid, ko);
+      if (ko) this.db.prepare(`INSERT INTO ${t.ko} (rowid, text) VALUES (?, ?)`).run(pid, ko);
     }
   }
 
@@ -1582,6 +1678,7 @@ export class Store {
    * 작은 뱅크(50패시지 ≈ 5.3)에서 진짜 주제 전환이 막히지 않고, 큰 뱅크(5000 ≈ 15.2)에서 잡음이 넘치지 않게 한다.
    */
   adaptiveLaterMinWeight() {
+    if (!this.passagesReady()) return 4.5;
     const n = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
     return Math.max(4.5, Math.min(20, 2.2 * Math.log(1 + Math.max(1, n) / 5)));
   }
@@ -1619,6 +1716,10 @@ export class Store {
    * @param {{query: string, queries?: string[], skipSessions?: string[], since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}, passages?: boolean}} o
    */
   recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false, project: rawProject = null, projectScope = 'prefer', aliases = true, customAliases }) {
+    if (passages && !this.passagesReady()) {
+      const p = this.upgradePending;
+      throw new AlcError('CONFIG', `뱅크 ${this.bank} 의 색인 갱신이 끝나지 않음(원문 ${p?.done}/${p?.total}건). 훅 밖에서 alc state --bank ${this.bank} 를 한 번 실행하면 끝난다`);
+    }
     const project = normalizeProjectKey(rawProject);
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).

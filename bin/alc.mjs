@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { telemetry } from '../src/telemetry.mjs';
 
@@ -69,6 +70,7 @@ const HELP = `alc — agent-longterm-context CLI
   ALC_HOME   저장 위치 (절대 경로, 기본 ~/.agent-longterm-context)
   ALC_BANK   기본 뱅크
   ALC_AUTO_RECALL  off 면 auto-recall 이 아무것도 하지 않음
+  ALC_UPGRADE_MS   훅(auto-recall 4000, import-transcript 20000)이 뱅크를 열 때 스키마 갱신에 쓰는 시간 상한(밀리초)
   ALC_TZ     표시 시간대 (IANA 이름, 예: Asia/Seoul. 기본: 시스템 시간대). 저장은 언제나 UTC
 
 예
@@ -186,6 +188,23 @@ async function hookBank(v, config, cwd) {
 const DEFAULT_MAX_CHARS = 9500;
 const REMINDER = (bank) => `Memory (bank=${bank}) was searched only for this session's first prompt. If this message needs facts, decisions, or past work that are not in this conversation, search memory before answering: call context_recall with 2-5 distinctive keywords plus 2-3 alternative keyword sets in the queries argument (synonyms, broader or narrower terms, concrete names), then context_read on the hits. For lists or facts spread over several sessions, search again with related words and in the other language (Korean/English). (Hermes: alc_recall, alc_read)`;
 
+/**
+ * 훅이 뱅크를 열 때 스키마 갱신에 쓰는 시간 상한(밀리초). 큰 뱅크의 갱신(원문 18만 건에 10~20초)이 훅 제한 시간
+ * (UserPromptSubmit 예시 15초, Pi·Hermes 10초)을 넘지 않게 나눠 한다. 남은 갱신은 다음 훅이나 훅 밖의 명령이 이어 간다.
+ */
+const HOOK_UPGRADE_MS = 4000;
+const IMPORT_UPGRADE_MS = 20000;
+/** ALC_UPGRADE_MS(밀리초)가 있으면 두 훅 모두 그 값을 쓴다(시험·느린 기계용) @param {number} def */
+function upgradeMs(def) {
+  const raw = process.env.ALC_UPGRADE_MS;
+  if (raw === undefined) return def;
+  const n = Number(raw);
+  if (!(n >= 0)) throw new AlcError('CONFIG', `ALC_UPGRADE_MS 는 0 이상 숫자(밀리초): ${JSON.stringify(raw)}`);
+  return n;
+}
+/** 갱신이 남아 회상을 건너뛸 때 붙이는 한 줄(모델이 읽고 사용자에게 전할 수 있게 영어로, 다른 안내와 같다) */
+const UPGRADING = (bank, p) => `Memory (bank=${bank}) is rebuilding its search index after an update (${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')} events, ${Math.floor((100 * p.done) / Math.max(1, p.total))}%), so memory was not searched for this prompt. It continues on the next prompts. To finish it now, run outside the hook: node "${path.join(path.dirname(fileURLToPath(import.meta.url)), 'alc.mjs')}" state --bank ${bank}`;
+
 async function autoRecall(args) {
   const t0 = performance.now();
   const c0 = process.cpuUsage();
@@ -218,7 +237,7 @@ async function autoRecall(args) {
   const { createContext, renderRecall } = await import('../src/tools.mjs');
   const { checkBudget, estimateTokens, MIN_BUDGET } = await import('../src/tokens.mjs');
   const { LATER_MODES, LEDGER_MODES, PROJECT_SCOPES } = await import('../src/config.mjs');
-  const ctx = createContext({ cwd });
+  const ctx = createContext({ cwd, upgradeMs: upgradeMs(HOOK_UPGRADE_MS) });
   try {
     const bank = await hookBank(v, ctx.config, cwd);
     if (bank === null) return 0;
@@ -234,6 +253,14 @@ async function autoRecall(args) {
     const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
     if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
     const store = ctx.store(bank);
+    // 큰 뱅크의 스키마 갱신이 이 훅의 시간 상한 안에 끝나지 않았다: 회상하지 않고 한 줄만 붙인다(다음 훅이 이어 간다)
+    if (!store.passagesReady()) {
+      const note = `${UPGRADING(bank, /** @type {{done: number, total: number}} */ (store.upgradePending))}\n`;
+      process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: note } })}\n` : note);
+      if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, LOGGED_PROMPT_CHARS), session, channel: 'hook' });
+      telemetry(ctx, 'auto-recall', { bank, upgrading: store.upgradePending, out_chars: note.length, ms: Math.round(performance.now() - t0) });
+      return 0;
+    }
     const { projectKey } = await import('../src/project.mjs');
     const project = cwd ? projectKey(cwd) : null;
     const useAliases = d.aliases !== false;
@@ -470,7 +497,7 @@ async function importTranscriptCmd(args) {
   if (v.format !== undefined && v.format !== 'claude' && v.format !== 'codex') throw new AlcError('INVALID_INPUT', `--format 은 claude 또는 codex: ${v.format}`);
   const { createContext } = await import('../src/tools.mjs');
   const { importTranscript } = await import('../src/transcript.mjs');
-  const ctx = createContext({ cwd });
+  const ctx = createContext({ cwd, upgradeMs: upgradeMs(IMPORT_UPGRADE_MS) });
   try {
     const bank = await hookBank(v, ctx.config, cwd);
     if (bank === null) return 0;

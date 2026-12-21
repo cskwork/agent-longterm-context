@@ -53,6 +53,9 @@ const { values: opt } = parseArgs({
     'later-budget': { type: 'string', default: '2000' },
     guide: { type: 'boolean', default: false },
     multi: { type: 'boolean', default: false },
+    // --advice-rule: replace the advice line of --guide with ADVICE (pre-registered in advice-rule-preregistration.md).
+    // Off by default so earlier runs stay reproducible.
+    'advice-rule': { type: 'boolean', default: false },
     effort: { type: 'string' },
     // --hook: build the attached ledger with the shipped hook command (`alc auto-recall`, default settings: focus
     // ledger, 9,500-character cap, --auto-budget as recall.budget) instead of rendering the session ledger here.
@@ -167,7 +170,12 @@ How to answer:
 // --multi: the keyword-set rule (queries / skip_sessions of context_recall). Off by default so earlier runs stay reproducible.
 const MULTI = `
 - When a matching session was left out, or the ledger does not show the thing the question asks about, call context_recall once more: put 3 to 5 keyword sets that name the same thing differently (synonyms, broader terms, related names) in "queries", the session names you have already seen in "skip_sessions", and a "budget" of 8000. Without "skip_sessions" the same sessions come back and the ones left out stay out. Do not search one word at a time.`;
-const guide = () => (opt.guide ? GUIDE : '') + (opt.multi ? MULTI : '');
+// --advice-rule: the advice line of GUIDE, replaced (advice-rule-preregistration.md).
+const ADVICE_LINE = '- For advice, suggestions or recommendations, tailor the answer to what the sessions tell you about the user (preferences, past experiences, things they own or already tried). Do not answer generically, and do not ask for details you already have.';
+const ADVICE = '- For advice, suggestions or recommendations, always give concrete suggestions, even when the sessions never mention the exact trip, event or item the question names: the "not there" rule above is for questions that ask for a fact. Build the suggestions on what the sessions tell you about the user that bears on this request (preferences, past experiences, things they own or already tried, plans they mentioned), say which of those you used, and leave out interests that are unrelated to it. Do not answer generically, and do not ask for details you already have.';
+if (!GUIDE.includes(ADVICE_LINE)) throw new Error('GUIDE no longer holds the advice line that --advice-rule replaces');
+if (opt['advice-rule'] && !opt.guide) throw new Error('--advice-rule changes a line of --guide: use it with --guide');
+const guide = () => (opt.guide ? (opt['advice-rule'] ? GUIDE.replace(ADVICE_LINE, ADVICE) : GUIDE) : '') + (opt.multi ? MULTI : '');
 
 const ALC_SYSTEM = (date) => `You are a personal assistant with long-term memory of your past chat sessions with the user.
 Your memory is available ONLY through the context_recall tool (lexical search over raw past messages; each hit shows its id, date and session) and context_read (expand hits by id to the full message plus neighbouring turns).
@@ -251,6 +259,7 @@ async function runOne(q) {
     session_id_scheme: sessionIdScheme,
     guide: opt.guide,
     multi: opt.multi,
+    advice_rule: opt['advice-rule'] || undefined,
     effort: opt.reader === 'codex' ? opt['codex-effort'] : (opt.effort ?? null),
     reader: opt.reader === 'codex' ? 'codex-cli' : undefined,
     auto_budget: opt.mode === 'auto' ? Number(opt['auto-budget']) : opt.mode === 'later' ? Number(opt['later-budget']) : null,
