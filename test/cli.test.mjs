@@ -1,6 +1,7 @@
 // CLI 와 입력 검증
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { bankFile, resolveHome, validateName } from '../src/paths.mjs';
@@ -32,6 +33,37 @@ test('auto-recall: 기계 알림은 훅과 --prompt 모두 저장·출력하지 
   } finally {
     s.close();
   }
+});
+
+test('auto-recall: 하위 에이전트 보고와 config.json 의 machinePrompts 는 저장·출력하지 않고, 사람 글은 그대로 회상한다', (t) => {
+  const home = tmpHome(t);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ machinePrompts: [{ prefix: 'Work only the assigned item', kind: 'worker' }] }));
+  assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'user', '--text', 'smoker']).code, 0);
+  // 훅 prompt 는 앞 문장 없이 <agent-message 로 시작한다. 대화 기록 모양(앞 문장 있음)도 함께 본다
+  const prompts = ['Another Claude session sent a message:\n<agent-message from="a1">\nsmoker report\n</agent-message>', '<agent-message from="a1">\n[Subagent hand-back] smoker report\n</agent-message>', 'Another Claude session sent a message while you were working:\n<agent-message from="a1">\nsmoker\n</agent-message>', ' Work only the assigned item 7. smoker'];
+  for (const prompt of prompts) {
+    for (const direct of [false, true]) {
+      const args = ['auto-recall', '--bank', 'h', '--log', ...(direct ? ['--prompt', prompt] : [])];
+      const r = alc(home, args, direct ? undefined : JSON.stringify({ prompt, session_id: 'background' }));
+      assert.deepEqual(r, { code: 0, out: '', err: '' }, prompt);
+    }
+  }
+  const s = new Store({ file: bankFile(home, 'h'), bank: 'h' });
+  try {
+    assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM events').get().n, 1);
+  } finally {
+    s.close();
+  }
+  const human = alc(home, ['auto-recall', '--bank', 'h', '--prompt', 'smoker 어떻게 됐어?']);
+  assert.equal(human.code, 0, human.err);
+  assert.match(human.out, /smoker/);
+  // 사람이 글 중간에 보고 태그를 인용하면 회상한다
+  const quoted = alc(home, ['auto-recall', '--bank', 'h', '--prompt', 'smoker 보고가 <agent-message from="a1"> 로 왔는데 왜 회상됐지?']);
+  assert.equal(quoted.code, 0, quoted.err);
+  assert.match(quoted.out, /smoker/);
+  // config.json 이 깨져 있어도 코드에 넣은 기계 프롬프트는 예전처럼 조용히 넘어간다
+  fs.writeFileSync(path.join(home, 'config.json'), '{"provenance": "x"}');
+  for (const prompt of ['<task-notification>x</task-notification>', prompts[0]]) assert.deepEqual(alc(home, ['auto-recall', '--bank', 'h', '--prompt', prompt]), { code: 0, out: '', err: '' });
 });
 
 test('doctor 통과', (t) => {

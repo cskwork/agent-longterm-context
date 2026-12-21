@@ -13,6 +13,10 @@
 //     파일로 빼고 앞 2KB 미리보기만 대화에 넣는다(2026-12-09 실측). 넘으면 예산을 줄여 다시 조립한다.
 //   continuation, continuationBudget: 자동 회상 전용. 기본 true, 1400. 첫 프롬프트에 같은 프로젝트(git 저장소, 워크트리 포함)의
 //     직전 사람 세션 끝부분(마지막 요청·최종 답·압축 요약의 남은 일)을 질의와 상관없이 먼저 붙인다. 이 토큰은 budget 안에서 쓴다.
+//   "machinePrompts": [ { "prefix": "Work only the assigned item", "kind": "worker" } ]
+//   machinePrompts: 이 PC 의 자동화 도구가 사람 대신 보내는 프롬프트의 접두어(앞 공백 무시). 이 글로 시작하는 사용자 줄은
+//     자동 회상을 부르지 않고, 대화 기록 가져오기가 사용자 발화로 남기지 않는다. kind(worker|automation)를 주면 그 글로 시작한
+//     세션을 이어하기가 사람 세션으로 고르지 않는다. 쓸 때의 패시지 색인은 코드에 넣은 목록만 본다. MCP 서버는 시작할 때 한 번 읽는다.
 // }
 //
 // banks 가 하나라도 있으면 "옵트인" 모드다: 훅(auto-recall, import-transcript)은 연결된 폴더에서만 동작하고
@@ -21,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AlcError } from './errors.mjs';
+import { setConfiguredMachinePrompts } from './machine-prompts.mjs';
 import { resolveDefaultBank, validateName } from './paths.mjs';
 import { ROLES } from './store.mjs';
 import { MAX_BUDGET, MIN_BUDGET } from './tokens.mjs';
@@ -29,16 +34,26 @@ export const LEDGER_MODES = ['session', 'hits', 'focus'];
 export const PROJECT_SCOPES = ['prefer', 'only', 'all'];
 export const LATER_MODES = ['pointers', 'reminder'];
 export const PROVENANCE_MODES = ['auto', 'off'];
+export const MACHINE_PROMPT_KINDS = ['worker', 'automation'];
 
 /**
  * @typedef {{budget?: number, ledger?: 'session'|'hits'|'focus', excludeRoles?: string[], minWeight?: number, firstPromptOnly?: boolean, reminder?: boolean, laterMinWeight?: number, laterBudget?: number, recency?: {halfLifeDays: number, weight: number}, continuation?: boolean, continuationBudget?: number, maxChars?: number, projectScope?: 'prefer'|'only'|'all', laterMode?: 'pointers'|'reminder', injectConfirmed?: boolean, aliases?: boolean|Record<string, string[]>}} RecallDefaults
- * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, provenance: 'auto'|'off', file: string|null}} Config
+ * @typedef {{prefix: string, kind?: 'worker'|'automation'}} MachinePromptRule
+ * @typedef {{banks: [string, string, string?][], recall: RecallDefaults, telemetry: boolean, provenance: 'auto'|'off', machinePrompts: MachinePromptRule[], file: string|null}} Config
  */
 
-/** @param {string} home @returns {Config} */
+/** 설정을 읽고, 그 machinePrompts 를 기계 프롬프트 판정에 반영한다(없으면 비운다). @param {string} home @returns {Config} */
 export function loadConfig(home) {
+  setConfiguredMachinePrompts([]); // 읽다가 실패해도 앞서 읽은 설정의 접두어가 남지 않게
+  const config = readConfig(home);
+  setConfiguredMachinePrompts(config.machinePrompts);
+  return config;
+}
+
+/** @param {string} home @returns {Config} */
+function readConfig(home) {
   const file = path.join(home, 'config.json');
-  if (!fs.existsSync(file)) return { banks: [], recall: {}, telemetry: false, provenance: 'auto', file: null };
+  if (!fs.existsSync(file)) return { banks: [], recall: {}, telemetry: false, provenance: 'auto', machinePrompts: [], file: null };
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -54,7 +69,18 @@ export function loadConfig(home) {
   if (raw.telemetry !== undefined && typeof raw.telemetry !== 'boolean') throw new AlcError('CONFIG', `${file}: telemetry 는 true/false`);
   // 확정 항목 출처 검사: auto = 훅(--log)이 사용자 발화를 남긴 적이 있는 뱅크에서 켬, off = 끔
   if (raw.provenance !== undefined && !PROVENANCE_MODES.includes(raw.provenance)) throw new AlcError('CONFIG', `${file}: provenance 는 ${PROVENANCE_MODES.join(' / ')}`);
-  return { banks, recall: checkRecall(raw.recall ?? {}, file), telemetry: raw.telemetry === true, provenance: raw.provenance ?? 'auto', file };
+  return { banks, recall: checkRecall(raw.recall ?? {}, file), telemetry: raw.telemetry === true, provenance: raw.provenance ?? 'auto', machinePrompts: checkMachinePrompts(raw.machinePrompts ?? [], file), file };
+}
+
+/** @param {any} list @param {string} file @returns {MachinePromptRule[]} */
+function checkMachinePrompts(list, file) {
+  const bad = `${file}: machinePrompts 는 {"prefix": 비어 있지 않은 글, "kind"?: ${MACHINE_PROMPT_KINDS.join('|')}} 의 배열`;
+  if (!Array.isArray(list)) throw new AlcError('CONFIG', bad);
+  return list.map((r) => {
+    if (r === null || typeof r !== 'object' || Array.isArray(r) || typeof r.prefix !== 'string' || !r.prefix.trim()) throw new AlcError('CONFIG', bad);
+    if (r.kind !== undefined && !MACHINE_PROMPT_KINDS.includes(r.kind)) throw new AlcError('CONFIG', bad);
+    return r.kind === undefined ? { prefix: r.prefix } : { prefix: r.prefix, kind: r.kind };
+  });
 }
 
 /** 심볼릭 링크를 풀어 비교한다(없는 경로는 그대로) @param {string} dir */

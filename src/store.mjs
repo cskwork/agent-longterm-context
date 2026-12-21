@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from './sqlite.mjs';
 import { AlcError } from './errors.mjs';
-import { isMachinePrompt } from './machine-prompts.mjs';
+import { isBuiltInMachinePrompt, isMachinePrompt } from './machine-prompts.mjs';
 import { normalizeProjectKey, ticketFromPrompt } from './project.mjs';
 import { bankFile, validateName } from './paths.mjs';
 import { countMatches, expandAliasQuery, expandIndexText, ftsPhrase, hasHangul, koBigrams, koPhrase, likePattern, passageTerms, rankTerms, rrf, usesTrigram } from './search.mjs';
@@ -645,7 +645,7 @@ export class Store {
    * @param {typeof PASSAGE_TABLES} [t] 표 이름(스키마 갱신 중에는 _next 표)
    */
   #indexPassages({ id, ts, role, session, text: body }, t = PASSAGE_TABLES) {
-    if (role === 'tool' || isMachinePrompt(body)) return;
+    if (role === 'tool' || isBuiltInMachinePrompt(body)) return;
     const byHash = this.db.prepare(`SELECT id, ts FROM ${t.passages} WHERE family_hash = ?`);
     const occurrence = this.db.prepare(`INSERT INTO ${t.occ} (passage_id, event_id, start_pos, end_pos) VALUES (?, ?, ?, ?)`);
     const literal = this.db.prepare(`INSERT INTO ${t.lit} (literal, occurrence_id) VALUES (?, ?)`);
