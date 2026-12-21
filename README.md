@@ -253,6 +253,8 @@ Copy [examples/config.json](examples/config.json) to `~/.agent-longterm-context/
 }
 ```
 
+- **Precision gate** (on by default): auto-recall leaves out state items, session excerpts and work-trace lines that match only common prompt words. It lists their titles in one `Possible matches (weak, not attached)` line (on later prompts, in the existing line of weakly matched items), and when every match is weak it attaches only a short `<memory pointer>` that says to call `context_recall`. Strong matches are attached as before. Turn it off with `"gate": false` in `recall`, `ALC_RECALL_GATE=off`, or `--no-gate`; fix the thresholds with `"gate": {"minSupport": 5, "minTermWeight": 2.5}`.
+
 ALC itself makes **zero LLM calls** and attaches this ledger to whichever model your client already uses (higher-tier models such as Opus, Sonnet, or `gpt-6.2-sol` read the same ledger directly; on LongMemEval-S 50-question `focus @6k` evaluations, lightweight readers also scored 88.0% with `gpt-6-luna` (`low`) and 86.0% with `claude-haiku-5-5`).
 
 ### Install it yourself
