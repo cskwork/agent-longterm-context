@@ -156,6 +156,7 @@ Copy [examples/config.json](examples/config.json) to `~/.agent-longterm-context/
 }
 ```
 
+- **Precision gate** (0.10.5, on by default): auto-recall leaves out state items, session excerpts and work-trace lines that match only common prompt words. It lists their titles in one `Possible matches (weak, not attached)` line, and when every match is weak it attaches only a short `<memory pointer>` that says to call `context_recall`. Strong matches are attached as before. Turn it off with `"gate": false` in `recall`, `ALC_RECALL_GATE=off`, or `--no-gate`; fix the thresholds with `"gate": {"minSupport": 5, "minTermWeight": 2.5}`.
 - **Default daily coding model**: `gpt-6-luna` (`model_reasoning_effort = "low"`, the measured benchmark setting) on Codex CLI (`focus @6k` 88.0%, `multi-session` 84.6%), or `claude-haiku-5-5` (Claude CLI default effort) if Claude Code is your primary environment (`focus @6k` 86.0%, p50 4.2–4.4 s, `temporal-reasoning` 92.9%).
 - **Manual escalation**: switch to `gpt-6.2-sol` or `claude-opus-5-5` (and `session @16k` if needed) only for large architectural design or difficult bugs.
 

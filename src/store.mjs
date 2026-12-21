@@ -1448,12 +1448,17 @@ export class Store {
     return { text: keptText, removedLines };
   }
 
+  /** 패시지 수(원문 순위 검색의 희귀도 가중치 분모). @returns {number} */
+  passageCount() {
+    return /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
+  }
+
   /**
    * 뱅크 규모(패시지 수)에 맞춰 이후 프롬프트 게이트 기준값을 정규화한다.
    * 작은 뱅크(50패시지 ≈ 5.3)에서 진짜 주제 전환이 막히지 않고, 큰 뱅크(5000 ≈ 15.2)에서 잡음이 넘치지 않게 한다.
    */
   adaptiveLaterMinWeight() {
-    const n = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
+    const n = this.passageCount();
     return Math.max(4.5, Math.min(20, 2.2 * Math.log(1 + Math.max(1, n) / 5)));
   }
 

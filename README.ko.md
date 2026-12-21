@@ -156,6 +156,7 @@ https://github.com/cskwork/agent-longterm-context 를 clone 하고 AGENTS.md 의
 }
 ```
 
+- **정밀도 게이트**(0.10.5, 기본 켬): 자동 회상은 질의의 흔한 낱말로만 걸린 상태 항목·원문 세션·작업 흔적을 붙이지 않고, 제목만 한 줄(`Possible matches (weak, not attached)`)로 남긴다. 모두 약하면 `context_recall` 을 부르라는 짧은 `<memory pointer>` 만 붙인다. 강하게 맞은 기억은 전처럼 붙는다. 끄려면 `recall` 에 `"gate": false`, 또는 `ALC_RECALL_GATE=off`, `--no-gate`. 기준을 고정하려면 `"gate": {"minSupport": 5, "minTermWeight": 2.5}`.
 - **일상 코딩 기본 모델**: Codex CLI 에서는 벤치마크 실측 기준인 `gpt-6-luna` (`model_reasoning_effort = "low"`)를 권장합니다(`focus @6k` 88.0%, `multi-session` 84.6%). Claude Code 가 주력 환경이면 `claude-haiku-5-5` (CLI 기본 effort)를 기본 모델로 권장합니다(`focus @6k` 86.0%, 응답 중앙값 4.2~4.4초, `temporal-reasoning` 92.9%).
 - **수동 승격**: 대규모 아키텍처 설계나 고난도 버그 분석일 때만 `gpt-6.2-sol` 또는 `claude-opus-5-5`(필요 시 `session @16k`)로 올립니다.
 
