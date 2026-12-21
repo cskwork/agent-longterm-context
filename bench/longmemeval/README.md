@@ -185,6 +185,7 @@ Answer accuracy with the shipped hook command, same settings as the v0.9.7 hook 
 | Questions where the model called a tool | 198–201 | 149–150 |
 | Median characters attached | 8,737 | 8,845 |
 
+- These v0.9.9 and v0.9.7 runs were not all made on the same day; the release was compared again with both versions in one time window: 81.4 / 83.4% against 76.8 / 77.4% ([same day](#v099-against-v097-on-the-same-day-2026-12-21)).
 - Paired with the v0.9.7 run of the same number: 40 wrong→right and 12 right→wrong (exact McNemar p = 1.3×10⁻⁴), and 49 and 10 (p = 2.7×10⁻⁷). Files: [r1](results/v0.9.9/s500-hook8k-guide-r1-haiku-5-5.jsonl), [r2](results/v0.9.9/s500-hook8k-guide-r2-haiku-5-5.jsonl).
 - Still behind the full 8k ledger (89.2–90.6%). 90 questions still miss evidence; 59 of them at stage (b).
 - The variant search and the evaluation used the same 470 questions, so the gain over v0.9.7 may be slightly optimistic for other data.
@@ -201,6 +202,48 @@ Why single-session preference stays the weakest type, and a pre-registered answe
 - With the 16k ledger, all 29 wrong preference answers (three v0.9.7 runs) had their evidence printed. On the hook path, 12 of the 23 wrong answers (two v0.9.9 runs) did not: the evidence session ranked 1st to 21st among 33–41 candidates for general questions ("Any tips?"), and the 9,500-character cap printed 3–4 sessions.
 - `--advice-rule` (always give concrete suggestions even when the named trip or event is not in memory; build them on related preferences): preference 61.7% → 66.7% over two runs (p = 0.63), all 500 questions 84.0 / 85.2% → 81.8 / 80.6%. Not adopted.
 - **A third run of the unchanged hook command, one day later, scored 80.6%** (r3, [file](results/v0.9.9/s500-hook8k-guide-r3-haiku-5-5.jsonl)), with the same hook output as r1 and r2 (15 wrong→right and 32 right→wrong against r1, p = 0.019). Run-to-run and day-to-day variation of the answer and judge models reaches 3–5 points on this path; compare runs made on the same day.
+
+## v0.9.9 against v0.9.7 on the same day (2026-12-21)
+
+The hook-path comparison above paired v0.9.9 runs of 2026-12-17 with v0.9.7 runs of the same day, but a third run of the
+unchanged v0.9.9 command one day later scored 80.6% (p = 0.019 against r1). So the release was measured again with both
+versions in the same time window: four runs started together (11:59–13:50), two with the v0.9.7 code and two with the
+release code (v0.9.9, including the English tool definitions), the same command and models as above
+(`--mode auto --hook --auto-budget 8000 --guide`, Haiku 5.5 answering, Sonnet 5.5 judging, all 500 questions,
+concurrency 2 each). The v0.9.7 arm ran the current `run.mjs` on the v0.9.7 `bin/` and `src/` (its hook and its MCP
+server). Two v0.9.7 questions failed on the first pass (CLI error) and were run again right after, the same day.
+
+| LongMemEval-S, Haiku 5.5, hook command | v0.9.7 r1 / r2 | v0.9.9 r1 / r2 |
+|---|---|---|
+| **Accuracy** | 76.8 / 77.4% | **81.4 / 83.4%** |
+| abstention | 91.7% | 93.3% |
+| knowledge-update | 86.8% | 94.4% |
+| multi-session | 59.9% | 64.0% |
+| single-session-assistant | 99.1% | 100% |
+| single-session-preference | 60.0% | 65.0% |
+| single-session-user | 89.1% | 91.4% |
+| temporal-reasoning | 72.8% | 82.3% |
+| Questions where the model called a tool | 206 / 197 | 138 / 135 |
+| Median characters attached | 8,737 | 8,845 |
+
+Per type: both runs pooled.
+
+- **Paired by run** (exact McNemar): r1 56 wrong→right and 33 right→wrong (p = 0.019), r2 55 and 25 (p = 0.0011).
+  Run to run within a version: v0.9.7 35 vs 32 (p = 0.81), v0.9.9 31 vs 21 (p = 0.21).
+- **Day-to-day variation.** The same v0.9.9 hook output scored 84.0 / 85.2% on 2026-12-17, 80.6% on 2026-12-18 and
+  81.4 / 83.4% here; v0.9.7 scored 78.4 / 77.4% on 2026-12-17 and 76.8 / 77.4% here. Answer and judge models vary by
+  3–5 points between days on this path, so only runs of the same day are compared.
+- The v0.9.9 arm also differs from v0.9.7 in its English tool definitions (PR #46), so this measures the release as a
+  whole on the hook path.
+
+Files: [same-day-2026-12-21/](results/v0.9.9/same-day-2026-12-21/).
+
+```sh
+git archive v0.9.7 bin src package.json | tar -x -C <v097>; git archive HEAD bench | tar -x -C <v097>
+(cd <v097> && node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --mode auto --hook --auto-budget 8000 --guide --n 500 --model claude-haiku-5-5 --judge-model claude-sonnet-5-5 --concurrency 2 --out <a1>)
+node bench/longmemeval/run.mjs --data longmemeval_s_cleaned.json --mode auto --hook --auto-budget 8000 --guide --n 500 --model claude-haiku-5-5 --judge-model claude-sonnet-5-5 --concurrency 2 --out <b1>
+node bench/longmemeval/same-day-report.mjs --a <a1>/results.jsonl,<a2>/results.jsonl --b <b1>/results.jsonl,<b2>/results.jsonl --label-a v0.9.7 --label-b v0.9.9
+```
 
 ## Published runs
 

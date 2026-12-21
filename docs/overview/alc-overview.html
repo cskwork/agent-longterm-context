@@ -57,7 +57,7 @@
 <!-- ============ 1. 표지 + 한 장 요약 ============ -->
 <section class="page">
   <div style="margin-top:2mm">
-    <span class="tag">kimseungdae/agent-longterm-context</span><span class="tag">v0.9.9 · 이전 버전 a20ef07</span><span class="tag">2026-12-18</span>
+    <span class="tag">kimseungdae/agent-longterm-context</span><span class="tag">v0.9.9 · 이전 버전 a20ef07</span><span class="tag">2026-12-21</span>
     <h1>agent-longterm-context<br><span style="font-size:15pt;color:#4b5563;font-weight:600">구조와 원리 — 다이어그램으로 읽기</span></h1>
     <p class="lead">한 줄 요약: <b>대화 원문은 손대지 않고 SQLite에 쌓기만 하고, 질문이 오면 낱말로 찾아서 "원장(ledger)"이라는 읽기 좋은 형태로 붙여 준다.</b> 그 위에 사용자의 결정·제약을 <b>명시적인 연산</b>으로 관리하는 "현재 이해 상태" 층이 따로 있다.</p>
   </div>
@@ -586,7 +586,7 @@
     <tr><th style="width:30%">항목</th><th>결과</th></tr>
     <tr><td>LongMemEval-S 500, Haiku 5.5</td><td><b>92.6%</b> (90.0–94.6), $0.0065/문항. 재실행 90.8%, 92.0%</td></tr>
     <tr class="newup"><td>v0.9.7 재측정 (2026-12-17, 중립 세션 이름)</td><td>16k 91.4·90.6·90.8% · 8k 90.6·90.0·89.2% · 대화 전체 92.6·92.4% (입력 토큰 16.85만 대 3.26만) · Sonnet 100문항 97.0%</td></tr>
-    <tr class="newup"><td>출시 훅 경로 (9,500자 상한)</td><td>v0.9.7 78.4·77.4% → <b>v0.9.9 84.0·85.2%</b>(McNemar p=1.3×10⁻⁴, 2.7×10⁻⁷). 근거 세션이 모두 실린 문항 308 → 380/470, multi-session 56–57% → 67.8%. 상한을 끈 LoCoMo는 80.0%, 켠 상태 74.0·72.0%(v0.9.7)</td></tr>
+    <tr class="newup"><td>출시 훅 경로 (9,500자 상한)</td><td>같은 날(2026-12-21) v0.9.7 76.8·77.4% → <b>v0.9.9 81.4·83.4%</b>(McNemar p=0.019, 0.0011, E32). 근거 세션이 모두 실린 문항 308 → 380/470, multi-session 59.9% → 64.0%. 같은 훅 출력도 날에 따라 80.6–85.2%로 달라진다. 상한을 끈 LoCoMo는 80.0%, 켠 상태 74.0·72.0%(v0.9.7)</td></tr>
     <tr><td>대화 전체를 프롬프트에 (50문항)</td><td>Haiku 92.0% $0.254 · Sonnet 94.0% $0.744 — ALC는 같은 정확도에 비용 1/39 · 1/8.6</td></tr>
     <tr><td>같은 모델·같은 프롬프트, 기억만 교체</td><td>ALC 89.2% · Hindsight 90.6% (p=0.35) · 임베딩 74.6% (p=3.2×10⁻¹¹). v0.9.7 2회씩: ALC 89.2·90.8% · Hindsight 89.6·91.0% (p=0.20–1.0) · 임베딩 73.0%</td></tr>
     <tr><td>LongMemEval-M (컨텍스트 창보다 큰 기록)</td><td>32k 원장 87.0%, 16k 82.0%. v0.9.7: 32k 86.0%, 16k 84.0%</td></tr>
@@ -932,7 +932,7 @@
     <tr><th>구성</th><th class="r">문항 × 회</th><th class="r">정확도</th><th class="r">입력 토큰 중앙값</th></tr>
     <tr><td>16k 원장 그대로</td><td class="r">500 × 3</td><td class="r">91.4 / 90.6 / 90.8%</td><td class="r">3.26만</td></tr>
     <tr><td>8k 원장 그대로</td><td class="r">500 × 3</td><td class="r">90.6 / 90.0 / 89.2%</td><td class="r">2.23만</td></tr>
-    <tr><td>출시 훅 명령 (기본값, 9,500자 상한)</td><td class="r">500 × 2</td><td class="r">78.4 / 77.4% (v0.9.9: 84.0 / 85.2%, E27)</td><td class="r">1.49만</td></tr>
+    <tr><td>출시 훅 명령 (기본값, 9,500자 상한)</td><td class="r">500 × 2</td><td class="r">78.4 / 77.4% (v0.9.9: 같은 날 비교 81.4 / 83.4%, E32)</td><td class="r">1.49만</td></tr>
     <tr><td>대화 전체 + 답변 규칙</td><td class="r">500 × 2</td><td class="r">92.6 / 92.4%</td><td class="r">16.85만</td></tr>
     <tr><td>이후 프롬프트 (laterBudget 8000)</td><td class="r">500 × 2</td><td class="r">87.2 / 85.2%</td><td class="r">2.25만</td></tr>
     <tr><td>swap: ALC / Hindsight / 임베딩</td><td class="r">500 × 2/2/1</td><td class="r">89.2·90.8 / 89.6·91.0 / 73.0%</td><td class="r">문맥 1.48만 / 4.64만 / 2.60만</td></tr>
@@ -964,6 +964,16 @@
     <tr><td>N1 첫 원장 끝 안내 한 줄</td><td class="r" colspan="2" style="text-align:center">바꿔 쓴 질문 정답률 63.5 → 62.3% (p=0.68), 원래 500 84.6 → 82.6%, 도구 호출 +0.7~1.3%p</td><td class="r">기각</td></tr>
   </table>
   <p class="small">바꿔 쓰면서 사라진 근거 낱말 797개(놓친 204문항)를 나누면 다른 말로 풀어 씀 65%, 상위·하위어 25%, 동의어 10%, 형태·숫자 0.5%였다(WordNet 비교, LLM 없음). 영어 형태 변화는 porter 어간 처리가 이미 맞춘다. 동의어 표는 16k 에서는 바꿔 쓴 질문 +5.1·+5.6%p 였지만 8k 에서는 덧붙은 검색 목록이 답 발화를 밀어냈다. 훅으로 Haiku 5.5 가 맞힌 비율은 바꿔 쓴 질문 63.5%, 같은 문항의 원래 질문 84.9·85.8%였다. 결과 파일: <code>bench/longmemeval/paraphrase-fixes.md</code>, <code>bench/korean-forms/</code>.</p>
+  <h3>E32. v0.9.9 훅 경로를 v0.9.7 과 같은 날 비교 (2026-12-21, Haiku 5.5 답변, Sonnet 5.5 채점)</h3>
+  <table class="x">
+    <tr><th>출시 훅 명령, S 500문항</th><th class="r">v0.9.7 r1 / r2</th><th class="r">v0.9.9 r1 / r2</th></tr>
+    <tr class="new"><td>정확도</td><td class="r">76.8 / 77.4%</td><td class="r"><b>81.4 / 83.4%</b></td></tr>
+    <tr><td>짝 비교 (오답→정답 / 정답→오답)</td><td class="r" colspan="2" style="text-align:center">56 / 33 (p=0.019), 55 / 25 (p=0.0011)</td></tr>
+    <tr><td>도구를 부른 문항</td><td class="r">206 / 197</td><td class="r">138 / 135</td></tr>
+  </table>
+  <p class="small">같은 v0.9.9 훅 출력이 2026-12-17 에는 84.0·85.2%, 2026-12-18 에는 80.6%(p=0.019) 였다. 날마다 답변·채점 모델이 3–5점 흔들리므로 네 실행을 같은 시간대(11:59–13:50)에 함께 돌려 짝 비교했다. v0.9.9 쪽은 영어 도구 설명(PR #46)을 포함한 출시 코드다. 결과 파일: <code>bench/longmemeval/results/v0.9.9/same-day-2026-12-21/</code>.</p>
+  <p class="small"><b>E33. v0.9.9 훅 출력 나눠 싣기(넣지 않음).</b> 첫 프롬프트 출력을 훅 4개(각 9,500자 이하, 1쪽은 단일 훅과 바이트 동일)로 나누면 근거가 모두 실린 문항이 380 → 428/470(multi-session 74 → 100/121), LoCoMo 근거 완전 76.5 → 84.6% 였다. 그러나 프롬프트마다 Node 프로세스 4개를 띄워 나중 프롬프트 2..4쪽 p95 1,651ms(한도 1,476ms), 1쪽 p95 2,801ms(단일 훅 2,385ms)로 사전 등록한 지연 기준을 두 번 넘어 넣지 않았다. 다음 버전에서 원장 나머지를 도구로 이어 읽는 방식(resume)을 본다. 기록: <code>bench/perf/results/hook-parts-v0.9.9/</code>.</p>
+  <p class="small"><b>E34. v0.9.9 다른 세션이 계속 쓰는 동안의 훅.</b> 5만 건 뱅크에 10ms 마다 300자를 쓰는 동안 훅 한 번이 296,513ms 걸리고 WAL 이 8,977MB 까지 커졌다. 틀 줄·근사 노트 캐시가 새 원문 id 마다 비워졌기 때문이다. 회상 한 번 동안 캐시를 고정하고 WAL 이 64MB 를 넘으면 TRUNCATE 체크포인트를 하자 훅 100회 p50 975ms·p95 1,349ms, WAL 최대 6MB 였다. 결과: <code>bench/perf/results/write-load-50k-v0.9.9.json</code>.</p>
   <p class="small"><b>E24. v0.9.7 후보 제한 SQL.</b> 합성 1만 발화에서 <code>rowid IN (json_each)</code>를 <code>INTERSECT json_each</code>로 바꾸자 회상 중앙값이 흔한 영어 질의 120.88→38.62ms, 흔한 한국어 질의(원장 focus) 96.15→33.12ms로 줄었다(질의마다 준비 3회·측정 30회, 같은 프로세스에서 교대). 희귀어는 1~2ms로 차이가 작았고, 10개 조합 모두 결과가 같았다. 같은 버전에서 도구 입력(배열의 배열 queries, id 단수)을 너그럽게 받게 했다.</p>
   <p class="small"><b>E23. v0.9.6 티켓 회상.</b> 동일 요청을 다시 실행하자 이전 세션 칸에 같은 티켓이 선택됐다. 3k 원장에서 두 장문 노트는 964→0자, 사용자·에이전트 근거는 1,478→2,365자, 표시 묶음은 4→3개였다.</p>
   <p class="small"><b>E22. v0.9.5 원문 읽기.</b> 19,200자 영문 한 건을 4k 예산으로 자르는 시간은 중앙값 1,041.861ms에서 1.201ms로 줄었다(각 5회). 원문 출력 53쌍과 공통 예산 처리 15쌍이 이전 버전과 일치했다.</p>
