@@ -4,7 +4,7 @@
 
 [English README](README.md) · [변경 기록](CHANGELOG.md)
 
-[Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context) 에 등록되어 있다. 그곳에서 도구 목록과 품질 점수를 보고, MCP Inspector 로 서버를 온라인에서 시험해 볼 수 있다.
+[Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context) 에 등록되어 있다. 그곳에서 도구 목록과 품질 점수를 보고, MCP Inspector 로 서버를 온라인에서 시험해 볼 수 있다. Docker 로는 `docker build -t alc . && docker run -i --rm -v alc-data:/data alc` 로 실행한다(stdio, 뱅크 `default`, 데이터는 `alc-data` 볼륨에 남는다).
 
 **SQLite 파일 하나로 된 AI 에이전트용 장기 기억. 저장할 때 LLM 호출 없음, 임베딩 없음, 서버 없음, 외부 의존성 0.**
 
@@ -305,6 +305,8 @@ node bin/alc.mjs migrate transcripts --apply       # 사람이 직접 연 Claude
 - **transcripts**: 사람이 직접 연 대화만 옮긴다(Claude Code CLI·데스크톱·IDE, Codex TUI·CLI). SDK 실행(`claude -p`, entrypoint `sdk-*`), `codex exec` 실행, Codex 하위 에이전트는 사용자 발화가 없고 부모 대화에 이미 있는 내용을 되풀이하므로 `--include-automated` 일 때만 넣는다.
 - 뱅크는 훅과 같은 규칙을 따른다: `--bank` > `ALC_BANK` > `config.json` 의 작업 폴더 연결(연결이 있으면 연결된 폴더만) > `default`. 원본이 바뀌면 새로 넣지 않고 그 항목을 갱신하고, 사용자가 기각·대체·확정한 항목은 그대로 둔다. 다른 뱅크에 이미 옮긴 상태 항목은 그 뱅크에 두고 거기서 갱신한다(`다른 뱅크에 있음`). 다른 뱅크를 읽지 못하면 아무것도 쓰지 않는다.
 - **`--apply` 전에**: `config.json` 에 프로젝트 폴더와 뱅크를 먼저 연결한다. 훅에 프로젝트마다 `--bank` 만 적어 두면 migrate 는 폴더의 뱅크를 모르므로 모두 `default` 로 간다. 대화 기록 가져오기는 뱅크마다 따로 기록하므로, 가져온 뒤 연결을 바꾸면 새 뱅크로 다시 가져온다. 훅이 질문을 이미 기록하고 있으면(`auto-recall --log`) 옮긴 대화 기록과 질문이 겹친다.
+
+도구 정의(제목·설명·입력 스키마)와 MCP 서버 안내문은 영어로 쓰고, 도구 출력 본문은 한국어로 쓴다(구역 제목과 `10일 전` 같은 라벨). 벤치마크는 이 라벨로 돌렸다.
 
 ---
 

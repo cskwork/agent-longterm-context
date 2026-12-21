@@ -203,7 +203,7 @@ Today is ${date}. Answer the question from those sessions. If they do not contai
 async function answer(q, home, answerIds) {
   const date = q.question_date;
   if (opt.mode === 'alc' || opt.mode === 'auto' || opt.mode === 'later') {
-    const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date), ALC_TZ: 'UTC' } } } };
+    const mcp = { mcpServers: { alc: { type: 'stdio', command: process.execPath, args: [path.join(ROOT, 'src/mcp.mjs'), '--bank', BANK], env: { ALC_HOME: home, ALC_NOW: lmeDate(date), ALC_TZ: 'UTC', ALC_TELEMETRY: 'on' } } } };
     const ask = (a, input) => (opt.reader === 'codex' ? codexAnswer(a, input, { home, now: lmeDate(date), bank: BANK }) : claude(a, input));
     const args = [...ANSWER_ARGS, '--model', opt.model, '--max-turns', opt['max-turns'], '--max-budget-usd', opt['max-usd'], '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp), '--allowedTools', 'mcp__alc__context_recall', 'mcp__alc__context_read'];
     if (opt.mode === 'alc') return { ...(await ask([...args, '--system-prompt', ALC_SYSTEM(date)], `Question: ${q.question}`)), auto_tokens: 0 };
@@ -242,6 +242,19 @@ async function declined(q, response) {
   return { declined: verdict.startsWith('yes'), cost: r.total_cost_usd };
 }
 
+/** Memory tool calls of one answer, from the MCP server's telemetry (counts only, no query text). */
+function toolCalls(home) {
+  const file = path.join(home, 'logs', 'tool-calls.jsonl');
+  const rows = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const recall = rows.filter((r) => r.tool === 'context_recall');
+  return {
+    recall: recall.length,
+    recallWithQueries: recall.filter((r) => r.queries > 0).length,
+    firstRecallQueries: recall.length ? recall[0].queries : null,
+    read: rows.filter((r) => r.tool === 'context_read').length,
+  };
+}
+
 async function runOne(q) {
   const home = path.resolve(opt.out, 'banks', q.question_id);
   const ing = opt.mode === 'full' ? { events: 0, ms: 0, answerIds: [] } : ingest(q, home);
@@ -252,6 +265,7 @@ async function runOne(q) {
   const j = a.gave_up ? { correct: false, cost: 0 } : await judge(q, a.result);
   const abstention = q.question_id.endsWith('_abs');
   const d = j.correct || a.gave_up || abstention ? { declined: null, cost: 0 } : await declined(q, a.result);
+  const calls = toolCalls(home);
   if (opt.mode !== 'full') fs.rmSync(home, { recursive: true, force: true });
   const u = a.usage;
   return {
@@ -287,6 +301,10 @@ async function runOne(q) {
     auto_complete: a.auto_complete ?? null,
     hook: opt.hook || undefined,
     auto_chars: a.auto_chars,
+    recall_calls: calls.recall,
+    recall_calls_with_queries: calls.recallWithQueries,
+    first_recall_queries: calls.firstRecallQueries,
+    read_calls: calls.read,
     input_tokens: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
     output_tokens: u.output_tokens,
     answer_cost_usd: a.total_cost_usd,

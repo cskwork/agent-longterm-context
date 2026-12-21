@@ -29,10 +29,10 @@ const INTERNAL_ERROR = -32603;
 const NOT_INITIALIZED = -32002;
 
 const INSTRUCTIONS = [
-  '장기 맥락 저장소. 세션 시작에 context_state 로 현재 이해 상태를 읽는다.',
-  '결정·제약·정정·선호·목표·미해결 질문이 생기면 context_apply 로 기록한다(사용자가 말함 = confirmed, 에이전트 추론 = inferred).',
-  '사용자가 추론을 확인하면 CONFIRM, 틀렸다고 하면 REJECT, 내용이 바뀌면 UPDATE.',
-  '상태로 답할 수 없으면 context_recall(질문 문장 그대로 가능, queries 에 다른 낱말 묶음 2~3개를 항상 함께), 발췌가 잘렸으면 context_read, 끝내 못 찾았거나 틀렸던 질문은 context_probe 로 남긴다.',
+  'Long-term context store. At session start, read the current understanding state with context_state.',
+  'When a decision, constraint, correction, preference, goal or open question comes up, record it with context_apply (said by the user = confirmed, inferred by the agent = inferred).',
+  'When the user confirms an inference, CONFIRM it; when the user says it is wrong, REJECT it; when the content changes, UPDATE it.',
+  'When the state cannot answer, use context_recall (a question sentence works as the query; always also pass 2-3 different keyword sets in queries), context_read when an excerpt is cut, and context_probe to record questions you finally could not answer or got wrong.',
 ].join(' ');
 
 /**

@@ -10,7 +10,7 @@ It runs as an MCP server (stdio) or a CLI on Node 22's built-in `node:sqlite`. R
 
 [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
-Listed on [Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context): see the tool list and quality score there, and try the server online with the MCP Inspector.
+Listed on [Glama](https://glama.ai/mcp/servers/kimseungdae/agent-longterm-context): see the tool list and quality score there, and try the server online with the MCP Inspector. To run it in Docker: `docker build -t alc . && docker run -i --rm -v alc-data:/data alc` (stdio, bank `default`, data in the `alc-data` volume).
 
 ## What it feels like
 
@@ -308,7 +308,7 @@ node bin/alc.mjs migrate transcripts --apply       # Claude Code and Codex trans
 - Banks follow the hook rule: `--bank` > `ALC_BANK` > folder mappings in `config.json` (with mappings, only mapped folders are imported) > `default`. An edited source updates its item instead of adding a new one, and items a user rejected, replaced, or confirmed are left alone. A state item already migrated into another bank stays there and is updated there (`다른 뱅크에 있음`); if another bank cannot be read, nothing is written.
 - **Before `--apply`**: map each project folder to its bank in `config.json` first. Hooks with a per-project `--bank` alone do not tell migrate where a folder belongs, so everything lands in `default`. Transcript import is tracked per bank, so changing a mapping after importing transcripts imports them again into the new bank. If a hook already logs prompts (`auto-recall --log`), migrated transcripts repeat those prompts.
 
-Tool output is currently written in Korean (section titles and labels such as `10일 전`, "10 days ago"). The benchmark ran with these labels.
+Tool definitions (titles, descriptions, input schemas) and the MCP server instructions are in English. Tool output is currently written in Korean (section titles and labels such as `10일 전`, "10 days ago"). The benchmark ran with these labels.
 
 ---
 
