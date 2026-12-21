@@ -1712,8 +1712,13 @@ export class Store {
    */
   adaptiveLaterMinWeight() {
     if (!this.passagesReady()) return 4.5;
-    const n = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
+    const n = this.passageCount();
     return Math.max(4.5, Math.min(20, 2.2 * Math.log(1 + Math.max(1, n) / 5)));
+  }
+
+  /** 패시지 수(원문 순위 검색의 희귀도 가중치 분모). @returns {number} */
+  passageCount() {
+    return /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
   }
 
   /**
