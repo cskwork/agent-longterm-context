@@ -40,6 +40,8 @@ export const MAIN = 'main';
 
 export const LIMITS = { subject: 200, body: 4000, text: 20000, reason: 1000, question: 1000, note: 2000, session: 200, ref: 32 };
 const SCHEMA_VERSION = 4;
+/** WAL 파일 크기 상한(넘으면 쓰기 뒤 TRUNCATE 체크포인트, 다시 쓰일 때 이 크기로 줄임) */
+const WAL_LIMIT_BYTES = 64 * 1024 * 1024;
 /** 검색어 하나당 모으는 후보 수 상한 */
 export const CANDIDATES_PER_TERM = 1000;
 /** 순위 검색에 쓰는 검색어 최대 개수(질문 앞쪽부터). 긴 붙여넣기에서 회상 시간을 묶어 둔다 */
@@ -412,7 +414,8 @@ export class Store {
     if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-    if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL;');
+    // WAL 은 체크포인트로 처음부터 다시 쓰일 때 이 크기로 줄인다(커진 파일이 그대로 남지 않게)
+    if (file !== ':memory:') this.db.exec(`PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = ${WAL_LIMIT_BYTES};`);
     /** 스키마 갱신이 끝나지 않았으면 진행 정도(이 프로세스는 패시지 색인을 쓰지 않는다) @type {{done: number, total: number}|null} */
     this.upgradePending = null;
     this.#migrate(upgradeMs);
@@ -579,11 +582,38 @@ export class Store {
       const result = fn();
       this.db.exec('COMMIT');
       committed = true;
+      this.#trimWal();
       return result;
     } finally {
       if (!committed) this.db.exec('ROLLBACK');
     }
   }
+
+  /**
+   * 쓰기 뒤 WAL 이 WAL_LIMIT_BYTES 를 넘었으면 TRUNCATE 체크포인트로 줄인다. 자동 체크포인트(PASSIVE)는 읽는 연결이
+   * 끊이지 않으면 WAL 을 처음으로 되돌리지 못해, 다른 세션이 계속 쓰는 동안 훅이 읽으면 WAL 이 수 GB 까지 커졌다
+   * (2026-12-18, 10ms 마다 쓰기: 1,170초에 8,977MB). 읽는 연결을 busy_timeout 까지 기다리며, 실패해도 쓰기는 이미 끝났다.
+   */
+  #trimWal() {
+    if (this.file === ':memory:') return;
+    try {
+      if (fs.statSync(`${this.file}-wal`).size <= WAL_LIMIT_BYTES) return;
+      this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    } catch {
+      // WAL 파일이 없거나 체크포인트가 막히면 다음 쓰기에서 다시 시도한다
+    }
+  }
+
+  /**
+   * 틀 줄·노트 근사 색인 캐시를 고정한다(on) 또는 푼다(off). 고정하면 마지막 원문 id 가 바뀌어도 이미 만든 캐시를 쓴다.
+   * 한 번의 회상(훅 호출·context_recall)이 원장을 여러 번 조립하는 동안 다른 세션이 쓰면, 쓸 때마다 캐시가 비워져
+   * 색인을 수천 번 다시 만들었다(2026-12-18, 10ms 마다 쓰기: 훅 한 번 296초). @param {boolean} on
+   */
+  freezeTemplates(on) {
+    this.#templatesFrozen = on;
+  }
+
+  #templatesFrozen = false;
 
   // ───────────────────────── 원문 ─────────────────────────
 
@@ -1557,6 +1587,7 @@ export class Store {
    * @returns {Set<string>}
    */
   templateLineSet() {
+    if (this.#templatesFrozen && this.#templateCache) return this.#templateCache.set;
     const last = /** @type {any} */ (this.db.prepare('SELECT MAX(id) AS id FROM events').get()).id ?? 0;
     if (this.#templateCache?.last === last) return this.#templateCache.set;
     const set = new Set();
@@ -1582,6 +1613,7 @@ export class Store {
    * @returns {{size: number, has: (line: string) => boolean}}
    */
   nearTemplateIndex() {
+    if (this.#templatesFrozen && this.#nearCache) return this.#nearCache.index;
     const last = /** @type {any} */ (this.db.prepare('SELECT MAX(id) AS id FROM events').get()).id ?? 0;
     if (this.#nearCache?.last === last) return this.#nearCache.index;
     const rows = /** @type {{id: number, text: string}[]} */ (this.db.prepare(`SELECT id, text FROM events WHERE role = 'note' ORDER BY id DESC LIMIT ${TEMPLATE_SCAN_EVENTS}`).all());

@@ -625,9 +625,15 @@ export const TOOLS = [
     run(a, ctx) {
       const store = ctx.store(a.bank);
       const d = ctx.config.recall;
-      const r = store.recall({ query: a.query, queries: a.queries ?? [], skipSessions: a.skip_sessions ?? [], since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8, excludeRoles: d.excludeRoles, recency: d.recency, passages: d.ledger === 'focus', project: a.project ?? null, projectScope: d.projectScope ?? 'prefer', aliases: d.aliases !== false, customAliases: typeof d.aliases === 'object' ? d.aliases : undefined });
-      const v = recallView(r, a.depth ?? 'raw', checkBudget(a.budget ?? d.budget ?? DEFAULT_RECALL_BUDGET), store, { ledger: d.ledger });
-      return { data: { ...r, diagnostics: v.diagnostics }, text: v.text };
+      // 회상 한 번 동안 틀 줄 캐시를 고정한다(다른 세션의 쓰기마다 다시 만들지 않게)
+      store.freezeTemplates(true);
+      try {
+        const r = store.recall({ query: a.query, queries: a.queries ?? [], skipSessions: a.skip_sessions ?? [], since: a.since, until: a.until, status: a.status ?? 'all', limit: a.limit ?? 8, excludeRoles: d.excludeRoles, recency: d.recency, passages: d.ledger === 'focus', project: a.project ?? null, projectScope: d.projectScope ?? 'prefer', aliases: d.aliases !== false, customAliases: typeof d.aliases === 'object' ? d.aliases : undefined });
+        const v = recallView(r, a.depth ?? 'raw', checkBudget(a.budget ?? d.budget ?? DEFAULT_RECALL_BUDGET), store, { ledger: d.ledger });
+        return { data: { ...r, diagnostics: v.diagnostics }, text: v.text };
+      } finally {
+        store.freezeTemplates(false);
+      }
     },
   },
   {

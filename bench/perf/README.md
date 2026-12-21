@@ -61,3 +61,27 @@ Files: [before](results/upgrade-182k-before.json) · [after](results/upgrade-182
 - **After**, every hook but the last printed one line (`Memory (bank=…) is rebuilding its search index after an update (23,000 of 182,000 events, 12%), so memory was not searched for this prompt. …`, 326–328 characters) and returned. The last hook finished the upgrade and attached the normal recall output, 8,767 characters, the same length as with the old code. Each process committed its progress, so a killed hook loses at most one chunk.
 - **Over the limit.** 2 of 55 hook processes took more than 10 s (10.0 and 11.3 s in run 2, while the load from the other jobs grew), which exceeds the Pi and Hermes recall limit of 10 s. Being killed there is safe: the chunk in progress is rolled back and the next call continues. In one process on the same copy (no process start), each open spent 4.2–5.2 s, including the last chunk and the table swap.
 - **Not measured:** an idle machine, and the author's real bank.
+
+## The hook while another session keeps writing (2026-12-18 to 21)
+
+[write-load.mjs](write-load.mjs) restores a 50,000-message LongMemEval-S bank, starts a writer process that logs a
+300-character chat line through `Store.log` every 10 ms, and runs the single `alc auto-recall` hook on 100 question
+texts (first prompt of a new session each). No LLM, no cost.
+
+```sh
+node bench/perf/write-load.mjs --data longmemeval_s_cleaned.json --home <dir> --queries 100 --out write-load.json
+```
+
+| Code | Hook p50 | p95 | max | Largest WAL |
+|---|---|---|---|---|
+| before (v0.9.9 candidate, 2026-12-18) | — | one call: **296,513 ms** | — | **8,977 MB** after 1,170 s |
+| v0.9.9 | 975 ms | **1,349 ms** | 2,833 ms | **6 MB** |
+
+- **Cause.** The template-line and near-duplicate note caches are keyed by the newest event id. One hook call renders
+  the ledger several times to fit its character cap, and every concurrent write emptied both caches in the middle of
+  the call, so they were rebuilt thousands of times. The automatic WAL checkpoint (PASSIVE) cannot restart the WAL
+  while readers keep coming, so it grew without bound.
+- **Fix.** The caches are fixed for one hook call or one `context_recall` (`Store.freezeTemplates`). After a write, a
+  WAL over 64 MB is checkpointed with `TRUNCATE`, and `journal_size_limit` is 64 MB.
+- The "before" numbers come from the split-hook work (see [hook-parts-v0.9.9](results/hook-parts-v0.9.9/README.md)):
+  the same bank and writer, a single call measured before the fix. The v0.9.9 run: [write-load-50k-v0.9.9.json](results/write-load-50k-v0.9.9.json).

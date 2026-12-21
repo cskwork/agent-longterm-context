@@ -253,6 +253,8 @@ async function autoRecall(args) {
     const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
     if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
     const store = ctx.store(bank);
+    // 훅 호출 한 번 동안 틀 줄 캐시를 고정한다: 글자 상한에 맞추느라 원장을 여러 번 조립하는 사이 다른 세션이 쓰면 색인을 계속 다시 만든다
+    store.freezeTemplates(true);
     // 큰 뱅크의 스키마 갱신이 이 훅의 시간 상한 안에 끝나지 않았다: 회상하지 않고 한 줄만 붙인다(다음 훅이 이어 간다)
     if (!store.passagesReady()) {
       const note = `${UPGRADING(bank, /** @type {{done: number, total: number}} */ (store.upgradePending))}\n`;
