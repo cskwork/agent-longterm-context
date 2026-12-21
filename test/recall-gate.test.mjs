@@ -488,3 +488,68 @@ test('4차 2: 강한 항목이 예산에 잘려 다 빠지면 "모두 약함"이
   assert.match(r.out, /did not fit/);
   assert.match(r.out, /Possible matches: #\d+ zircon note/);
 });
+
+// ── 0.10.6: 게이트 안내를 표시 파일(ptr#·ptrev#)에 남겨 이후 프롬프트에서 다시 내지 않는다 ──
+
+/** 흔한 낱말 원문 둘(deploy), 드문 낱말 원문 하나(zircon), 작업 흔적 하나(art1). 첫 프롬프트를 지난 세션 sess1 의 표시 파일을 만든다 */
+function seedPointers(home, markerText = '') {
+  const store = new Store({ file: bankFile(home, 'g'), bank: 'g' });
+  const events = [];
+  for (let i = 0; i < 60; i++) events.push({ role: 'user', session: `bg${i}`, ts: new Date(Date.UTC(2026, 10, 1 + (i % 28), 9, i)).toISOString(), text: i < 2 ? `deploy build ${i} to staging` : `routine filler ${i} note` });
+  events.push({ role: 'user', session: 'strong', ts: '2026-12-05T10:00:00.000Z', text: 'zircon rollout plan for the quarter' });
+  store.importEvents(events);
+  store.noteSession({ session: 'art1', project: 'proj-x', kind: 'main', lastTs: '2026-12-06T10:00:00.000Z', files: ['scripts/deploy.sh'], commands: ['bash scripts/deploy.sh'] });
+  store.close();
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ recall: { gate: { minTermWeight: 3.6, minSupport: 3 } } }));
+  const marker = path.join(home, 'recalled', 'g', crypto.createHash('sha1').update('sess1').digest('hex'));
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, markerText);
+  return marker;
+}
+const laterPrompt = (home, prompt) => alc(home, ['auto-recall', '--bank', 'g', '--session', 'sess1', '--cwd', '/tmp', '--later-min-weight', '1', '--prompt', prompt]);
+const pointerIds = (/** @type {string} */ out) => [...out.matchAll(/(?:^|[\s:·])((?:ev)?#\d+) /g)].map((m) => m[1]);
+
+test('0.10.6: 게이트 안내는 이후 프롬프트 3개에 걸쳐 같은 #id·ev#id 를 다시 내지 않는다', () => {
+  const home = tmpHome();
+  seedPointers(home);
+  const seen = new Set();
+  let first = true;
+  for (const p of ['zircon deploy', 'quarter rollout zircon deploy again', 'zircon deploy rollout']) {
+    const r = laterPrompt(home, p);
+    assert.equal(r.code, 0, r.err);
+    const hintIds = (r.out.match(/Possible matches[^\n<]*/g) ?? []).flatMap(pointerIds);
+    if (first) assert.ok(hintIds.some((h) => h.startsWith('ev#')), r.out);
+    for (const h of hintIds) assert.ok(!seen.has(h), `${h} 를 다시 냄: ${r.out}`);
+    hintIds.forEach((h) => seen.add(h));
+    first = false;
+  }
+});
+
+test('0.10.6: 표시 파일 줄은 모두 id 형식이고, 작업 흔적 안내는 남기지 않는다', () => {
+  const home = tmpHome();
+  const marker = seedPointers(home);
+  const r = laterPrompt(home, 'zircon deploy');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /work trace art1/);
+  laterPrompt(home, 'quarter rollout zircon deploy again');
+  const lines = fs.readFileSync(marker, 'utf8').split('\n').filter(Boolean);
+  for (const l of lines) assert.match(l, /^(\d+|item#\d+|ptr#\d+|ptrev#\d+)$/, `표시 파일 줄: ${JSON.stringify(l)}`);
+  assert.ok(lines.some((l) => l.startsWith('ptrev#')), lines.join(','));
+});
+
+test('0.10.6: ptr 줄이 없는 0.10.5 표시 파일도 읽고, ptrev 줄이 있으면 그 제목은 다시 내지 않는다', () => {
+  // 0.10.5 형식: 붙인 원문 id 와 item#id 만. 붙인 원문(61 = zircon 원문)은 다시 붙이지 않는다
+  const old = tmpHome();
+  seedPointers(old, '61\nitem#999\n');
+  const r1 = laterPrompt(old, 'zircon deploy');
+  assert.equal(r1.code, 0, r1.err);
+  assert.doesNotMatch(r1.out, /ev#61 /);
+  assert.match(r1.out, /ev#2 /);
+  // 새 형식: ptrev#2 가 있으면 ev#2 제목은 다시 내지 않는다
+  const neu = tmpHome();
+  seedPointers(neu, '61\nptrev#2\n');
+  const r2 = laterPrompt(neu, 'zircon deploy');
+  assert.equal(r2.code, 0, r2.err);
+  assert.doesNotMatch(r2.out, /ev#2 /);
+  assert.match(r2.out, /ev#1 /);
+});

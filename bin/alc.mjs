@@ -207,6 +207,22 @@ ${hints.length ? `Possible matches: ${hints.join(' · ')}\n` : ''}If this messag
 </memory pointer>
 `;
 
+/**
+ * 세션 표시 파일을 읽는다. 줄: <ev id>(붙인 원문) · item#<id>(붙인 항목) · ptr#<id>·ptrev#<id>(안내로 보여 준 게이트 제목, 0.10.6).
+ * 0.10.5 까지의 표시 파일(ptr 줄 없음)도 그대로 읽는다. 모르는 줄은 무시한다.
+ * @param {string} file
+ */
+function readMarker(file) {
+  const out = { events: new Set(), items: new Set(), pointedItems: new Set(), pointedEvents: new Set() };
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = /^(item#|ptr#|ptrev#)?(\d+)$/.exec(line.trim());
+    if (!m) continue;
+    const id = Number(m[2]);
+    (m[1] === 'item#' ? out.items : m[1] === 'ptr#' ? out.pointedItems : m[1] === 'ptrev#' ? out.pointedEvents : out.events).add(id);
+  }
+  return out;
+}
+
 async function autoRecall(args) {
   const t0 = performance.now();
   const c0 = process.cpuUsage();
@@ -293,6 +309,11 @@ async function autoRecall(args) {
     let gateCut = false;
     /** @type {string[]} 게이트가 뺀 단위의 제목(안내 줄) */
     let gateHints = [];
+    /**
+     * 이 세션에서 이미 안내로 보여 준 게이트 제목(표시 파일의 ptr#·ptrev# 줄). 이후 프롬프트에서 다시 내지 않는다.
+     * 0.10.5 는 이것이 없어, 0.10.4 가 한 번 붙이고 끝낸 원문·항목이 제목으로 매 프롬프트 다시 나왔다.
+     */
+    let gateSkip = { items: /** @type {Set<number>} */ (new Set()), events: /** @type {Set<number>} */ (new Set()) };
     /** @type {string[]} */
     let gateTerms = [];
     /**
@@ -310,7 +331,9 @@ async function autoRecall(args) {
       const removedItems = r.items.filter((it) => pruned.removed.items.includes(it.id));
       const removedEvents = units.weakSessionEvents.filter((e) => pruned.removed.sessions.includes(e.session ?? `ev:${e.id}`));
       gateRemoved = pruned.removed.items.length + pruned.removed.sessions.length + pruned.removed.artifacts.length;
-      gateHints = gateRemoved ? removedHints(store.pointers({ freshItems: removedItems, freshEvents: removedEvents, max: 5 }), pruned.removed.artifacts) : [];
+      const hintItems = removedItems.filter((it) => !gateSkip.items.has(it.id));
+      const hintEvents = removedEvents.filter((e) => !gateSkip.events.has(e.id));
+      gateHints = gateRemoved ? removedHints(store.pointers({ freshItems: hintItems, freshEvents: hintEvents, max: 5 }), pruned.removed.artifacts) : [];
       // 뺀 것이 없으면 받은 글 그대로 붙인다(예산 때문에 내용 줄이 없는 글도 게이트를 끈 것과 같게)
       if (!pruned.touched) return text;
       if (/^(- |▶ |### )/m.test(pruned.text)) return pruned.text;
@@ -319,7 +342,8 @@ async function autoRecall(args) {
       const shownSessions = new Set([...text.matchAll(/· 세션 (\S+) ·/g)].map((m) => m[1]));
       const cutStrong = r.items.filter((it) => !shownItems.has(it.id) && !units.weakItems.has(it.id));
       gateCut = cutStrong.length > 0 || r.items.some((it) => !shownItems.has(it.id)) || r.sessions.some((g) => g.session && !shownSessions.has(g.session));
-      if (cutStrong.length) gateHints = [...new Set([...store.pointers({ freshItems: cutStrong, max: 5 }), ...gateHints])].slice(0, 5);
+      const cutHint = cutStrong.filter((it) => !gateSkip.items.has(it.id));
+      if (cutHint.length) gateHints = [...new Set([...store.pointers({ freshItems: cutHint, max: 5 }), ...gateHints])].slice(0, 5);
       return null;
     };
     /**
@@ -487,9 +511,10 @@ ${bd}${hintLine()}
         return prefixOut ? { out: `${prefixOut}${o}`, body: `${prefixOut}${bd}`, fitLen } : { out: o, body: bd, fitLen };
       }));
     } else if (searchable && laterBudget > 0) {
-      const markerLines = fs.readFileSync(/** @type {string} */ (marker), 'utf8').split('\n').filter(Boolean);
-      const attached = new Set(markerLines.filter((l) => !l.startsWith('item#')).map(Number));
-      const attachedItems = new Set(markerLines.filter((l) => l.startsWith('item#')).map((l) => Number(l.slice(5))));
+      const marked = readMarker(/** @type {string} */ (marker));
+      const attached = marked.events;
+      const attachedItems = marked.items;
+      gateSkip = { items: marked.pointedItems, events: marked.pointedEvents };
       const own = new Set([session, `conversation:${session}`]);
       /** @param {any} e */
       const fresh = (e) => !own.has(e.session) && !attached.has(e.id);
@@ -553,7 +578,8 @@ ${t}
       const ptrSuffix = pointerHints.length ? ` | Possible matches: ${pointerHints.join(' · ')}` : '';
       out = `<memory reminder>${REMINDER(bank)}${ptrSuffix}</memory reminder>\n`;
     }
-    // The marker lists the event ids (and item#<id>) already attached in this session, one per line.
+    // The marker lists the event ids (and item#<id>) already attached in this session, one per line,
+    // plus ptr#<id> / ptrev#<id> for gate hints actually printed (so the same hint is not repeated every turn).
     const shownEvIds = [...body.matchAll(/ev#(\d+)/g)].map((m) => `${m[1]}\n`);
     // Read only the two structured item sections that survived both output caps.
     // Continuation prose, source citations, and pointer hints do not deliver a state item.
@@ -562,7 +588,9 @@ ${t}
     const stateText = section.startsWith('## 상태 항목\n') ? section : '';
     const shownItems = [...(confirmedText + stateText).matchAll(/^- #(\d+) \[/gm)].map((m) => m[1]);
     const shownItLines = [...new Set(shownItems)].map((id) => `item#${id}\n`);
-    const shownIds = [...shownEvIds, ...shownItLines].join('');
+    // 게이트 안내 중 실제로 나간 #id·ev#id 제목만 남긴다(작업 흔적 "work trace …" 은 id 가 없어 남기지 않는다)
+    const ptrLines = gateTh && out ? gateHints.filter((h) => /^(ev)?#\d+ /.test(h) && out.includes(h)).map((h) => h.replace(/^(ev)?#(\d+) .*$/s, (_, ev, id) => `${ev ? 'ptrev' : 'ptr'}#${id}\n`)) : [];
+    const shownIds = [...shownEvIds, ...shownItLines, ...ptrLines].join('');
     if (marker && !repeat && out) {
       fs.mkdirSync(path.dirname(marker), { recursive: true });
       fs.writeFileSync(marker, shownIds);

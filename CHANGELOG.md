@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.6 · 2026-12-21
+
+Gate hints are shown once per session. 0.10.5 listed the same weak titles again on every later prompt.
+
+- **Problem.** In 0.10.4 a weakly matched excerpt that was attached once was recorded in the session marker and never attached again. The 0.10.5 gate removes such units and lists their titles instead, but titles were not recorded, so the same `ev#…`/`#…` titles came back on every later prompt of the session.
+- **Fix.** When a gate title `#id` or `ev#id` is printed (first or later prompt, in `Possible matches`, the reminder line or `<memory pointer>`), the session marker gets a `ptr#id` or `ptrev#id` line. Later prompts skip gate titles already recorded, whether units are attached or not. Removed work-trace lines (`work trace <session>`) have no id; they stay display text and never go into the marker. Markers written by 0.10.5 and earlier (event ids and `item#id` only) are read as before; unknown lines are ignored.
+- **Unchanged.** With the gate off, or when nothing is weak, output is byte-identical to 0.10.4 on all 53 replayed prompts (first and later, `adaptiveBudget` on and off). Pointers for weak state items that 0.10.4 already listed are not recorded and behave as before.
+- **Measured.** On the 53-prompt replay with the gate on, one later prompt changed: a title already shown on its first prompt (`#199`) is no longer repeated, so the five-title line shows the next weak candidate. Attached units, precision (22.0%) and retention (49/49) are the same as 0.10.5.
+- **Checks.** 260 tests (3 new; they fail on 0.10.5).
+
 ## 0.10.5 · 2026-12-21
 
 Auto-recall leaves out weakly matched memory. Strong matches are attached as before; weak ones are listed by title only.
