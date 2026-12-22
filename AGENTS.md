@@ -47,7 +47,7 @@
      }
    }
    ```
-   자동 회상은 세션마다 첫 프롬프트에서 한 번 크게 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 이 대화에 없는 새 기억이 강하게 맞거나(뱅크 크기에 맞춰 자동 정규화, `laterMinWeight` 로 고정 가능) 확정된 상태 제약·결정이 맞을 때 `laterBudget`(기본 8000)으로 붙인다. 붙일 것이 없으면 후보 제목(`Possible matches`, `laterMode: "pointers"`)과 함께 한 줄 안내만 붙인다(`reminder`). 첫 프롬프트에는 질의와 상관없이 같은 프로젝트(git 저장소, 워크트리 우선)의 직전 사람 세션 끝부분·수정 파일/명령 요약(`continuation`, `continuationBudget` 1400)과 현재 프로젝트·전역의 확정 제약(`injectConfirmed`, 최대 400토큰)을 `budget` 안에서 먼저 붙인다. 전역 단일 뱅크에서는 `projectScope`(기본 `"prefer"`)로 현재 프로젝트 세션을 우선한다. 도메인 코딩 약어·한영 교차 별칭(`aliases`, 기본 켬, `<ALC_HOME>/aliases.json` 확장 가능)이 자동 적용된다. 동작과 측정: [bench/session-recall/README.md](bench/session-recall/README.md).
+   자동 회상은 세션마다 첫 프롬프트에서 한 번 크게 붙이고(`firstPromptOnly`, 기본 켬), 그 뒤 프롬프트에는 이 대화에 없는 새 기억이 강하게 맞거나(뱅크 크기에 맞춰 자동 정규화, `laterMinWeight` 로 고정 가능) 확정된 상태 제약·결정이 맞을 때 `laterBudget`(기본 8000)으로 붙인다. 붙일 것이 없으면 후보 제목(`Possible matches`, `laterMode: "pointers"`)과 함께 한 줄 안내만 붙인다(`reminder`). 첫·이후 프롬프트 모두 정밀도 게이트(`gate`, 기본 켬)가 질의의 드문 내용 낱말을 거의 담지 않은 상태 항목·세션 묶음·작업 흔적을 빼고 제목만 한 줄로 남기며, 모두 약하면 `context_recall` 을 부르라는 안내(`<memory pointer>`)만 붙인다(끄기: `"gate": false`, `ALC_RECALL_GATE=off`, `--no-gate`). 첫 프롬프트에는 질의와 상관없이 같은 프로젝트(git 저장소, 워크트리 우선)의 직전 사람 세션 끝부분·수정 파일/명령 요약(`continuation`, `continuationBudget` 1400)과 현재 프로젝트·전역의 확정 제약(`injectConfirmed`, 최대 400토큰)을 `budget` 안에서 먼저 붙인다. 전역 단일 뱅크에서는 `projectScope`(기본 `"prefer"`)로 현재 프로젝트 세션을 우선한다. 도메인 코딩 약어·한영 교차 별칭(`aliases`, 기본 켬, `<ALC_HOME>/aliases.json` 확장 가능)이 자동 적용된다. 동작과 측정: [bench/session-recall/README.md](bench/session-recall/README.md).
 7. Claude Code — MCP 를 사용자 범위로 등록한다. `--bank` 를 주지 않으면 작업 폴더의 연결로 뱅크가 정해진다.
    ```sh
    claude mcp add --scope user agent-longterm-context -- node <REPO>/src/mcp.mjs

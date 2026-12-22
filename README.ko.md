@@ -251,6 +251,8 @@ https://github.com/kimseungdae/agent-longterm-context 를 clone 하고 AGENTS.md
 }
 ```
 
+- **정밀도 게이트**(기본 켬): 자동 회상은 질의의 흔한 낱말로만 걸린 상태 항목·원문 세션·작업 흔적을 붙이지 않고, 제목만 한 줄(`Possible matches (weak, not attached)`, 이후 프롬프트는 기존의 약하게 맞은 항목 줄)로 남긴다. 모두 약하면 `context_recall` 을 부르라는 짧은 `<memory pointer>` 만 붙인다. 강하게 맞은 기억은 전처럼 붙는다. 끄려면 `recall` 에 `"gate": false`, 또는 `ALC_RECALL_GATE=off`, `--no-gate`. 기준을 고정하려면 `"gate": {"minSupport": 5, "minTermWeight": 2.5}`.
+
 ALC 자체는 **LLM을 전혀 호출하지 않고** 현재 클라이언트에서 사용 중인 모델(Opus·Sonnet·`gpt-6.2-sol` 등)에 이 기억 원장을 붙여 줍니다. 경량 모델 기준 LongMemEval-S 50문항 `focus @6k` 실측에서도 `gpt-6-luna` (`low`) 88.0%, `claude-haiku-5-5` 86.0%를 기록했습니다.
 
 ### 직접 설치할 때
