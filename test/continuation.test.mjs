@@ -347,3 +347,33 @@ test('auto-recall 이후 프롬프트: 이 세션의 답을 인용한 줄로는 
   // 인용이 아닌 같은 낱말은 그대로 검색한다
   assert.match(hook('결제 정산 배치 재시도 로직 점검 타임아웃 원인 다시').out, /<memory hits/);
 });
+
+test('auto-recall: 긴 질문(머리말이 예산보다 김)에서도 이어하기·확정 규칙·찾은 원문을 싣는다', () => {
+  const home = tmpHome();
+  const repo = path.join(home, 'proj');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const file = path.join(home, 'prev.jsonl');
+  const at = (sessionId, ts, role, text) => ({ type: role, sessionId, cwd: repo, timestamp: ts, message: { role, content: role === 'user' ? text : [{ type: 'text', text }] } });
+  fs.writeFileSync(file, `${[
+    at('older', '2026-11-20T00:00:00Z', 'user', 'quartzite 결제 오류의 원인은 시간대 변환이었다'),
+  ].map((r) => JSON.stringify(r)).join('\n')}\n`);
+  assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', file]).code, 0);
+  fs.writeFileSync(file, `${[
+    at('prev', '2026-12-01T00:00:00Z', 'user', '로그인 화면 고쳐줘'),
+    at('prev', '2026-12-01T00:01:00Z', 'assistant', '다음은 회원가입 화면입니다.'),
+  ].map((r) => JSON.stringify(r)).join('\n')}\n`);
+  assert.equal(alc(home, ['import-transcript', '--bank', 'h', '--file', file]).code, 0);
+  assert.equal(alc(home, ['apply', '--bank', 'h', '--ops', JSON.stringify([{ op: 'ADD', kind: 'constraint', subject: '배포 규칙', body: '금요일에는 배포하지 않는다', certainty: 'confirmed' }, { op: 'ADD', kind: 'fact', subject: 'quartzite 결제 오류', body: '서머타임 규칙이 빠져 있었다', certainty: 'inferred' }])]).code, 0);
+  const long = `quartzite 결제 ${Array.from({ length: 1200 }, (_, i) => `낱말${i}`).join(' ')}`;
+  for (const budget of [700, 1000, 3000]) {
+    const r = alc(home, ['auto-recall', '--bank', 'h', '--budget', String(budget)], JSON.stringify({ prompt: long, session_id: `n${budget}`, cwd: repo }));
+    assert.equal(r.code, 0, r.err);
+    assert.doesNotMatch(r.err, /INVALID_INPUT/, `budget ${budget}`);
+    assert.match(r.out, /다음은 회원가입 화면입니다/, `이어하기 (budget ${budget})`);
+    assert.match(r.out, /금요일에는 배포하지 않는다/, `확정 규칙 (budget ${budget})`);
+    assert.match(r.out, /서머타임 규칙이 빠져 있었다/, `상태 항목 (budget ${budget})`);
+    assert.match(r.out, /시간대 변환이었다/, `찾은 원문 (budget ${budget})`);
+    assert.ok(estimateTokens(r.out) <= budget + 60, `budget ${budget}: ${estimateTokens(r.out)}`);
+    assert.doesNotMatch(r.out, /낱말200/, '질문을 다시 싣지 않는다');
+  }
+});

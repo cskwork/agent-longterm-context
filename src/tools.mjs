@@ -232,6 +232,16 @@ function compactStateHeader(st, n, room) {
   return candidates.find((h) => estimateTokens(h.join('\n')) <= room) ?? candidates[candidates.length - 1];
 }
 
+/**
+ * 회상 글의 첫 줄. 질문은 이미 대화에 있으므로 앞부분만 싣는다. 통째로 실으면 긴 질문에서 머리말만으로 예산을 넘겨 회상 전체가 오류로 사라진다.
+ * @param {ReturnType<Store['recall']>} r @param {number} room 머리말이 쓸 수 있는 근사 토큰
+ */
+function recallTitle(r, room) {
+  const range = `${r.since ? `, since ${r.since}` : ''}${r.until ? `, until ${r.until}` : ''}`;
+  const titles = [80, 24].map((n) => `# 회상: ${JSON.stringify(preview(r.query, n))} (bank=${r.bank}, 검색어 ${preview(r.terms.join(' '), n)}${range})`);
+  return titles.find((t) => estimateTokens(t) * 2 <= room) ?? `# 회상 (bank=${r.bank}${range})`;
+}
+
 /** @param {ReturnType<Store['recall']>} r @param {'items'|'history'|'raw'} depth @param {number} limit @param {Store} store @param {{ledger?: 'session'|'hits'|'focus'}} [opts] */
 export function renderRecall(r, depth, limit, store, opts = {}) {
   return recallView(r, depth, limit, store, opts).text;
@@ -257,7 +267,7 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
       budget: limit,
     },
   });
-  const header = [`# 회상: ${JSON.stringify(r.query)} (bank=${r.bank}, 검색어 ${r.terms.join(' ')}${r.since ? `, since ${r.since}` : ''}${r.until ? `, until ${r.until}` : ''})`];
+  const header = [recallTitle(r, Math.max(MIN_BUDGET, Math.floor(limit / 2)) - FOOTER_RESERVE)];
   const found = r.items.length + r.probes.length + r.events.length;
   if (found === 0) header.push('', '(일치 없음. 다른 낱말로 다시 찾거나, 끝내 못 찾으면 context_probe 로 질문을 남길 것)');
   const skipNote = depth === 'raw' && r.skipped > 0 ? `이미 본 세션 ${r.skipped}개는 뺐다(skip_sessions).` : null;

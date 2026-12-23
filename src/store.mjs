@@ -71,9 +71,14 @@ export const MAX_SKIP_SESSIONS = 50;
 export const STALE_INFERRED_DAYS = 30;
 const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
-/** 틀 비교용 낱말: 소문자, 숫자가 든 낱말은 모두 '#'(시각·id 가 달라도 같은 틀). end 는 줄 안에서 그 낱말이 끝나는 위치 @param {string} line */
-function lineTokens(line) {
-  return [...line.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ norm: /\d/.test(m[0]) ? '#' : m[0].toLowerCase(), end: m.index + m[0].length }));
+/** 틀 비교용 낱말: 소문자, 숫자가 든 낱말은 모두 '#'(시각·id 가 달라도 같은 틀). end 는 줄 안에서 그 낱말이 끝나는 위치 @param {string} line @param {number} [limit] 앞에서 이만큼만 */
+function lineTokens(line, limit = Infinity) {
+  const out = [];
+  for (const m of line.matchAll(/[\p{L}\p{N}]+/gu)) {
+    if (out.length >= limit) break;
+    out.push({ norm: /\d/.test(m[0]) ? '#' : m[0].toLowerCase(), end: m.index + m[0].length });
+  }
+  return out;
 }
 
 // 틀 안의 값 칸("thread=없음" 과 "thread=1796620201.51")은 낱말 수가 달라질 수 있다. 어긋나면 양쪽을 TEMPLATE_SLOT 낱말까지 건너뛰어 다시 맞춘다.
@@ -1392,27 +1397,52 @@ export class Store {
    * @param {string} prompt @returns {{text: string, removedLines: number, removedTokens: number}}
    */
   stripTemplateLines(prompt) {
-    const lines = prompt.split(/\r?\n/);
+    const find = this.db.prepare(`SELECT e.id FROM events_words w JOIN events e ON e.id = w.rowid WHERE events_words MATCH ? AND e.role = 'user' ORDER BY e.id DESC LIMIT ${TEMPLATE_CANDIDATES}`);
+    const read = this.db.prepare('SELECT text FROM events WHERE id = ?');
+    const heads = (/** @type {{norm: string}[]} */ toks) => toks.slice(0, TEMPLATE_SLOT + 1).map((t) => t.norm);
+    /** 발화 id → 그 발화가 후보인 질문 줄들. 발화를 하나씩 한 번만 읽고 버린다(긴 질문은 같은 발화를 여러 줄이 후보로 삼는다). @type {Map<number, any[]>} */
+    const askers = new Map();
+    const rows = prompt.split(/\r?\n/).map((line, n) => {
+      const toks = lineTokens(line);
+      const row = { line, toks, head: heads(toks), prefixes: /** @type {number[]} */ ([]) };
+      const probe = toks.slice(0, TEMPLATE_MIN_TOKENS).filter((t) => t.norm !== '#');
+      if (n >= TEMPLATE_MAX_LINES || toks.length < TEMPLATE_MIN_TOKENS || probe.length === 0) return row;
+      for (const { id } of /** @type {any[]} */ (find.all(probe.map((t) => ftsPhrase(t.norm)).join(' AND ')))) {
+        const list = askers.get(id);
+        if (list) list.push(row);
+        else askers.set(id, [row]);
+      }
+      return row;
+    });
+    for (const [id, asking] of askers) {
+      const longest = asking.map(() => 0);
+      for (const l of String(/** @type {any} */ (read.get(id)).text).split(/\r?\n/)) {
+        // 두 줄의 첫 낱말들(TEMPLATE_SLOT + 1개)이 하나도 겹치지 않으면 templatePrefix 는 늘 0 이다. 겹칠 때만 줄 전체를 나눈다.
+        const head = heads(lineTokens(l, TEMPLATE_SLOT + 1));
+        /** @type {ReturnType<typeof lineTokens>|undefined} */
+        let toks;
+        asking.forEach((row, i) => {
+          if (!head.some((w) => row.head.includes(w))) return;
+          const p = templatePrefix(row.toks, toks ??= lineTokens(l));
+          if (p.matched >= TEMPLATE_MIN_TOKENS && p.len > longest[i]) longest[i] = p.len;
+        });
+      }
+      asking.forEach((row, i) => row.prefixes.push(longest[i]));
+    }
     const kept = [];
     let removedLines = 0;
     let removedTokens = 0;
-    const find = this.db.prepare(`SELECT e.text FROM events_words w JOIN events e ON e.id = w.rowid WHERE events_words MATCH ? AND e.role = 'user' ORDER BY e.id DESC LIMIT ${TEMPLATE_CANDIDATES}`);
-    lines.forEach((line, n) => {
-      const toks = lineTokens(line);
-      const probe = toks.slice(0, TEMPLATE_MIN_TOKENS).filter((t) => t.norm !== '#');
-      if (n >= TEMPLATE_MAX_LINES || toks.length < TEMPLATE_MIN_TOKENS || probe.length === 0) return kept.push(line);
-      const prefixes = find.all(probe.map((t) => ftsPhrase(t.norm)).join(' AND ')).map(({ text }) => Math.max(0, ...text.split(/\r?\n/).map((l) => {
-        const p = templatePrefix(toks, lineTokens(l));
-        return p.matched >= TEMPLATE_MIN_TOKENS ? p.len : 0;
-      })));
-      prefixes.sort((a, b) => b - a);
-      const k = prefixes[TEMPLATE_MIN_REPEATS - 1] ?? 0;
-      if (k < TEMPLATE_MIN_TOKENS) return kept.push(line);
+    for (const { line, toks, prefixes } of rows) {
+      const k = prefixes.sort((a, b) => b - a)[TEMPLATE_MIN_REPEATS - 1] ?? 0;
+      if (k < TEMPLATE_MIN_TOKENS) {
+        kept.push(line);
+        continue;
+      }
       removedTokens += k;
       const rest = k >= toks.length ? '' : line.slice(toks[k - 1].end);
       if (rest.trim() === '') removedLines++;
       else kept.push(rest);
-    });
+    }
     const textOut = kept.join('\n');
     // 개발자가 반복 입력한 도메인 질의 전체가 틀로 지워져 검색어가 0개가 되면 원래 질의를 유지한다
     if (removedTokens > 0 && rankTerms(prompt).length > 0 && (textOut.trim() === '' || rankTerms(textOut).length === 0)) {

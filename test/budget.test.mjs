@@ -189,3 +189,18 @@ test('context_read: 최소 예산에 요청 원문이 많아도 예산을 지키
   const evs = ids.map((id) => ({ id, ts: '2026-12-01T00:00:00.000Z', role: 'user', session: 's', text: '짧은 질문', asked: true }));
   for (const budget of [100, 101, 120]) checkReadNote(renderRead(evs, budget), ids, budget);
 });
+
+test('context_recall: 머리말은 긴 질문·검색어를 줄이고 작은 예산에도 맞춘다. 짧은 질문은 그대로', (t) => {
+  const ctx = toolCtx(t);
+  ctx.store().log({ role: 'user', session: 'old', text: 'quartzite 결제 오류' });
+  ctx.store().apply({ ops: [{ op: 'ADD', kind: 'fact', subject: 'quartzite 결제 오류', body: '시간대 변환이 원인', certainty: 'inferred' }] });
+  const query = `quartzite ${Array.from({ length: 60 }, (_, i) => `낱말${i}`).join(' ')}`;
+  const head = runTool('context_recall', { query }, ctx).text.split('\n')[0];
+  assert.match(head, /^# 회상: "quartzite 낱말0 .*…" \(bank=b, 검색어 quartzite .*…\)$/);
+  assert.ok(estimateTokens(head) < 200, `머리말 ${estimateTokens(head)}`);
+  assert.match(runTool('context_recall', { query: 'quartzite 결제' }, ctx).text, /^# 회상: "quartzite 결제" \(bank=b, 검색어 quartzite 결제\)/);
+  const short = (/** @type {number} */ budget) => runTool('context_recall', { query, budget }, ctx).text.split('\n')[0];
+  assert.equal(short(100), '# 회상 (bank=b)');
+  assert.equal(short(160), '# 회상 (bank=b)');
+  assert.match(short(300), /^# 회상: "quartzite 낱말0 [^"]{1,12}…" \(bank=b, 검색어 quartzite [^)]{1,16}…\)$/);
+});

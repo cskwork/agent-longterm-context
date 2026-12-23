@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.8 · 2026-12-23
+
+A long question no longer loses the whole automatic recall, and no longer takes most of a minute.
+
+- **Problem.** The first line of a recall block repeated the question and every search word. With a long prompt (a pasted brief or plan) that line alone was larger than the budget, so the block failed with `budget N 이 머리말조차 담지 못함` and the hook printed nothing: no previous session, no confirmed rules, no hits. The maintainer's two machines logged 219 such failures from 2026-12-21 to 12-23. In blocks that did print, the line took up to 7,525 characters and 27% of all recall text on the worst day of one machine.
+- **Problem.** Taking repeated template lines out of the question compared each of its first 60 lines with up to 200 earlier messages, and read and tokenised every message again for each line. With 50,000-character briefs in a 725 MB bank this step used 23.0 of 24.6 seconds, past the 15-second hook limit.
+- **Fix.** The line holds at most 80 characters of the question and 80 of the search words, 24 each when the budget is small, and neither when even that does not fit. The question is already in the conversation. The template step takes the earlier messages one at a time, compares each with all prompt lines that name it, and keeps only the lengths; it tokenises a line in full only when the first words overlap. The result is the same.
+- **Unchanged.** Ranking and gates. When 1,000 or more tokens are left for the recall block, the line stays as it was if the question and the joined search words each fit in 80 characters, apart from line breaks and repeated spaces.
+- **Known limit.** Below a budget of about 500, `context_recall` can still print more than its budget: the fixed heading of the source section alone takes about 90 tokens. 0.10.7 does the same for short questions. The hook has this limit too when the previous session and the rules leave little room: at budgets of 1,000 and 1,500 it printed up to 80 tokens more.
+- **Checks.** 266 tests (4 new; three of them fail on 0.10.7). On one machine 24 prompts that had failed were replayed: budget failures 6 on 0.10.7, 0 now (the other 18 are machine prompts, which 0.10.7 already skips). On the other, 16 of 16 failed prompts (36,000 to 52,000 characters) now return recall text in 4.3 to 11.3 seconds under a load of 35 on 10 cores; the template step alone went from 29.1 to 1.6 seconds with the same result.
+
 ## 0.10.7 · 2026-12-21
 
 Subagent reports no longer trigger auto-recall on the live hook. The 0.10.4 rule matched only the transcript form of the report.

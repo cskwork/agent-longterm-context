@@ -47,6 +47,32 @@ test('stripTemplateLines: 짧은 줄(낱말 3개 미만)과 사용자 발화가 
   assert.equal(s.stripTemplateLines('빌드와 테스트를 모두 통과했습니다 맞아?').text, '빌드와 테스트를 모두 통과했습니다 맞아?');
 });
 
+test('stripTemplateLines: 앞에 값 칸이 끼어 셋째 낱말부터 맞는 줄도 틀이다', (t) => {
+  const s = memStore(t);
+  for (const x of ['가나', '다라', '마바']) s.log({ role: 'user', session: x, text: `${x} 오전 공통 머리 낱말 순서 ${x}끝` });
+  assert.equal(s.stripTemplateLines('공통 머리 낱말 순서 새로운 부탁').text.trim(), '새로운 부탁');
+  const r = memStore(t);
+  for (const x of ['가나', '다라', '마바']) r.log({ role: 'user', session: x, text: `공통 머리 낱말 순서 ${x}끝` });
+  assert.equal(r.stripTemplateLines('12 34 공통 머리 낱말 순서 새로운 부탁').text.trim(), '새로운 부탁');
+});
+
+test('stripTemplateLines: 여러 줄의 후보로 거듭 나온 발화도 원문은 한 번만 읽는다', (t) => {
+  const s = memStore(t);
+  const report = (/** @type {string} */ state) => ['가', '나', '다', '라', '마', '바'].map((x) => `보고 항목 ${x} 상태 ${state}`).join('\n');
+  for (const state of ['정상', '지연', '완료', '보류']) s.log({ role: 'user', session: state, text: report(state) });
+  let reads = 0;
+  const prepare = s.db.prepare.bind(s.db);
+  s.db.prepare = (/** @type {string} */ sql) => {
+    const st = prepare(sql);
+    if (sql !== 'SELECT text FROM events WHERE id = ?') return st;
+    return { get: (/** @type {number} */ id) => { reads++; return st.get(id); } };
+  };
+  const r = s.stripTemplateLines(`${report('결제 오류')}\n처음 보는 줄은 그대로 남는다`);
+  assert.equal(r.removedTokens, 24);
+  assert.match(r.text, /처음 보는 줄은 그대로 남는다$/);
+  assert.equal(reads, 4);
+});
+
 test('cleanUrls: 깨진 URL 이 있어도 검색어를 만든다(예외를 던지지 않는다)', () => {
   assert.deepEqual(rankTerms('see http://% budget'), ['see', 'budget']);
   assert.deepEqual(rankTerms('bad https://github.com/a/repo/%E0%A4%A ledger'), ['bad', 'repo', 'ledger']);
