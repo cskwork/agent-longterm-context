@@ -57,7 +57,7 @@
 <!-- ============ 1. 표지 + 한 장 요약 ============ -->
 <section class="page">
   <div style="margin-top:2mm">
-    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.10.8 · 원본 v0.9.3·v0.9.5·v0.9.7 반영 · 기준 96dc086</span><span class="tag">2026-12-23 기준</span>
+    <span class="tag">cskwork/agent-longterm-context</span><span class="tag">v0.10.9 · 원본 v0.9.3·v0.9.5·v0.9.7 반영 · 기준 0cdcaba</span><span class="tag">2026-12-26 기준</span>
     <h1>agent-longterm-context<br><span style="font-size:15pt;color:#4b5563;font-weight:600">구조와 원리 — 다이어그램으로 읽기</span></h1>
     <p class="lead">한 줄 요약: <b>대화 원문은 손대지 않고 SQLite에 쌓기만 하고, 질문이 오면 낱말로 찾아서 "원장(ledger)"이라는 읽기 좋은 형태로 붙여 준다.</b> 그 위에 사용자의 결정·제약을 <b>명시적인 연산</b>으로 관리하는 "현재 이해 상태" 층이 따로 있다.</p>
   </div>
@@ -412,8 +412,9 @@
     <text x="20" y="300" font-size="9.5" fill="#4b5563">세션 이름이 없으면(벤치마크)</text>
     <text x="20" y="315" font-size="9.5" fill="#4b5563">매번 크게 회상한다.</text>
   </svg>
-  <figcaption>그림 6. <code>alc auto-recall</code>의 판단 흐름 (bin/alc.mjs 236–280행). <code>--every-prompt</code> 또는 <code>firstPromptOnly:false</code>면 매번 크게 회상.</figcaption>
+  <figcaption>그림 6. <code>alc auto-recall</code>이 붙일 기억을 고른다. <code>--every-prompt</code>를 쓰면 매번 전체 검색 결과를 붙인다.</figcaption>
   </figure>
+  <p class="small"><span class="nb">v0.10.9</span> Claude Code의 기본 훅은 검색이 10초를 넘기거나 뱅크 잠금이 풀리지 않으면 회상을 마치지 못했다고 알린다. 이때는 이미 보여 준 기억 목록을 바꾸지 않아 다음 질문에서 다시 찾을 수 있다.</p>
 
   <table>
     <tr><th>버전</th><th>이후 프롬프트 처리</th><th>근거 수치</th></tr>
@@ -671,13 +672,13 @@
       <text x="410" y="362">회상 진단값(diagnostics)</text><text x="410" y="374">세션 단위 순위 → 기각</text>
       <text x="545" y="362">세션 ID 익명화 Codex 500쌍</text><text x="545" y="374">공통 오답 25문항·지침 실험</text>
     </g>
-    <text x="20" y="410" font-size="9" fill="#6b7280">두 갈래는 아직 합쳐지지 않았다. 로컬 main과 upstream/main은 cd27c0b에서 갈라져 각각 커밋 24개·12개가 더 있다.</text>
+    <text x="20" y="410" font-size="9" fill="#6b7280">그림을 그릴 당시 로컬 main과 upstream/main은 cd27c0b에서 갈라져 각각 커밋 24개와 12개가 더 있었다.</text>
   </svg>
   <figcaption>그림 12. 버전 타임라인. 파랑 = 원조, 주황 = 포크 추가, 보라 = upstream 추가.</figcaption>
   </figure>
 
   <h3>무엇이 원조이고 무엇이 추가인가</h3>
-  <table class="x">
+  <table class="x" style="line-height:1.31">
     <tr><th style="width:24%">영역</th><th>원조 ALC (≤ cd27c0b)</th><th>추가</th></tr>
     <tr><td>저장</td><td>원문 덧붙이기, trigram·porter 색인, <code>auto-recall --log</code>(사용자 발화만)</td><td class="hl"><span class="nb">포크</span> Stop 훅 <code>import-transcript</code>(에이전트 답·도구 요약), 자동 실행 대화 제외, 스키마 3 passages, <code>alc migrate</code></td></tr>
     <tr><td>검색</td><td>BM25 + 희귀도 커버리지 → RRF</td><td class="hl"><span class="nb">포크</span> 한글 2자 묶음 BM25(실제 df), 검색어 32개 상한, 도구 줄 제외 <span class="nb up">upstream</span> 진단값</td></tr>
@@ -696,6 +697,7 @@
     <tr class="new"><td>v0.10.6 안내 반복 <span class="nb">포크</span></td><td>–</td><td class="hl">한 번 보인 게이트 제목은 세션 표시 파일에 남겨 다시 내지 않는다</td></tr>
     <tr class="new"><td>v0.10.7 보고 훅 <span class="nb">포크</span></td><td>–</td><td class="hl">훅이 받는 보고(<code>&lt;agent-message</code> 로 시작)에도 회상하지 않는다</td></tr>
     <tr class="new"><td>v0.10.8 긴 질문 <span class="nb">포크</span></td><td>–</td><td class="hl">회상 첫 줄에 질문과 검색어를 80자까지만 싣는다. 긴 질문에서 첫 줄이 예산을 넘겨 자동 회상 전체가 사라지던 오류를 없앤다. 반복 머리글을 빼는 단계는 지난 발화를 한 번씩만 읽는다(5만 자 질문에서 29.1초 → 1.6초, 결과 같음)</td></tr>
+    <tr class="new"><td>v0.10.9 자동 회상 <span class="nb">포크</span></td><td>–</td><td class="hl">프로젝트 범위를 먼저 정하고 남긴 세션만 읽는다. Claude 기본 훅은 검색이 지연되면 기억 도구로 다시 찾도록 안내한다.</td></tr>
   </table>
 </section>
 

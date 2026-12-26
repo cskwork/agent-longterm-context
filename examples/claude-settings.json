@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "timeout": 15,
+            "timeout": 30,
             "command": "node \"/ABSOLUTE/PATH/agent-longterm-context/bin/alc.mjs\" auto-recall --bank my-project --budget 8000"
           }
         ]

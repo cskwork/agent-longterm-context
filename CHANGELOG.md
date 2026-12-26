@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.9 · 2026-12-26
+
+Claude Code can now tell when automatic recall did not finish and can retry on the next prompt.
+
+- The standard Claude UserPromptSubmit hook runs search in a separate process. After 10 seconds or a SQLite lock failure it returns a short notice pointing to context_state and context_recall. Only a complete result updates the list of memories already shown. If telemetry is on, the incomplete record contains timing, lengths and a reason, with no prompt or recalled text.
+- Project selection now runs before reading full session histories. Ranking still uses the same hits. Six read-only comparisons with 0.10.8 returned identical results and opened 427 histories instead of 551. Elapsed times varied under load.
+- Run `bash tools/install-harnesses.sh --dry-run` before `bash tools/install-harnesses.sh`. The installer gives the standard Claude hook 30 seconds, including startup. It upgrades the exact 15-second entry for this checkout and retains custom commands and timeouts. JSON settings keep their file permissions.
+- `ALC_CLAUDE_RECALL_MS` sets the internal time limit in milliseconds, from 1 to 60000. Zero disables the limit. Keep it below the external hook timeout to allow for startup. Explicit `--log`, `--prompt`, and `--hook-json` calls retain their existing behavior. No bank migration is required.
+- The portable evaluation reference now identifies 0.10.9. All 344 scored rows and 420 reader results match both the recorded 0.9.0 release and 0.10.8. The Windows snapshot tests now close open database handles before cleaning up their temporary banks.
+
 ## 0.10.8 · 2026-12-23
 
 A long question no longer loses the whole automatic recall, and no longer takes most of a minute.

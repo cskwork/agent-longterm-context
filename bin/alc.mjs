@@ -223,7 +223,50 @@ function readMarker(file) {
   return out;
 }
 
-async function autoRecall(args) {
+// SQLite의 동기 호출 중에는 같은 프로세스의 타이머도 멈춘다. Claude의 기본 훅에서만
+// 검색을 분리한다. 온전한 결과를 받은 부모만 세션 표시 파일을 쓴다.
+async function guardedClaudeRecall({ args, ctx, bank, marker, repeat, prompt, session, cwd, reminder, maxChars, t0, timeout }) {
+  const { spawnSync } = await import('node:child_process');
+  const remaining = timeout === 0 ? 0 : Math.max(1, Math.floor(timeout - (performance.now() - t0)));
+  const child = spawnSync(process.execPath, [process.argv[1], '_collect-recall', ...args], {
+    input: JSON.stringify({ prompt, session_id: session, cwd }), encoding: 'utf8',
+    timeout: remaining, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
+  });
+  if (child.stderr) process.stderr.write(child.stderr);
+  let incomplete = 'timeout';
+  if (child.error?.code !== 'ETIMEDOUT') {
+    if (child.error) throw child.error;
+    if (child.status !== 0) return child.status ?? 1;
+    if (!child.stdout) return 0;
+    const result = JSON.parse(child.stdout);
+    if (!result.incomplete) {
+      if (result.stats.bank !== bank) return 0;
+      result.stats.ms = Math.round(performance.now() - t0);
+      result.stats.guarded = true;
+      deliverRecall(ctx, marker, result, false);
+      return 0;
+    }
+    incomplete = result.incomplete;
+  }
+  const note = '<memory reminder>Automatic recall incomplete. Use context_state and context_recall for prior decisions or work.</memory reminder>\n';
+  const out = reminder && (maxChars <= 0 || note.length <= maxChars) ? note : '';
+  if (out) process.stdout.write(out);
+  telemetry(ctx, 'auto-recall', { bank, repeat, guarded: true, incomplete, prompt_chars: prompt.length,
+    out_chars: out.length, ms: Math.round(performance.now() - t0) });
+  return 0;
+}
+
+function deliverRecall(ctx, marker, { out, shownIds, stats }, hookJson) {
+  if (marker && (stats.repeat ? shownIds : out)) {
+    if (!stats.repeat) fs.mkdirSync(path.dirname(marker), { recursive: true });
+    // 같은 세션의 첫 요청 두 개가 겹쳐도 먼저 전달한 결과를 덮어쓰지 않는다.
+    fs.appendFileSync(marker, shownIds);
+  }
+  if (out) process.stdout.write(hookJson ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
+  telemetry(ctx, 'auto-recall', stats);
+}
+
+async function autoRecall(args, collect = false) {
   const t0 = performance.now();
   const c0 = process.cpuUsage();
   const { values: v, positionals } = parseArgs({ args, options: { ...COMMON, ...SPECS['auto-recall'] }, allowPositionals: true, strict: true });
@@ -233,12 +276,14 @@ async function autoRecall(args) {
   if (switchValue !== undefined && switchValue !== 'on' && switchValue !== 'off') throw new AlcError('CONFIG', `ALC_AUTO_RECALL 은 on 또는 off: ${JSON.stringify(switchValue)}`);
   if (switchValue === 'off') return 0;
   let prompt = v.prompt;
+  let claudeHook = false;
   /** @type {string|undefined} 훅이 알려 준 세션. --log 로 남기는 원문에 붙는다(회상 결과가 세션 단위로 묶인다). */
   let session;
   /** @type {string|undefined} */
   let cwd;
   if (prompt === undefined) {
     const hook = readHook('auto-recall');
+    claudeHook = hook.hook_event_name === 'UserPromptSubmit' && !v['hook-json'] && !v.log;
     if (typeof hook.prompt !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 에 prompt(문자열)가 없음');
     if (hook.session_id !== undefined && typeof hook.session_id !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 의 session_id 가 문자열이 아님');
     prompt = hook.prompt;
@@ -271,6 +316,19 @@ async function autoRecall(args) {
     const budget = checkBudget(int('budget', v.budget) ?? d.budget ?? 8000);
     const minWeight = v['min-weight'] !== undefined ? Number(v['min-weight']) : d.minWeight ?? 0;
     if (!(minWeight >= 0)) throw new AlcError('INVALID_INPUT', `--min-weight 는 0 이상 숫자: ${v['min-weight']}`);
+    // firstPromptOnly(기본 켬): 세션마다 회상 결과를 처음 붙인 뒤에는 건너뛴다. 긴 세션에서 매 프롬프트 수천 토큰이 쌓이는 것을 막는다.
+    // 건너뛴 프롬프트에는 기억 도구를 쓰라는 한 줄 안내(reminder)만 붙인다. Hindsight 훅과 같은 방식이다.
+    const firstOnly = v['every-prompt'] ? false : v['first-prompt-only'] ?? d.firstPromptOnly ?? true;
+    const reminder = !v['no-reminder'] && (d.reminder ?? true);
+    const marker = firstOnly && session ? path.join(ctx.home, 'recalled', bank, crypto.createHash('sha1').update(session).digest('hex')) : null;
+    const repeat = marker !== null && fs.existsSync(marker);
+    /** 붙일 글 전체의 글자 상한. Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼고 앞 2KB 미리보기만 대화에 넣는다(2026-12-09 실측). */
+    const maxChars = int('max-chars', v['max-chars']) ?? d.maxChars ?? DEFAULT_MAX_CHARS;
+    if (claudeHook && !collect) {
+      const timeout = int('ALC_CLAUDE_RECALL_MS', process.env.ALC_CLAUDE_RECALL_MS) ?? 10000;
+      if (timeout < 0 || timeout > 60000) throw new AlcError('CONFIG', 'ALC_CLAUDE_RECALL_MS 범위는 0~60000');
+      return await guardedClaudeRecall({ args, ctx, bank, marker, repeat, prompt, session, cwd, reminder, maxChars, t0, timeout });
+    }
     const store = ctx.store(bank);
     const { projectKey } = await import('../src/project.mjs');
     const project = cwd ? projectKey(cwd) : null;
@@ -280,12 +338,6 @@ async function autoRecall(args) {
     if (useAliases && !customAliases && fs.existsSync(aliasFile)) {
       try { customAliases = JSON.parse(fs.readFileSync(aliasFile, 'utf8')); } catch { /* ignore bad aliases.json */ }
     }
-    // firstPromptOnly(기본 켬): 세션마다 회상 결과를 처음 붙인 뒤에는 건너뛴다. 긴 세션에서 매 프롬프트 수천 토큰이 쌓이는 것을 막는다.
-    // 건너뛴 프롬프트에는 기억 도구를 쓰라는 한 줄 안내(reminder)만 붙인다. Hindsight 훅과 같은 방식이다.
-    const firstOnly = v['every-prompt'] ? false : v['first-prompt-only'] ?? d.firstPromptOnly ?? true;
-    const reminder = !v['no-reminder'] && (d.reminder ?? true);
-    const marker = firstOnly && session ? path.join(ctx.home, 'recalled', bank, crypto.createHash('sha1').update(session).digest('hex')) : null;
-    const repeat = marker !== null && fs.existsSync(marker);
     // Later prompts in a session: explicit laterMinWeight overrides; otherwise scale adaptively with bank size.
     const explicitLaterMinWeight = v['later-min-weight'] !== undefined ? Number(v['later-min-weight']) : d.laterMinWeight;
     if (explicitLaterMinWeight !== undefined && !(explicitLaterMinWeight >= 0)) throw new AlcError('INVALID_INPUT', `--later-min-weight 는 0 이상 숫자: ${v['later-min-weight']}`);
@@ -390,8 +442,6 @@ async function autoRecall(args) {
     // 이어하기: 첫 프롬프트에 같은 프로젝트의 직전 사람 세션 끝부분을 질의와 상관없이 붙인다("계속" 같은 프롬프트에도).
     /** @type {{text: string, ids: number[], session: string} | null} */
     let cont = null;
-    /** 붙일 글 전체의 글자 상한. Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼고 앞 2KB 미리보기만 대화에 넣는다(2026-12-09 실측). */
-    const maxChars = int('max-chars', v['max-chars']) ?? d.maxChars ?? DEFAULT_MAX_CHARS;
     /**
      * 예산 → {out, body} 조립 함수를 글자 상한 안에 맞춘다. 넘으면 검색은 다시 하지 않고 예산만 비율대로 줄여 다시 조립한다
      * (뒤를 잘라 내면 원장 구조가 깨진다). 최소 예산으로도 넘치면 닫는 태그를 유지하며 안전하게 자른다.
@@ -591,14 +641,15 @@ ${t}
     // 게이트 안내 중 실제로 나간 #id·ev#id 제목만 남긴다(작업 흔적 "work trace …" 은 id 가 없어 남기지 않는다)
     const ptrLines = gateTh && out ? gateHints.filter((h) => /^(ev)?#\d+ /.test(h) && out.includes(h)).map((h) => h.replace(/^(ev)?#(\d+) .*$/s, (_, ev, id) => `${ev ? 'ptrev' : 'ptr'}#${id}\n`)) : [];
     const shownIds = [...shownEvIds, ...shownItLines, ...ptrLines].join('');
-    if (marker && !repeat && out) {
-      fs.mkdirSync(path.dirname(marker), { recursive: true });
-      fs.writeFileSync(marker, shownIds);
-    } else if (marker && repeat && shownIds) fs.appendFileSync(marker, shownIds);
-    if (out) process.stdout.write(v['hook-json'] ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
-    if (v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, LOGGED_PROMPT_CHARS), session, channel: 'hook' });
     const cpu = process.cpuUsage(c0);
-    telemetry(ctx, 'auto-recall', { bank, budget, ...(d.adaptiveBudget ? { selected_budget: selectedBudget } : {}), ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, quoted_lines: quotedLines, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, max_chars: maxChars, ...(gateTh ? { gate_removed: gateRemoved } : {}), ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) });
+    const stats = { bank, budget, ...(d.adaptiveBudget ? { selected_budget: selectedBudget } : {}), ledger, gated, repeat, later_weight: laterWeight === null ? null : Math.round(laterWeight * 10) / 10, best_weight: signal ? Math.round(signal.bestWeight * 10) / 10 : null, prompt_chars: prompt.length, template_tokens: cleaned.removedTokens, quoted_lines: quotedLines, continuation_chars: cont ? cont.text.length : 0, out_chars: out.length, max_chars: maxChars, ...(gateTh ? { gate_removed: gateRemoved } : {}), ms: Math.round(performance.now() - t0), cpu_ms: Math.round((cpu.user + cpu.system) / 1000) };
+    const result = { out, shownIds, stats };
+    if (collect) process.stdout.write(JSON.stringify(result));
+    else deliverRecall(ctx, marker, result, v['hook-json']);
+    if (!collect && v.log && prompt.trim() !== '') store.log({ role: 'user', text: prompt.slice(0, LOGGED_PROMPT_CHARS), session, channel: 'hook' });
+  } catch (error) {
+    if (!collect || error?.code !== 'ERR_SQLITE_ERROR' || ![5, 6].includes(error.errcode & 0xff)) throw error;
+    process.stdout.write(JSON.stringify({ incomplete: 'busy' }));
   } finally {
     ctx.close();
   }
@@ -755,7 +806,7 @@ async function main(argv) {
     process.stdout.write(banks.length ? `${banks.join('\n')}\n` : `(뱅크 없음: ${home})\n`);
     return 0;
   }
-  if (cmd === 'auto-recall') return autoRecall(argv.slice(1));
+  if (cmd === 'auto-recall' || cmd === '_collect-recall') return autoRecall(argv.slice(1), cmd === '_collect-recall');
   if (cmd === 'import-transcript') return importTranscriptCmd(argv.slice(1));
   if (cmd === 'migrate') return migrateCmd(argv.slice(1));
   if (!(cmd in SPECS)) throw new AlcError('INVALID_INPUT', `알 수 없는 명령: ${cmd} (alc help 참고)`);

@@ -18,6 +18,68 @@ function alc(home, args, input, extra = {}) {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
+test('Claude가 기다릴 수 있는 시간을 넘기면 미완료로 알리고 다음 프롬프트에서 처음부터 찾는다', (t) => {
+  const home = tmpHome(t);
+  const s = Store.open({home, bank: 'h'});
+  s.log({ role: 'user', text: 'Nimbus deployment uses violet canaries.' });
+  s.close();
+  const hook = JSON.stringify({ prompt: 'Nimbus deployment', session_id: 'first', hook_event_name: 'UserPromptSubmit' });
+  const args = ['auto-recall', '--bank', 'h'];
+  const env = { ALC_CLAUDE_RECALL_MS: '1', ALC_TELEMETRY: 'on' };
+  const result = alc(home, args, hook, env);
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.out, /incomplete.*context_recall/);
+  assert.doesNotMatch(result.out, /violet|Nimbus/);
+  assert.equal(fs.existsSync(path.join(home, 'recalled')), false);
+  const row = JSON.parse(fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8'));
+  assert.equal(row.incomplete, 'timeout');
+  assert.doesNotMatch(JSON.stringify(row), /Nimbus|violet|first/);
+  const retry = alc(home, args, hook, { ALC_CLAUDE_RECALL_MS: '60000' });
+  assert.equal(retry.code, 0, retry.err);
+  assert.match(retry.out, /violet canaries/);
+  const file = path.join(home, 'recalled', 'h', fs.readdirSync(path.join(home, 'recalled', 'h'))[0]);
+  const original = fs.readFileSync(file, 'utf8');
+  assert.match(original, /^1$/m);
+  assert.equal(alc(home, [...args, '--no-reminder'], hook, env).out, '');
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+});
+
+test('Claude 훅은 쓰기 잠금을 기다리다 실패해도 회상 완료로 기록하지 않는다', (t) => {
+  const home = tmpHome(t);
+  const s = Store.open({ home, bank: 'h' });
+  s.db.exec('BEGIN IMMEDIATE');
+  try {
+    const input = JSON.stringify({ prompt: 'Nimbus decisions', session_id: 'busy', hook_event_name: 'UserPromptSubmit' });
+    const r = alc(home, ['auto-recall', '--bank', 'h'], input, { ALC_CLAUDE_RECALL_MS: '0', ALC_TELEMETRY: 'on' });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /incomplete.*context_recall/);
+    assert.equal(fs.existsSync(path.join(home, 'recalled')), false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8')).incomplete, 'busy');
+  } finally {
+    s.db.exec('ROLLBACK');
+    s.close();
+  }
+});
+
+test('Claude 훅과 직접 실행의 출력이 같고, 제외한 입력에는 지연 안내도 없다', (t) => {
+  const home = tmpHome(t);
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ banks: { [home]: 'h' } }));
+  const s = Store.open({home, bank: 'h'});
+  s.log({ role: 'user', text: 'Nimbus uses violet canaries.' });
+  s.close();
+  const input = { prompt: 'Nimbus canaries', cwd: home, hook_event_name: 'UserPromptSubmit' };
+  const args = ['auto-recall'];
+  const run = (values = {}, ms = '1', extra = {}) => alc(home, args, JSON.stringify({ ...input, ...values }), { ALC_CLAUDE_RECALL_MS: ms, ...extra });
+  const full = run({}, '60000');
+  assert.match(full.out, /violet/);
+  assert.deepEqual(full, run({hook_event_name: undefined}));
+  assert.equal(run({cwd: path.dirname(home)}).out, '');
+  assert.equal(run({prompt: '<task-notification>machine</task-notification>'}).out, '');
+  assert.equal(run({}, '1', {ALC_AUTO_RECALL: 'off'}).out, '');
+  const codex = alc(home, [...args, '--hook-json'], JSON.stringify(input), {ALC_CLAUDE_RECALL_MS: '1'});
+  assert.equal(JSON.parse(codex.out).hookSpecificOutput.additionalContext, full.out);
+});
+
 test('auto-recall: 기계 알림은 훅과 --prompt 모두 저장·출력하지 않는다', (t) => {
   const home = tmpHome(t);
   assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'user', '--text', 'smoker']).code, 0);

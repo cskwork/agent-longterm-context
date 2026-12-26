@@ -50,9 +50,15 @@ json_edit() {
 }
 
 PY_PRE='
-import json, os, shutil, sys, time
-path, mcp, alc = sys.argv[1], sys.argv[2], sys.argv[3]
-data = json.load(open(path)) if os.path.exists(path) and os.path.getsize(path) else {}
+import json, os, shutil, sys, tempfile, time
+path, mcp, alc = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3]
+def current():
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as f:
+        return f.read()
+original = current()
+data = json.loads(original) if original else {}
 before = json.dumps(data, sort_keys=True)
 '
 PY_POST='
@@ -60,12 +66,24 @@ if json.dumps(data, sort_keys=True) == before:
     print("ok")
 else:
     if os.environ.get("DRY") != "1":
-        if os.path.exists(path):
-            shutil.copy2(path, path + ".bak-alc-" + time.strftime("%Y%m%d-%H%M%S"))
-        tmp = path + ".tmp-alc"
-        with open(tmp, "w") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False); f.write("\n")
-        os.replace(tmp, path)
+        os.umask(0o077)
+        tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False)
+        try:
+            with tmp:
+                json.dump(data, tmp, indent=2, ensure_ascii=False); tmp.write("\n")
+            if original is not None:
+                shutil.copymode(path, tmp.name)
+                backup = path + ".bak-alc-" + time.strftime("%Y%m%d-%H%M%S")
+                if os.path.lexists(backup):
+                    backup += "-" + str(os.getpid())
+                with open(backup, "xb") as f:
+                    f.write(original)
+            if current() != original:
+                raise RuntimeError("Settings changed during installation: " + path)
+            os.replace(tmp.name, path)
+        finally:
+            if os.path.exists(tmp.name):
+                os.unlink(tmp.name)
     print("changed")
 '
 
@@ -90,12 +108,17 @@ $PY_POST"
 hooks = data.setdefault('hooks', {})
 def ensure(event, sub, timeout):
     groups = hooks.setdefault(event, [])
+    found = False
     for g in groups:
         for h in g.get('hooks', []):
             if 'alc.mjs' in h.get('command', '') and sub in h['command']:
-                return
+                found = True
+                if sub == 'auto-recall' and h == {'type': 'command', 'command': 'node \"%s\" auto-recall' % alc, 'timeout': 15}:
+                    h['timeout'] = timeout
+    if found:
+        return
     groups.append({'hooks': [{'type': 'command', 'command': 'node \"%s\" %s' % (alc, sub), 'timeout': timeout}]})
-ensure('UserPromptSubmit', 'auto-recall', 15)
+ensure('UserPromptSubmit', 'auto-recall', 30)
 ensure('Stop', 'import-transcript', 60)
 $PY_POST"
 else

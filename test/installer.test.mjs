@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { ROOT, tmpHome } from './helpers.mjs';
+
+test('설치기는 이전 기본 Claude 훅만 한 번 갱신하고 권한과 사용자 설정을 보존한다', { skip: process.platform === 'win32' }, (t) => {
+  const home = tmpHome(t);
+  const dir = path.join(home, '.claude');
+  const file = path.join(dir, 'settings.json');
+  fs.mkdirSync(dir);
+  const run = (...args) => {
+    const r = spawnSync('bash', ['tools/install-harnesses.sh', ...args], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  run();
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const original = read();
+  const hooks = original.hooks.UserPromptSubmit[0].hooks;
+  assert.equal(hooks[0].timeout, 30);
+  hooks[0].timeout = 15;
+  hooks.unshift({ ...hooks[0], command: hooks[0].command + ' --budget 3000' });
+  hooks.push({ type: 'command', command: 'echo another', timeout: 15 });
+  original.env = { KEEP: 'untouched' };
+  fs.writeFileSync(file, JSON.stringify(original));
+  fs.chmodSync(file, 0o600);
+  assert.match(run('--dry-run'), /would +claude hooks/);
+  assert.deepEqual(read(), original);
+  assert.match(run(), /updated +claude hooks/);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const backups = fs.readdirSync(dir).filter((p) => p.startsWith('settings.json.bak-alc-'));
+  assert.equal(backups.length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, backups[0]), 'utf8')), original);
+  hooks[1].timeout = 30;
+  assert.deepEqual(read(), original);
+  assert.match(run(), /0 changed/);
+  hooks[1].timeout = 45;
+  fs.writeFileSync(file, JSON.stringify(original));
+  assert.match(run(), /0 changed/);
+  hooks[1].timeout = 15;
+  hooks[1].command += ' --budget 3000';
+  fs.writeFileSync(file, JSON.stringify(original));
+  assert.match(run(), /0 changed/);
+  assert.deepEqual(read(), original);
+});

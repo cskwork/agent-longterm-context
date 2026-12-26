@@ -49,6 +49,35 @@ test('focus 프로젝트 우선 모드는 다른 프로젝트의 같은 발화�
   assert.equal(r.sessions[0].hits[0].id, oldId);
 });
 
+test('프로젝트 우선 순위를 정한 뒤 남긴 세션만 펼친다', (t) => {
+  const s = memStore(t);
+  for (const session of ['currentA', 'currentB', 'remoteA', 'remoteB', 'remoteC', 'untagged']) {
+    s.log({ role: 'user', text: 'A detail before the match.', session, ts: earlier });
+    s.log({ role: 'agent', text: `Nimbus snapshot ${session}`, session, ts: later });
+    if (session !== 'untagged') s.noteSession({ session, project: session.startsWith('remote') ? '/remote' : '/current', kind: 'main', lastTs: later });
+  }
+  const loaded = [];
+  const prepare = s.db.prepare.bind(s.db);
+  s.db.prepare = (sql) => {
+    const stmt = prepare(sql);
+    if (sql.startsWith('SELECT * FROM events WHERE session = ?')) {
+      const all = stmt.all.bind(stmt);
+      stmt.all = (session) => { loaded.push(session); return all(session); };
+    }
+    return stmt;
+  };
+  for (const passages of [true, false]) {
+    loaded.length = 0;
+    const r = s.recall({ query: 'Nimbus', passages, project: '/current', projectScope: 'prefer', recency: { halfLifeDays: 2, weight: 1 } });
+    assert.deepEqual(r.sessions.map((g) => g.session).sort(), ['currentA', 'currentB', 'untagged']);
+    assert.deepEqual(loaded.sort(), ['currentA', 'currentB', 'untagged']);
+    for (const group of r.sessions) {
+      assert.equal(group.ts, earlier);
+      assert.deepEqual(group.turns.map((e) => e.role), ['user', 'agent']);
+    }
+  }
+});
+
 test('focus 과거 커밋의 정확한 식별자는 해당 원문만 검색하고 범위 밖 식별자를 다른 원문에 귀속시키지 않는다', (t) => {
   const s = memStore(t);
   const deploy = (sha) => `Nimbus deployment commit ${sha} entered staging.`;

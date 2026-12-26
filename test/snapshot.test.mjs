@@ -11,10 +11,14 @@ import { DatabaseSync } from 'node:sqlite';
 
 function fixture(t) {
   const home = fs.mkdtempSync(join(tmpdir(), 'alc-synthetic-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  let db;
+  t.after(() => {
+    // Windows keeps the bank and WAL locked while the connection is open.
+    db?.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
   fs.mkdirSync(join(home, 'banks'));
-  const db = new DatabaseSync(join(home, 'banks/a.db'));
-  t.after(() => db.close());
+  db = new DatabaseSync(join(home, 'banks/a.db'));
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE data(x); INSERT INTO data VALUES (1)');
   function run(status = 0, script = 'snapshot') {
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/' + script + '.mjs', import.meta.url))],

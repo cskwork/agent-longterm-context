@@ -1674,7 +1674,7 @@ export class Store {
     }
     const skipped = skippedSeen.size;
     const found = ranked.slice(0, SESSION_POOL).map((e, rank) => ({ ...e, rank }));
-    let sessions = passages ? this.#groupPassageSessions(found, s, u) : this.#groupSessions(found, s, u);
+    let sessions = this.#groupSessions(found);
     if (recency) {
       const { halfLifeDays: h, weight: w } = recency;
       if (!(h > 0) || !(w >= 0)) throw new AlcError('INVALID_INPUT', `recency 는 halfLifeDays > 0, weight >= 0: ${JSON.stringify(recency)}`);
@@ -1720,15 +1720,11 @@ export class Store {
       })()
       : found;
     const events = passages ? [...new Map(scopedFound.map((e) => [e.id, e])).values()] : scopedFound;
-    return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, artifacts, events: events.slice(0, limit), sessions, skipped, signal, searchTerms, termWeights };
+    return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, artifacts, events: events.slice(0, limit), sessions: this.#expandSessions(sessions, passages, s, u), skipped, signal, searchTerms, termWeights };
   }
 
-  /**
-   * 순위순 원문을 세션별로 묶는다(세션 순서 = 첫 적중 순). 각 세션에 그 세션의 발화 전부(id 순)를 붙인다.
-   * 세션이 없는 원문은 한 건이 한 묶음이다. since/until 이 있으면 펼친 발화도 그 범위 안만(범위 밖 발화가 새지 않게).
-   * @param {any[]} hits @param {string|null} [since] @param {string|null} [until]
-   */
-  #groupSessions(hits, since = null, until = null) {
+  /** 상세 발화는 프로젝트 범위와 순위를 정한 다음에만 읽는다. @param {any[]} hits */
+  #groupSessions(hits) {
     const groups = new Map();
     for (const e of hits) {
       const key = e.session === null ? `ev:${e.id}` : `s:${e.session}`;
@@ -1736,27 +1732,16 @@ export class Store {
       if (!g) groups.set(key, (g = { session: e.session, hits: [] }));
       g.hits.push(e);
     }
-    const bySession = this.db.prepare('SELECT * FROM events WHERE session = ? ORDER BY id');
-    return [...groups.values()].map((g) => {
-      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
-      return { session: g.session, ts: turns[0].ts, hits: g.hits, turns };
-    });
+    return [...groups.values()];
   }
 
   /**
-   * 패시지 적중을 세션별로 묶는다(세션 순서 = 첫 적중 순). turns 는 그 세션의 도구가 아닌 발화(기계 프롬프트 제외, since/until 안).
-   * @param {any[]} hits @param {string|null} since @param {string|null} until
+   * 세션이 없는 원문은 한 건이 한 묶음이다. 기계 프롬프트와 범위 밖 발화, 패시지 원장의 도구 발화를 뺀다.
+   * @param {any[]} groups @param {boolean} passages @param {string|null} since @param {string|null} until
    */
-  #groupPassageSessions(hits, since, until) {
-    const groups = new Map();
-    for (const e of hits) {
-      const key = e.session === null ? `ev:${e.id}` : `s:${e.session}`;
-      let g = groups.get(key);
-      if (!g) groups.set(key, (g = { session: e.session, hits: [] }));
-      g.hits.push(e);
-    }
-    const bySession = this.db.prepare("SELECT * FROM events WHERE session = ? AND role != 'tool' ORDER BY id");
-    return [...groups.values()].map((g) => {
+  #expandSessions(groups, passages, since, until) {
+    const bySession = this.db.prepare(`SELECT * FROM events WHERE session = ?${passages ? " AND role != 'tool'" : ''} ORDER BY id`);
+    return groups.map((g) => {
       const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
       return { session: g.session, ts: (turns[0] ?? g.hits[0]).ts, hits: g.hits, turns: turns.length ? turns : g.hits };
     });

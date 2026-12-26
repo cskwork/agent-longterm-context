@@ -104,6 +104,12 @@ claude -p "context_state 를 불러 보라" \
 
 이때 `auto-recall` 의 `--log` 는 필요 없다(Stop 훅이 사용자 글도 넣는다). `--log` 로 이미 쌓인 뱅크에 넣어도 가져오기가 훅이 쓴 세션 이름을 이어 쓰고 이미 남은 사용자 글은 다시 넣지 않으므로, 옮기는 중에 두 훅이 같이 돌아도 겹치지 않는다. 지난 기록 파일을 한꺼번에 넣으려면 `alc import-transcript --bank <BANK> --file <경로>` 를 파일마다 부른다.
 
+**Claude Code에서 회상이 늦을 때** (0.10.9 이상)
+
+기본 설치에서는 <code>UserPromptSubmit</code> 훅이 30초 동안 기다린다. ALC는 프로세스를 시작하고 결과를 돌려줄 시간을 남기기 위해 검색에 10초를 배정한다. 이 시간이 지나거나 SQLite 잠금이 풀리지 않으면 회상을 마치지 못했다고 알리고 <code>context_state</code>와 <code>context_recall</code>로 다시 찾도록 안내한다. 다음 질문에서도 이전에 보여 준 기억 목록은 그대로다. <code>--no-reminder</code>를 쓰면 안내를 생략한다. 계측을 켰다면 <code>logs/auto-recall.jsonl</code>의 <code>incomplete</code> 값이 <code>timeout</code>인지 <code>busy</code>인지 확인한다.
+
+같은 경로에서 <code>bash tools/install-harnesses.sh --dry-run</code>으로 변경 범위를 확인한 뒤 <code>bash tools/install-harnesses.sh</code>로 적용한다. 설치기는 기본 명령과 정확히 일치하는 기존 15초 설정만 30초로 바꾼다. 직접 작성한 훅에서는 <code>ALC_CLAUDE_RECALL_MS</code>를 1~60000밀리초로 정하되 훅 제한 시간보다 짧게 잡는다. 0을 지정하면 내부 제한을 끈다. <code>--log</code>로 직접 저장하는 방식, <code>--prompt</code>를 쓰는 CLI 및 <code>--hook-json</code> 방식에는 이 제한을 적용하지 않는다.
+
 ### skill (선택)
 
 [skills/agent-longterm-context/SKILL.md](../skills/agent-longterm-context/SKILL.md) 를 `.claude/skills/agent-longterm-context/SKILL.md` 로 복사하면 언제 어떤 도구를 부를지 규칙이 함께 실린다.

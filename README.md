@@ -167,12 +167,18 @@ git clone https://github.com/cskwork/agent-longterm-context.git
 cd agent-longterm-context
 node bin/alc.mjs doctor          # last line: 모두 통과 (all checks passed)
 npm test                         # optional
+```
 
-# register with Claude Code (this project only)
+Choose **one** installation scope.
+
+- **User account.** Set up your [folder-to-bank mappings](examples/config.json). Preview `bash tools/install-harnesses.sh --dry-run` and run `bash tools/install-harnesses.sh` to configure all detected harnesses. Claude uses the [paired prompt and Stop hooks](docs/clients.md). The prompt hook reports incomplete searches after 10 seconds. Skip the project setup below.
+- **One project.** Skip the global installer. Register the MCP server and hooks for the same bank. The single-hook benchmark example below uses `--log` and runs without the internal time limit. For guarded search, use the [paired hooks](docs/clients.md) instead, with the same `--bank` on both.
+
+```sh
 claude mcp add agent-longterm-context -- node "$(pwd)/src/mcp.mjs" --bank my-project
 ```
 
-Then add the auto-recall hook, which is the configuration the benchmark measures. In the project's `.claude/settings.json`:
+For the benchmark configuration, add this entry to the project's `.claude/settings.json`.
 
 ```json
 {
@@ -223,7 +229,7 @@ Tool output is currently written in Korean (section titles and labels such as `1
 
 Raw events are append-only: triggers forbid updating or deleting them. `context_recall` searches state items, probes, and raw events, and returns the raw events as a ledger (see *The three ideas* above). `context_read` expands a message to its full text with the neighbouring turns. Search is lexical, in English and Korean. It is not semantic.
 
-**Historical recall (0.10.0, upstream v0.9.5).** When a passage recurs in multiple projects or on different dates, `focus` returns the occurrence within the requested date range, project and excluded sessions. An older commit hash remains searchable even if a later deployment message changes only the hash. Back up your bank before upgrading and restart your MCP client. On first open, existing banks rebuild the passage index from their original events (schema 4). This took 19.9 s on a copy of a 489 MB bank, so open a large bank once with `node bin/alc.mjs state --bank <BANK>` outside the 15-second hook timeout. The upgrade is one-way: older versions cannot open a schema 4 bank, so restore the backup file to go back.
+**Historical recall (0.10.0, upstream v0.9.5).** When a passage recurs in multiple projects or on different dates, `focus` returns the occurrence within the requested date range, project and excluded sessions. An older commit hash remains searchable even if a later deployment message changes only the hash. Back up your bank before upgrading and restart your MCP client. On first open, existing banks rebuild the passage index from their original events (schema 4). This took 19.9 s on a copy of a 489 MB bank, so open a large bank once with `node bin/alc.mjs state --bank <BANK>` outside the hook. The upgrade is one-way: older versions cannot open a schema 4 bank, so restore the backup file to go back.
 
 ### 2. Current understanding state and state operations
 
