@@ -1,4 +1,5 @@
 // 대화 기록 가져오기(import-transcript), 작업 폴더 → 뱅크 연결, 코딩용 회상 튜닝
+import { constants as bufferConstants } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import { bankForCwd, loadConfig } from '../src/config.mjs';
 import { bankFile } from '../src/paths.mjs';
 import { Store } from '../src/store.mjs';
 import { renderRecall } from '../src/tools.mjs';
-import { actionLine, cleanUserText, essentials, importTranscript, parseClaude, parseCodex } from '../src/transcript.mjs';
+import { actionLine, cleanUserText, essentials, importTranscript, parseClaude, parseCodex, scanJsonl } from '../src/transcript.mjs';
 import { isMachinePrompt, machinePromptKind } from '../src/machine-prompts.mjs';
 import { ROOT, tmpHome } from './helpers.mjs';
 
@@ -549,4 +550,158 @@ test('batched question tools bind each structured answer to its own question; or
     message:{content:questions.map((q,i)=>({type:'tool_result',tool_use_id:'ask'+i,content:'Choice received'}))}};
   assert.deepEqual(parseClaude([call,reply]).decisions.map(d=>[d.subject,d.source.text]),
     [['Which cache?','disk'],['Which queue?','fifo']]);
+});
+
+test('scanJsonl: 청크 경계에 잘린 UTF-8·CRLF·단일 줄 상한 초과·미완성 끝줄에서도 prefix 해시가 정확하다', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'chunks.jsonl');
+  const lines = [
+    JSON.stringify({ type: 'user', text: '한글과 이모지 🚀 경계 시험' }) + '\r',
+    JSON.stringify({ type: 'blob', pad: 'x'.repeat(120) }),
+    JSON.stringify({ type: 'assistant', text: '마지막 완성 줄 ✅' }),
+  ];
+  const trailing = '{"type":"user","text":"' + 'y'.repeat(120); // 줄바꿈 없는 미완성 과대 줄
+  const raw = `${lines.join('\n')}\n${trailing}`;
+  fs.writeFileSync(file, raw);
+
+  const sha = (s) => createHash('sha1').update(s).digest('hex');
+  const got = [];
+  // 소수 크기 청크(17바이트)로 멀티바이트 UTF-8·CRLF·JSON 토큰을 강제로 자르고, maxLineBytes=64 로 2번째 줄과 끝줄을 넘긴다
+  const r = scanJsonl(file, (rec, idx, cp) => { got.push({ idx, rec, cp }); }, { cursorLines: 2, chunkSize: 17, maxLineBytes: 64 });
+  assert.equal(r.complete, 3);
+  assert.equal(r.aborted, false);
+  assert.equal(r.cursorPrefix, sha(lines.slice(0, 2).join('\n')));
+  assert.equal(r.prefix, sha(lines.join('\n')));
+  assert.equal(got[0].rec.text, '한글과 이모지 🚀 경계 시험');
+  assert.equal(got[1].rec, null); // 64바이트 초과 줄은 깨지지 않고 null
+  assert.equal(got[1].cp, sha(lines.slice(0, 2).join('\n')));
+  assert.equal(got[2].rec.text, '마지막 완성 줄 ✅');
+
+  // 조기 중단(return false) 확인
+  const seen = [];
+  const aborted = scanJsonl(file, (_rec, idx) => { seen.push(idx); if (idx === 0) return false; }, { chunkSize: 17, hashPrefix: false });
+  assert.equal(aborted.aborted, true);
+  assert.deepEqual(seen, [0]);
+
+  // 마지막 청크가 짧아(n < buf.length) 앞 청크의 '\n' 잔여 바이트가 버퍼 뒤에 남아 있어도 미완성 끝줄을 완성 줄로 오인하지 않는다
+  const shortTailFile = path.join(home, 'short-tail.jsonl');
+  fs.writeFileSync(shortTailFile, '{"x":1}\n{"y":2}\n{"a":');
+  const shortGot = [];
+  const shortRes = scanJsonl(shortTailFile, (rec) => { shortGot.push(rec); }, { chunkSize: 17 });
+  assert.equal(shortRes.complete, 2);
+  assert.equal(shortRes.prefix, sha('{"x":1}\n{"y":2}'));
+  assert.deepEqual(shortGot, [{ x: 1 }, { y: 2 }]);
+});
+
+test('importTranscript: 다중 청크(>2MiB) 증분·재작성·축소와 커서 SHA-1 호환', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'multi-chunk.jsonl');
+  const store = Store.open({ home, bank: 'mc' });
+  t.after(() => store.close());
+
+  const bigBlob = 'A'.repeat(700 * 1024);
+  const part1 = [
+    { type: 'user', sessionId: 'mc1', cwd: home, timestamp: '2026-12-01T00:00:00Z', message: { role: 'user', content: '큰 기록 시험' } },
+    { type: 'user', sessionId: 'mc1', timestamp: '2026-12-01T00:00:01Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b1', content: bigBlob }] } },
+    { type: 'user', sessionId: 'mc1', timestamp: '2026-12-01T00:00:02Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b2', content: bigBlob }] } },
+    { type: 'user', sessionId: 'mc1', timestamp: '2026-12-01T00:00:03Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b3', content: bigBlob }] } },
+    { type: 'assistant', sessionId: 'mc1', timestamp: '2026-12-01T00:00:04Z', message: { content: [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: '스트리밍으로 바꿀까요?' }] } }] } },
+  ];
+  const raw1 = jsonl(part1);
+  assert.ok(Buffer.byteLength(raw1) > 2 * 1024 * 1024);
+  fs.writeFileSync(file, raw1);
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 2, lines: 5, session: 'conversation:mc1', skipped: 0 });
+
+  // 기존 readFileSync + parts.slice(0, n).join('\n') SHA-1 과 커서가 완전히 일치해야 한다
+  const cursorPath = path.join(home, 'cursors', fs.readdirSync(path.join(home, 'cursors'))[0]);
+  const cursor1 = JSON.parse(fs.readFileSync(cursorPath, 'utf8'));
+  const expectedSha1 = createHash('sha1').update(raw1.split('\n').slice(0, 5).join('\n')).digest('hex');
+  assert.equal(cursor1.prefix, expectedSha1);
+
+  // 증분 추가(커서 경계를 넘어 AskUserQuestion 답 수신) + 짧은 미완성 끝줄(기본 1 MiB 청크 버퍼 뒤 이전 청크 '\n' 무시 확인)
+  const part2 = [
+    { type: 'user', sessionId: 'mc1', timestamp: '2026-12-01T00:00:05Z', toolUseResult: { answers: { '스트리밍으로 바꿀까요?': '네 스트리밍으로' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'q1', content: 'answered' }] } },
+    { type: 'assistant', sessionId: 'mc1', timestamp: '2026-12-01T00:00:06Z', message: { content: [{ type: 'text', text: '스트리밍으로 적용했습니다.' }] } },
+  ];
+  const part3 = { type: 'user', sessionId: 'mc1', timestamp: '2026-12-01T00:00:07Z', message: { role: 'user', content: '미완성 뒤 완성된 질문' } };
+  const part3Line = `${JSON.stringify(part3)}\n`;
+  fs.appendFileSync(file, jsonl(part2) + part3Line.slice(0, 20));
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 2, lines: 2, session: 'conversation:mc1', skipped: 0 });
+  assert.ok(store.state().items.some((it) => it.certainty === 'confirmed' && it.body === '네 스트리밍으로'));
+  // 미완성 줄이 마저 쓰이면 커서가 깨지지 않고 새 1줄만 증분으로 들어온다
+  fs.appendFileSync(file, part3Line.slice(20));
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 1, lines: 1, session: 'conversation:mc1', skipped: 0 });
+
+  // 기존 줄 내용을 바꾸면(줄 수 동일, prefix 불일치) 조기 중단 후 처음부터 다시 읽는다
+  const rewritten = [
+    { ...part1[0], message: { role: 'user', content: '고친 첫 질문' } },
+    ...part1.slice(1),
+    ...part2,
+    part3,
+  ];
+  fs.writeFileSync(file, jsonl(rewritten));
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 1, lines: 8, session: 'conversation:mc1', skipped: 4 });
+
+  // 파일 축소(줄 수 < cursor.lines) 시 처음부터 안전하게 재스캔한다
+  const shrunk = [
+    { type: 'user', sessionId: 'mc2', cwd: home, timestamp: '2026-12-02T00:00:00Z', message: { role: 'user', content: '축소 후 새 대화' } },
+  ];
+  fs.writeFileSync(file, jsonl(shrunk));
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 1, lines: 1, session: 'conversation:mc2', skipped: 0 });
+
+  // Codex 스트리밍: event_msg UserMessage 가 response_item 보다 먼저 나와도(그리고 중간 agent 발화 사이에 껴도) 중복·중간 발화를 남기지 않는다
+  const codexFile = path.join(home, 'codex-order.jsonl');
+  const codexRecs = [
+    { type: 'session_meta', timestamp: '2026-12-03T00:00:00Z', payload: { id: 'cx1', cwd: home } },
+    { type: 'response_item', timestamp: '2026-12-03T00:00:01Z', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '중간 안내' }] } },
+    { type: 'event_msg', timestamp: '2026-12-03T00:00:02Z', payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: '겹치는 질문' }] } } },
+    { type: 'response_item', timestamp: '2026-12-03T00:00:03Z', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '최종 답' }] } },
+    { type: 'response_item', timestamp: '2026-12-03T00:00:04Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '겹치는 질문' }] } },
+  ];
+  fs.writeFileSync(codexFile, jsonl(codexRecs));
+  assert.deepEqual(importTranscript(store, { home, file: codexFile }), { added: 2, lines: 5, session: 'conversation:cx1', skipped: 0 });
+  const cxRows = store.db.prepare("SELECT role, text FROM events WHERE session = 'conversation:cx1' ORDER BY id").all().map((r) => `${r.role}:${r.text}`);
+  assert.deepEqual(cxRows, ['agent:최종 답', 'user:겹치는 질문']);
+});
+
+test('importTranscript: V8 문자열 최대 길이(0x1fffffe8)를 넘는 대화 기록도 실패하지 않고 증분 가져오기까지 마친다', (t) => {
+  const home = tmpHome(t);
+  const targetBytes = bufferConstants.MAX_STRING_LENGTH + 2 * 1024 * 1024; // ~514 MiB
+  try {
+    const st = fs.statfsSync(home);
+    if (st.bavail * st.bsize < targetBytes * 2) {
+      t.skip('임시 디스크 여유 공간 부족으로 514 MiB 회귀 시험 건너뜀');
+      return;
+    }
+  } catch { /* statfsSync 미지원 환경은 그대로 시도 */ }
+
+  const file = path.join(home, 'over-512m.jsonl');
+  const store = Store.open({ home, bank: 'huge' });
+  t.after(() => store.close());
+
+  const first = JSON.stringify({ type: 'user', sessionId: 'huge1', cwd: home, timestamp: '2026-12-27T00:00:00Z', message: { role: 'user', content: '512MB 넘는 대화 첫 질문' } }) + '\n';
+  const filler = JSON.stringify({ type: 'api-request-blob', data: 'z'.repeat(1024 * 1024) }) + '\n';
+  const last = JSON.stringify({ type: 'assistant', sessionId: 'huge1', timestamp: '2026-12-27T00:00:01Z', message: { content: [{ type: 'text', text: '512MB 넘는 대화 최종 답' }] } }) + '\n';
+  const fillerBuf = Buffer.from(filler);
+  const fillerCount = Math.ceil((targetBytes - Buffer.byteLength(first) - Buffer.byteLength(last)) / fillerBuf.length);
+
+  const fd = fs.openSync(file, 'w');
+  try {
+    fs.writeSync(fd, first);
+    for (let i = 0; i < fillerCount; i++) fs.writeSync(fd, fillerBuf);
+    fs.writeSync(fd, last);
+  } finally {
+    fs.closeSync(fd);
+  }
+  assert.ok(fs.statSync(file).size > bufferConstants.MAX_STRING_LENGTH);
+
+  const totalLines = fillerCount + 2;
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 2, lines: totalLines, session: 'conversation:huge1', skipped: 0 });
+
+  // 두 번째 실행(증분 1줄 추가)도 커서를 이어 받아 새 줄만 넣는다
+  const extra = JSON.stringify({ type: 'user', sessionId: 'huge1', timestamp: '2026-12-27T00:00:02Z', message: { role: 'user', content: '증분 추가 질문' } }) + '\n';
+  fs.appendFileSync(file, extra);
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 1, lines: 1, session: 'conversation:huge1', skipped: 0 });
+  const texts = store.db.prepare("SELECT text FROM events WHERE session = 'conversation:huge1' ORDER BY id").all().map((r) => r.text);
+  assert.deepEqual(texts, ['512MB 넘는 대화 첫 질문', '512MB 넘는 대화 최종 답', '증분 추가 질문']);
 });

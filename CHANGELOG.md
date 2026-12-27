@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.10 · 2026-12-28
+
+`import-transcript` (Stop hook) no longer crashes on transcripts larger than 512 MiB.
+
+- **Problem.** `importTranscript` read the entire JSONL file into one string with `fs.readFileSync(file, 'utf8')`, joined lines again to hash the cursor prefix, and held every parsed line object in memory. Once a session transcript crossed V8's maximum string length (`0x1fffffe8` characters, ~512 MiB), every Stop hook failed with `ERR_STRING_TOO_LONG: Cannot create a string longer than 0x1fffffe8 characters`.
+- **Fix.** `importTranscript` now streams the file in 1 MiB chunks (`scanJsonl`) over a single file descriptor, hashes line prefixes incrementally with SHA-1 (producing the same digest as `parts.slice(0, n).join('\n')`), and feeds Claude/Codex parsers and artifact extraction one line at a time without holding the full file or all parsed records in memory. Single lines exceeding `buffer.constants.MAX_STRING_LENGTH` are skipped for JSON parsing while still preserving line count and prefix hash, and `essentials()` runs in linear time instead of slicing per agent turn.
+- **Unchanged.** Cursor format, stored events, session metadata, artifacts, decision capture, and `--sources-only` repair match 0.10.9 identically. Verified with zero diffs across 29 real Claude and Codex transcripts (up to 326.6 MiB, full and multi-step incremental imports). No bank migration or hook config change is required.
+- **Checks.** 274 tests (3 new, including a 514 MiB `> 0x1fffffe8` end-to-end test that fails on 0.10.9 with `ERR_STRING_TOO_LONG` and passes now). On a real 707 MiB Claude transcript (741,539,322 bytes, 70,407 lines) that crashed 0.10.9, full import completes in 1.69s (154 MiB peak RSS, 239 events added) and incremental re-import completes in 1.03s (159 MiB peak RSS). Portable evaluation reference updated for 0.10.10 with identical scores on all 344 scored rows and 420 reader results.
+
 ## 0.10.9 · 2026-12-26
 
 Claude Code can now tell when automatic recall did not finish and can retry on the next prompt.
