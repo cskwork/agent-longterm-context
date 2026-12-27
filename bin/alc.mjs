@@ -13,6 +13,7 @@ if (major < 22 || (major === 22 && minor < 13)) {
 }
 
 const { AlcError } = await import('../src/errors.mjs');
+const { trimLogFile } = await import('../src/housekeep.mjs');
 
 const HELP = `alc — agent-longterm-context CLI
 
@@ -187,8 +188,10 @@ function telemetry({ home, config }, name, rec) {
   if (!config.telemetry && process.env.ALC_TELEMETRY !== 'on') return;
   try {
     const dir = `${home}/logs`;
+    const file = `${dir}/${name}.jsonl`;
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(`${dir}/${name}.jsonl`, `${JSON.stringify({ ts: new Date().toISOString(), ...rec })}\n`);
+    fs.appendFileSync(file, `${JSON.stringify({ ts: new Date().toISOString(), ...rec })}\n`);
+    trimLogFile(file);
   } catch {
     // 계측 실패는 회상 결과에 영향을 주지 않는다
   }
@@ -223,9 +226,9 @@ function readMarker(file) {
   return out;
 }
 
-// SQLite의 동기 호출 중에는 같은 프로세스의 타이머도 멈춘다. Claude의 기본 훅에서만
+// SQLite의 동기 호출 중에는 같은 프로세스의 타이머도 멈춘다. Claude와 Codex(--hook-json) 훅에서
 // 검색을 분리한다. 온전한 결과를 받은 부모만 세션 표시 파일을 쓴다.
-async function guardedClaudeRecall({ args, ctx, bank, marker, repeat, prompt, session, cwd, reminder, maxChars, t0, timeout }) {
+async function guardedHookRecall({ args, ctx, bank, marker, repeat, prompt, session, cwd, reminder, maxChars, t0, timeout, hookJson }) {
   const { spawnSync } = await import('node:child_process');
   const remaining = timeout === 0 ? 0 : Math.max(1, Math.floor(timeout - (performance.now() - t0)));
   const child = spawnSync(process.execPath, [process.argv[1], '_collect-recall', ...args], {
@@ -243,14 +246,14 @@ async function guardedClaudeRecall({ args, ctx, bank, marker, repeat, prompt, se
       if (result.stats.bank !== bank) return 0;
       result.stats.ms = Math.round(performance.now() - t0);
       result.stats.guarded = true;
-      deliverRecall(ctx, marker, result, false);
+      deliverRecall(ctx, marker, result, hookJson);
       return 0;
     }
     incomplete = result.incomplete;
   }
   const note = '<memory reminder>Automatic recall incomplete. Use context_state and context_recall for prior decisions or work.</memory reminder>\n';
   const out = reminder && (maxChars <= 0 || note.length <= maxChars) ? note : '';
-  if (out) process.stdout.write(out);
+  if (out) process.stdout.write(hookJson ? `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: out } })}\n` : out);
   telemetry(ctx, 'auto-recall', { bank, repeat, guarded: true, incomplete, prompt_chars: prompt.length,
     out_chars: out.length, ms: Math.round(performance.now() - t0) });
   return 0;
@@ -277,6 +280,7 @@ async function autoRecall(args, collect = false) {
   if (switchValue === 'off') return 0;
   let prompt = v.prompt;
   let claudeHook = false;
+  let codexHook = false;
   /** @type {string|undefined} 훅이 알려 준 세션. --log 로 남기는 원문에 붙는다(회상 결과가 세션 단위로 묶인다). */
   let session;
   /** @type {string|undefined} */
@@ -284,6 +288,7 @@ async function autoRecall(args, collect = false) {
   if (prompt === undefined) {
     const hook = readHook('auto-recall');
     claudeHook = hook.hook_event_name === 'UserPromptSubmit' && !v['hook-json'] && !v.log;
+    codexHook = Boolean(v['hook-json']) && !v.log;
     if (typeof hook.prompt !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 에 prompt(문자열)가 없음');
     if (hook.session_id !== undefined && typeof hook.session_id !== 'string') throw new AlcError('INVALID_INPUT', 'auto-recall: 훅 JSON 의 session_id 가 문자열이 아님');
     prompt = hook.prompt;
@@ -324,10 +329,11 @@ async function autoRecall(args, collect = false) {
     const repeat = marker !== null && fs.existsSync(marker);
     /** 붙일 글 전체의 글자 상한. Claude Code 는 훅 출력이 10,000자를 넘으면 파일로 빼고 앞 2KB 미리보기만 대화에 넣는다(2026-12-09 실측). */
     const maxChars = int('max-chars', v['max-chars']) ?? d.maxChars ?? DEFAULT_MAX_CHARS;
-    if (claudeHook && !collect) {
-      const timeout = int('ALC_CLAUDE_RECALL_MS', process.env.ALC_CLAUDE_RECALL_MS) ?? 10000;
-      if (timeout < 0 || timeout > 60000) throw new AlcError('CONFIG', 'ALC_CLAUDE_RECALL_MS 범위는 0~60000');
-      return await guardedClaudeRecall({ args, ctx, bank, marker, repeat, prompt, session, cwd, reminder, maxChars, t0, timeout });
+    if ((claudeHook || codexHook) && !collect) {
+      const envName = codexHook ? 'ALC_CODEX_RECALL_MS' : 'ALC_CLAUDE_RECALL_MS';
+      const timeout = int(envName, process.env[envName]) ?? 10000;
+      if (timeout < 0 || timeout > 60000) throw new AlcError('CONFIG', `${envName} 범위는 0~60000`);
+      return await guardedHookRecall({ args, ctx, bank, marker, repeat, prompt, session, cwd, reminder, maxChars, t0, timeout, hookJson: codexHook });
     }
     const store = ctx.store(bank);
     const { projectKey } = await import('../src/project.mjs');

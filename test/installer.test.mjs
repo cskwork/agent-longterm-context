@@ -45,3 +45,38 @@ test('설치기는 이전 기본 Claude 훅만 한 번 갱신하고 권한과 �
   assert.match(run(), /0 changed/);
   assert.deepEqual(read(), original);
 });
+
+test('설치기는 Codex 기본 훅 15초만 30초로 올리고 사용자 설정은 보존한다', { skip: process.platform === 'win32' }, (t) => {
+  const home = tmpHome(t);
+  const dir = path.join(home, '.codex');
+  const file = path.join(dir, 'hooks.json');
+  fs.mkdirSync(dir);
+  const run = (...args) => {
+    const r = spawnSync('bash', ['tools/install-harnesses.sh', ...args], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  run();
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const data = read();
+  const h = data.hooks.UserPromptSubmit[0].hooks[0];
+  assert.equal(h.timeout, 30);
+  h.timeout = 15;
+  const hooks = data.hooks.UserPromptSubmit[0].hooks;
+  hooks.unshift({ ...h, command: h.command + ' --budget 3000' });
+  hooks.push({ type: 'command', command: 'echo another', timeout: 15 });
+  fs.writeFileSync(file, JSON.stringify(data));
+  fs.chmodSync(file, 0o600);
+  assert.match(run('--dry-run'), /would +codex hooks/);
+  assert.deepEqual(read(), data);
+  assert.match(run(), /updated +codex hooks/);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(fs.readdirSync(dir).filter((p) => p.startsWith('hooks.json.bak-alc-')).length, 1);
+  hooks[1].timeout = 30;
+  assert.deepEqual(read(), data);
+  assert.match(run(), /0 changed/);
+  hooks[1].timeout = 45;
+  fs.writeFileSync(file, JSON.stringify(data));
+  assert.match(run(), /0 changed/);
+  assert.deepEqual(read(), data);
+});

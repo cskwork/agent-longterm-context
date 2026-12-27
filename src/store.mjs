@@ -123,10 +123,10 @@ const q = (list) => list.map((x) => `'${x}'`).join(',');
 
 // 낱말 색인(스키마 2): 낱말 단위 + 영어 어간(porter). bm25 순위에 쓴다. trigram 색인은 한국어·부분 일치용으로 그대로 둔다.
 // 세션 색인(스키마 2): 회상 결과를 세션 단위로 묶어 보여 줄 때 그 세션의 발화를 찾는다.
-const WORDS_DDL = "CREATE VIRTUAL TABLE events_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2'); CREATE INDEX events_session ON events(session, id);";
+const WORDS_DDL = "CREATE VIRTUAL TABLE events_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2', content = ''); CREATE INDEX events_session ON events(session, id);";
 
 // 패시지 색인(스키마 3): 도구가 아닌 원문을 약 1,100자 조각으로 나눠, 같은 내용은 최신 1건만 둔다(src/passages.mjs).
-// pass_words = 낱말 색인(bm25), pass_ko = 한글 2자 묶음 색인(bm25 와 실제 df). 원문(events)은 그대로 두고 색인만 더한다.
+// pass_words = 낱말 색인(bm25), pass_ko = 한글 2자 묶음 색인(bm25 와 실제 df). 원문(events·passages)에 본문이 이미 있으므로 contentless 로 중복 저장을 없앤다.
 const PASSAGES_DDL = `
 CREATE TABLE passages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -141,8 +141,8 @@ CREATE TABLE passages (
   text TEXT NOT NULL
 );
 CREATE INDEX passages_event ON passages(event_id);
-CREATE VIRTUAL TABLE pass_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
-CREATE VIRTUAL TABLE pass_ko USING fts5(text, tokenize = 'unicode61');
+CREATE VIRTUAL TABLE pass_words USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2', content = '', contentless_delete = 1);
+CREATE VIRTUAL TABLE pass_ko USING fts5(text, tokenize = 'unicode61', content = '', contentless_delete = 1);
 `;
 
 // 본문 색인은 중복 조각마다 한 번만 두고 출처·구간과 정규화 전 식별자를 따로 찾는다.
@@ -222,7 +222,7 @@ CREATE TABLE events (
 CREATE INDEX events_ts ON events(ts);
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events 는 append-only'); END;
 CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events 는 append-only'); END;
-CREATE VIRTUAL TABLE events_fts USING fts5(text, tokenize = 'trigram');
+CREATE VIRTUAL TABLE events_fts USING fts5(text, tokenize = 'trigram', content = 'events', content_rowid = 'id');
 ${WORDS_DDL}
 
 CREATE TABLE branches (
@@ -502,7 +502,7 @@ export class Store {
    */
   #indexPassages({ id, ts, role, session, text: body }) {
     if (role === 'tool' || isBuiltInMachinePrompt(body)) return;
-    const byHash = this.db.prepare('SELECT id, ts FROM passages WHERE family_hash = ?');
+    const byHash = this.db.prepare('SELECT id, ts, text FROM passages WHERE family_hash = ?');
     const occurrence = this.db.prepare('INSERT INTO passage_occurrences (passage_id, event_id, start_pos, end_pos) VALUES (?, ?, ?, ?)');
     const literal = this.db.prepare('INSERT INTO passage_literals (literal, occurrence_id) VALUES (?, ?)');
     for (const ch of chunkText(body)) {
@@ -522,6 +522,7 @@ export class Store {
       if (ex) {
         this.db.prepare('UPDATE passages SET event_id = ?, ts = ?, role = ?, session = ?, start_pos = ?, end_pos = ?, dup_count = dup_count + 1, text = ? WHERE id = ?')
           .run(id, ts, role, session, ch.start, ch.end, ch.text, pid);
+        if (ex.text === ch.text) continue;
         this.db.prepare('DELETE FROM pass_words WHERE rowid = ?').run(pid);
         this.db.prepare('DELETE FROM pass_ko WHERE rowid = ?').run(pid);
       }

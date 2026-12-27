@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.11 · 2026-12-28
+
+Faster incremental transcript imports, smaller FTS5 indexes, Codex recall timeout protection, Windows installer path fixes, and automatic housekeeping.
+
+- **Byte-offset incremental cursor (`import-transcript`).** Cursors now record a v2 checkpoint (`offset`, head/mid/tail 64 KiB boundary `sample` hash covering 100% of files up to 192 KiB, and bounded parser/artifact state with resolved tool calls pruned). Normal Stop-hook appends seek directly to `offset` instead of re-reading from byte 0, cutting incremental runs on a real 707 MiB transcript from 1.03s to 50ms total process time (cursor size 6.5 KiB). Any file shrink, boundary mismatch, format change, `sourcesOnly` repair, `autoState` false-to-true switch, v1 cursor, or cap overflow falls back cleanly to a full streaming scan. Verified with 0 diffs against 0.10.10 across 10 real Claude and Codex transcripts over 4-step incremental imports.
+- **External-content and contentless FTS5 (`store.mjs`, `archive.mjs`).** New banks create `events_fts` with `content='events', content_rowid='id'`, `events_words` with `content=''`, and `pass_words`/`pass_ko` with `content='', contentless_delete=1` (staying on schema 4 with no breaking format change), and skip redundant FTS rewrites when an identical duplicate passage updates `dup_count`. `node bin/archive.mjs --compact` now compacts all four FTS5 tables on existing banks in small batches with atomic swap (plus optional `--vacuum`). On a copy of a real 353.3 MiB bank, `--compact --vacuum` reduced size to 225.8 MiB (-36.1%) in 11.1s; `retention-eval --compact` passed 320/320 identical rows against 0.10.10.
+- **Codex recall timeout guard (`--hook-json`).** Codex `UserPromptSubmit` hooks (`auto-recall --hook-json` without `--log`) now run search in a guarded child process with `ALC_CODEX_RECALL_MS` (default 10000ms, 0 disables, 1–60000), returning a JSON incomplete notice without marking the session recalled on timeout or SQLite lock busy so the next prompt retries. `ALC_CLAUDE_RECALL_MS` remains independent for Claude hooks. `tools/install-harnesses.sh` upgrades the exact 15s Codex hook entry to 30s while keeping custom commands and timeouts.
+- **Windows Git Bash installer (`tools/install-harnesses.sh`).** Resolves `REPO` and JSON paths through `cygpath -m` when running under MSYS/Git Bash, detects `python3` or `python`, reads `package.json` via `process.argv[1]`, and compares canonical symlink targets so `install-harnesses.sh` runs cleanly on Windows.
+- **Automatic housekeeping (`src/housekeep.mjs`, `bin/alc.mjs`, `bin/maintain.mjs`).** Telemetry logs (`logs/*.jsonl`) automatically trim atomically on line boundaries to ~2 MiB once they exceed 5 MiB. Daily maintenance (`bin/maintain.mjs`) also removes >30-day-old transcript cursors whose source JSONL no longer exists (preserving live and `opencode-*` cursors) and >30-day-old session recall markers.
+- **Checks.** 280 tests (6 new covering all five changes). Portable evaluation reference updated for 0.10.11 with bit-for-bit identical scores on all 344 scored rows and 420 reader results.
+
 ## 0.10.10 · 2026-12-28
 
 `import-transcript` (Stop hook) no longer crashes on transcripts larger than 512 MiB.

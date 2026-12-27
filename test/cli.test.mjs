@@ -80,6 +80,42 @@ test('Claude 훅과 직접 실행의 출력이 같고, 제외한 입력에는 �
   assert.equal(JSON.parse(codex.out).hookSpecificOutput.additionalContext, full.out);
 });
 
+test('Codex 훅(--hook-json)도 시간 초과·잠금 실패 시 JSON 미완료 안내를 내고 다음 질문에서 재시도한다', (t) => {
+  const home = tmpHome(t);
+  const s = Store.open({ home, bank: 'h' });
+  s.log({ role: 'user', text: 'Nimbus deployment uses violet canaries.' });
+  s.close();
+  const hook = JSON.stringify({ prompt: 'Nimbus deployment', session_id: 'codex-first' });
+  const args = ['auto-recall', '--bank', 'h', '--hook-json'];
+
+  const timedOut = alc(home, args, hook, { ALC_CODEX_RECALL_MS: '1', ALC_TELEMETRY: 'on' });
+  assert.equal(timedOut.code, 0, timedOut.err);
+  const payload = JSON.parse(timedOut.out).hookSpecificOutput;
+  assert.equal(payload.hookEventName, 'UserPromptSubmit');
+  assert.match(payload.additionalContext, /incomplete.*context_recall/);
+  assert.equal(fs.existsSync(path.join(home, 'recalled')), false);
+
+  const retry = alc(home, args, hook, { ALC_CODEX_RECALL_MS: '60000' });
+  assert.equal(retry.code, 0, retry.err);
+  assert.match(JSON.parse(retry.out).hookSpecificOutput.additionalContext, /violet canaries/);
+  assert.equal(fs.existsSync(path.join(home, 'recalled', 'h')), true);
+
+  // 쓰기 잠금 상태에서도 JSON 미완료 안내를 내고 마커를 쓰지 않는다
+  const lockStore = Store.open({ home, bank: 'h' });
+  lockStore.db.exec('BEGIN IMMEDIATE');
+  try {
+    const busyHook = JSON.stringify({ prompt: 'Nimbus deployment', session_id: 'codex-busy' });
+    const busy = alc(home, args, busyHook, { ALC_CODEX_RECALL_MS: '0', ALC_TELEMETRY: 'on' });
+    assert.equal(busy.code, 0, busy.err);
+    assert.match(JSON.parse(busy.out).hookSpecificOutput.additionalContext, /incomplete.*context_recall/);
+    const rows = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(rows.at(-1).incomplete, 'busy');
+  } finally {
+    lockStore.db.exec('ROLLBACK');
+    lockStore.close();
+  }
+});
+
 test('auto-recall: 기계 알림은 훅과 --prompt 모두 저장·출력하지 않는다', (t) => {
   const home = tmpHome(t);
   assert.equal(alc(home, ['log', '--bank', 'h', '--role', 'user', '--text', 'smoker']).code, 0);

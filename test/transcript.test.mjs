@@ -705,3 +705,94 @@ test('importTranscript: V8 문자열 최대 길이(0x1fffffe8)를 넘는 대화 
   const texts = store.db.prepare("SELECT text FROM events WHERE session = 'conversation:huge1' ORDER BY id").all().map((r) => r.text);
   assert.deepEqual(texts, ['512MB 넘는 대화 첫 질문', '512MB 넘는 대화 최종 답', '증분 추가 질문']);
 });
+
+test('importTranscript v2 커서: 바이트 오프셋 고속 재개, 중간 수정 감지 폴백, v1 업그레이드, autoState 전환', (t) => {
+  const home = tmpHome(t);
+  const file = path.join(home, 'v2-bookmark.jsonl');
+  const store = Store.open({ home, bank: 'v2b' });
+  t.after(() => store.close());
+
+  // 256 KiB 이상 파일(앞·중간·끝 64 KiB 3창 샘플링 경로)
+  const pad = 'P'.repeat(90 * 1024);
+  const base = [
+    { type: 'user', sessionId: 'v2s', cwd: home, timestamp: '2026-12-10T00:00:00Z', message: { role: 'user', content: 'v2 첫 질문' } },
+    { type: 'user', sessionId: 'v2s', timestamp: '2026-12-10T00:00:01Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x1', content: pad }] } },
+    { type: 'user', sessionId: 'v2s', timestamp: '2026-12-10T00:00:02Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x2', content: pad }] } },
+    { type: 'user', sessionId: 'v2s', timestamp: '2026-12-10T00:00:03Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x3', content: pad }] } },
+    { type: 'assistant', sessionId: 'v2s', timestamp: '2026-12-10T00:00:04Z', message: { content: [{ type: 'tool_use', id: 'q-v2', name: 'AskUserQuestion', input: { questions: [{ question: '북마크 쓸까요?' }] } }] } },
+  ];
+  const rawBase = jsonl(base);
+  assert.ok(Buffer.byteLength(rawBase) > 256 * 1024);
+  fs.writeFileSync(file, rawBase);
+
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 2, lines: 5, session: 'conversation:v2s', skipped: 0 });
+  const cpath = path.join(home, 'cursors', fs.readdirSync(path.join(home, 'cursors'))[0]);
+  const c1 = JSON.parse(fs.readFileSync(cpath, 'utf8'));
+  assert.equal(c1.v, 2);
+  assert.equal(c1.offset, Buffer.byteLength(rawBase));
+  assert.equal(typeof c1.sample, 'string');
+  assert.equal(typeof c1.prefix, 'string'); // 첫 전체 스캔은 v1 호환 prefix 도 남긴다
+
+  // 증분 추가 → v2 고속 경로 사용(prefix 없이 offset/sample 만 갱신) + 미결 AskUserQuestion 복원
+  const app = [
+    { type: 'user', sessionId: 'v2s', timestamp: '2026-12-10T00:00:05Z', toolUseResult: { answers: { '북마크 쓸까요?': '네 바로 적용' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'q-v2', content: 'answered' }] } },
+  ];
+  fs.appendFileSync(file, jsonl(app));
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 1, lines: 1, session: 'conversation:v2s', skipped: 0 });
+  const c2 = JSON.parse(fs.readFileSync(cpath, 'utf8'));
+  assert.equal(c2.v, 2);
+  assert.equal(c2.prefix, undefined); // 고속 경로로 실행됐음을 직접 확인
+  assert.equal(c2.state.parser.toolNames.length, 0); // 처리된 tool_use 는 정리되어 체크포인트가 작다
+  assert.ok(store.state().items.some((it) => it.certainty === 'confirmed' && it.body === '네 바로 적용'));
+
+  // 파일 중간(mid 64 KiB 창) 1바이트만 바꿔도 sample 불일치로 전체 재스캔 폴백
+  const allBuf = fs.readFileSync(file);
+  const midPos = Math.floor(allBuf.length / 2);
+  allBuf[midPos] = allBuf[midPos] === 0x50 ? 0x51 : 0x50; // 'P' <-> 'Q'
+  fs.writeFileSync(file, allBuf);
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 0, lines: 6, session: 'conversation:v2s', skipped: 3 });
+  const c3 = JSON.parse(fs.readFileSync(cpath, 'utf8'));
+  assert.equal(typeof c3.prefix, 'string'); // 전체 스캔 폴백으로 실행됨
+
+  // 구형 v1 커서(v·offset 없음)도 1회 prefix 검증 후 v2 로 매끄럽게 업그레이드된다
+  fs.writeFileSync(cpath, JSON.stringify({ file: path.resolve(file), bank: 'v2b', lines: c3.lines, prefix: c3.prefix, session: c3.session, format: 'claude' }));
+  const app2 = [{ type: 'assistant', sessionId: 'v2s', timestamp: '2026-12-10T00:00:06Z', message: { content: [{ type: 'text', text: 'v1 업그레이드 뒤 새 답' }] } }];
+  fs.appendFileSync(file, jsonl(app2));
+  assert.deepEqual(importTranscript(store, { home, file }), { added: 1, lines: 1, session: 'conversation:v2s', skipped: 0 });
+  assert.equal(JSON.parse(fs.readFileSync(cpath, 'utf8')).v, 2);
+
+  // autoState: false -> true 전환 시 커서 앞 결정을 놓치지 않도록 전체 스캔으로 전환한다
+  const f2 = path.join(home, 'autostate.jsonl');
+  const decRecs = [
+    { type: 'assistant', sessionId: 'as1', cwd: home, timestamp: '2026-12-11T00:00:00Z', message: { content: [{ type: 'tool_use', id: 'aq1', name: 'AskUserQuestion', input: { questions: [{ question: '압축할까요?' }] } }] } },
+    { type: 'user', sessionId: 'as1', timestamp: '2026-12-11T00:00:01Z', toolUseResult: { answers: { '압축할까요?': '네 압축' } }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'aq1', content: 'answered' }] } },
+  ];
+  fs.writeFileSync(f2, jsonl(decRecs));
+  importTranscript(store, { home, file: f2, autoState: false });
+  assert.ok(!store.state().items.some((it) => it.body === '네 압축'));
+  importTranscript(store, { home, file: f2, autoState: true });
+  assert.ok(store.state().items.some((it) => it.body === '네 압축'));
+
+  // 3,000자 경계에 공백이 걸린 긴 ExitPlanMode 계획도 정상 가져오기와 --sources-only 가 같은 body·origin 을 만든다
+  const f3 = path.join(home, 'long-plan.jsonl');
+  const longPlan = `# 긴 계획\n${'a'.repeat(2990)}     \n${'b'.repeat(200)}`;
+  const expectedBody = longPlan.trim().slice(0, 3000);
+  assert.equal(expectedBody.length, 3000);
+  assert.notEqual(expectedBody.trim(), expectedBody);
+  const planRecs = [
+    { type: 'assistant', sessionId: 'lp1', cwd: home, timestamp: '2026-12-12T00:00:00Z', message: { content: [{ type: 'tool_use', id: 'lp-call', name: 'ExitPlanMode', input: { plan: longPlan } }] } },
+    { type: 'user', sessionId: 'lp1', timestamp: '2026-12-12T00:00:01Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'lp-call', content: 'User has approved your plan.' }] } },
+  ];
+  fs.writeFileSync(f3, jsonl(planRecs));
+  importTranscript(store, { home, file: f3 });
+  const lpItems = store.state().items.filter((it) => it.subject === '긴 계획');
+  assert.equal(lpItems.length, 1);
+  assert.equal(lpItems[0].body, expectedBody);
+  // 출처를 지운 뒤 --sources-only 로 복구해도 같은 body·origin 으로 연결되어야 한다
+  store.db.prepare('DELETE FROM op_sources WHERE op_id = ?').run(lpItems[0].created_op);
+  assert.equal(importTranscript(store, { home, file: f3, sourcesOnly: true }).repaired, 1);
+  // 커서를 깨고 다시 스캔해도 같은 origin 으로 중복 생성되지 않는다
+  for (const cf of fs.readdirSync(path.join(home, 'cursors'))) fs.writeFileSync(path.join(home, 'cursors', cf), '{"v":2,"lines":2,"offset":10,"sample":"x","format":"claude","state":"corrupt"}');
+  importTranscript(store, { home, file: f3 });
+  assert.equal(store.state().items.filter((it) => it.subject === '긴 계획').length, 1);
+});

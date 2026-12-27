@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from '../src/sqlite.mjs';
 import { bankFile, listBanks, resolveHome, validateName } from '../src/paths.mjs';
+import { expandIndexText, koBigrams } from '../src/search.mjs';
 
 process.umask(0o077);
 const home = resolveHome();
@@ -46,47 +47,112 @@ async function exportBank(db, bank) {
   }
 }
 
-// events_fts previously stored a second copy of every raw message. SQLite can
-// use the original as its content. Build in small transactions so active writers
-// do not wait for the entire rebuild. A final writer lock covers the tail + swap.
-function compact(db) {
-  const ddl = name => db.prepare("SELECT sql FROM sqlite_master WHERE name=?").get(name)?.sql;
-  if (ddl('events_fts')?.includes("content='events'")) return;
-  const name = 'alc_trigram_stage';
-  if (ddl(name)) {
-    if (!ddl(name).includes("content='events'") || !ddl('events_fts')) throw Error('Unexpected staging table');
-    db.exec('DROP TABLE alc_trigram_stage');
+// FTS5 tables previously stored duplicate copies of every raw message/passage
+// (about 37% of a large bank). Rebuild them in small batches using external
+// content (events_fts) or contentless FTS5 (events_words, pass_words, pass_ko)
+// so active writers do not wait for the entire rebuild; a final writer lock
+// covers the tail and atomic swap.
+function rebuildFts(db, { target, stage, sourceTable, createSql, hasOpt, transform, skipEmpty = false, checkIntegrity = false }) {
+  const ddl = name => db.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(name)?.sql;
+  const cur = ddl(target);
+  if (!cur || hasOpt.test(cur)) return false;
+  if (ddl(stage)) {
+    if (!hasOpt.test(ddl(stage))) throw Error('Unexpected staging table: ' + stage);
+    db.exec(`DROP TABLE ${stage}`);
   }
-  db.exec("CREATE VIRTUAL TABLE alc_trigram_stage USING fts5(text, tokenize='trigram', content='events', content_rowid='id')");
+  db.exec(createSql);
   try {
+    const beforeMaxEvent = sourceTable === 'passages' ? (db.prepare('SELECT max(id) AS n FROM events').get().n ?? 0) : 0;
     let last = 0;
-    const add = db.prepare('INSERT INTO alc_trigram_stage(rowid,text) SELECT id,text FROM events WHERE id>? AND id<=?');
-    const next = db.prepare('SELECT max(id) AS n FROM (SELECT id FROM events WHERE id>? ORDER BY id LIMIT 1000)');
-    const end = db.prepare('SELECT max(id) AS n FROM events').get().n ?? 0;
+    const select = db.prepare(`SELECT id, text FROM ${sourceTable} WHERE id>? AND id<=? ORDER BY id`);
+    const selectTail = db.prepare(`SELECT id, text FROM ${sourceTable} WHERE id>? ORDER BY id`);
+    const insert = db.prepare(`INSERT INTO ${stage}(rowid, text) VALUES (?, ?)`);
+    const del = sourceTable === 'passages' ? db.prepare(`DELETE FROM ${stage} WHERE rowid=?`) : null;
+    const next = db.prepare(`SELECT max(id) AS n FROM (SELECT id FROM ${sourceTable} WHERE id>? ORDER BY id LIMIT 1000)`);
+    const end = db.prepare(`SELECT max(id) AS n FROM ${sourceTable}`).get().n ?? 0;
+    const feed = (rows, replace = false) => {
+      for (const r of rows) {
+        if (replace && del) del.run(r.id);
+        const t = transform ? transform(String(r.text)) : String(r.text);
+        if (!skipEmpty || t !== '') insert.run(r.id, t);
+      }
+    };
     while (last < end) {
       const n = next.get(last).n;
-      if (!n) throw Error('Event log changed');
-      add.run(last, n);
+      if (!n) throw Error(`${sourceTable} log changed`);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        feed(select.all(last, n));
+        db.exec('COMMIT');
+      } catch (err) {
+        if (db.isTransaction) db.exec('ROLLBACK');
+        throw err;
+      }
       last = n;
     }
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.prepare('INSERT INTO alc_trigram_stage(rowid,text) SELECT id,text FROM events WHERE id>?').run(last);
-      db.exec("INSERT INTO alc_trigram_stage(alc_trigram_stage,rank) VALUES('integrity-check',1)");
-      db.exec('DROP TABLE events_fts; ALTER TABLE alc_trigram_stage RENAME TO events_fts; COMMIT');
+      feed(selectTail.all(last));
+      if (sourceTable === 'passages') {
+        const updated = db.prepare('SELECT id, text FROM passages WHERE id<=? AND event_id>? ORDER BY id').all(last, beforeMaxEvent);
+        feed(updated, true);
+      }
+      if (checkIntegrity) db.exec(`INSERT INTO ${stage}(${stage}, rank) VALUES('integrity-check', 1)`);
+      db.exec(`DROP TABLE ${target}; ALTER TABLE ${stage} RENAME TO ${target}; COMMIT`);
     } catch (err) {
-      db.exec('ROLLBACK');
+      if (db.isTransaction) db.exec('ROLLBACK');
       throw err;
     }
+    return true;
   } catch (err) {
-    db.exec('DROP TABLE IF EXISTS alc_trigram_stage');
+    db.exec(`DROP TABLE IF EXISTS ${stage}`);
     throw err;
   }
 }
 
+function compact(db, { vacuum = false } = {}) {
+  let changed = false;
+  changed = rebuildFts(db, {
+    target: 'events_fts',
+    stage: 'alc_trigram_stage',
+    sourceTable: 'events',
+    createSql: "CREATE VIRTUAL TABLE alc_trigram_stage USING fts5(text, tokenize='trigram', content='events', content_rowid='id')",
+    hasOpt: /\bcontent\s*=\s*'events'/,
+    transform: null,
+    checkIntegrity: true,
+  }) || changed;
+  changed = rebuildFts(db, {
+    target: 'events_words',
+    stage: 'alc_words_stage',
+    sourceTable: 'events',
+    createSql: "CREATE VIRTUAL TABLE alc_words_stage USING fts5(text, tokenize='porter unicode61 remove_diacritics 2', content='')",
+    hasOpt: /\bcontent\s*=\s*''/,
+    transform: expandIndexText,
+  }) || changed;
+  changed = rebuildFts(db, {
+    target: 'pass_words',
+    stage: 'alc_pass_words_stage',
+    sourceTable: 'passages',
+    createSql: "CREATE VIRTUAL TABLE alc_pass_words_stage USING fts5(text, tokenize='porter unicode61 remove_diacritics 2', content='', contentless_delete=1)",
+    hasOpt: /\bcontent\s*=\s*''/,
+    transform: expandIndexText,
+  }) || changed;
+  changed = rebuildFts(db, {
+    target: 'pass_ko',
+    stage: 'alc_pass_ko_stage',
+    sourceTable: 'passages',
+    createSql: "CREATE VIRTUAL TABLE alc_pass_ko_stage USING fts5(text, tokenize='unicode61', content='', contentless_delete=1)",
+    hasOpt: /\bcontent\s*=\s*''/,
+    transform: koBigrams,
+    skipEmpty: true,
+  }) || changed;
+  if (vacuum && (changed || db.prepare('PRAGMA freelist_count').get().freelist_count > 0)) db.exec('VACUUM');
+}
+
 async function main() {
-  const [option, name, query] = process.argv.slice(2);
-  if (option === '--find') {
+  const argv = process.argv.slice(2);
+  if (argv[0] === '--find') {
+    const [, name, query] = argv;
     if (!query) throw Error('Supply bank and search text');
     const input = fs.createReadStream(join(dir, validateName('bank', name) + '.jsonl.gz'));
     const stream = createGunzip();
@@ -96,7 +162,11 @@ async function main() {
     }
     return;
   }
-  if (option && option !== '--compact') throw Error('Expected --compact or --find BANK QUERY');
+  const allowed = new Set(['--compact', '--vacuum']);
+  if (argv.some(a => !allowed.has(a))) throw Error('Expected [--compact] [--vacuum] or --find BANK QUERY');
+  const doCompact = argv.includes('--compact');
+  const doVacuum = argv.includes('--vacuum');
+  if (doVacuum && !doCompact) throw Error('--vacuum requires --compact');
   fs.mkdirSync(dir, {recursive:true,mode:0o700});
   if (!fs.lstatSync(dir).isDirectory()) throw Error('Expected archive directory');
   const lock = new DatabaseSync(join(dir, '.lock'));
@@ -105,11 +175,11 @@ async function main() {
     for (const bank of listBanks(home)) {
       const path = bankFile(home,bank);
       if (!fs.lstatSync(path).isFile()) throw Error('Expected regular bank');
-      const db = new DatabaseSync(path, { readOnly: !option });
+      const db = new DatabaseSync(path, { readOnly: !doCompact });
       try {
         db.exec('PRAGMA busy_timeout=5000');
         await exportBank(db,bank);
-        if (option === '--compact') compact(db);
+        if (doCompact) compact(db, { vacuum: doVacuum });
       } finally { db.close(); }
     }
   } finally { lock.close(); }

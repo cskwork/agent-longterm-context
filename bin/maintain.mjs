@@ -9,6 +9,7 @@ import { DatabaseSync } from '../src/sqlite.mjs';
 import { resolveHome, listBanks, bankFile } from '../src/paths.mjs';
 import { importOpenCode, defaultDB } from '../src/opencode.mjs';
 import { checkPreservation } from '../src/preservation.mjs';
+import { housekeep } from '../src/housekeep.mjs';
 import { createInterface } from 'node:readline';
 
 process.umask(0o077);
@@ -54,6 +55,7 @@ async function maintain() {
   if (!history.length || now-history.at(-1).time >= day/24) history.push({time:now,bytes});
   let lastMaintenance = old.lastMaintenance ?? null;
   let recall = old.recall ?? null;
+  let housekeeping = old.housekeeping ?? null;
   if (!lastMaintenance || now - Date.parse(lastMaintenance) >= day || process.argv.includes('--daily')) {
     try {
       const score = JSON.parse(run('retention-eval','--compact'));
@@ -61,6 +63,7 @@ async function maintain() {
       if (!score.passed || !(score.correct/score.total > .99)) throw Error('Evaluation');
       run('snapshot');
       run('archive');
+      housekeeping = housekeep(home, { now });
       lastMaintenance = updatedAt;
     } catch (error) {
       if (error.stdout) {
@@ -72,7 +75,7 @@ async function maintain() {
       errors.push('daily');
     }
   }
-  const value = {updatedAt,bytes,growthBytesPerDay,history,latencyP95Ms:await latency(),recall,ingestion,lastMaintenance,errors};
+  const value = {updatedAt,bytes,growthBytesPerDay,history,latencyP95Ms:await latency(),recall,ingestion,housekeeping,lastMaintenance,errors};
   const tmp = metrics + '.' + randomUUID();
   fs.writeFileSync(tmp, JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});
   fs.renameSync(tmp,metrics);
