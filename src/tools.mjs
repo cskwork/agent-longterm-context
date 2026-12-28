@@ -324,7 +324,7 @@ export function recallView(r, depth, limit, store, { ledger = 'session' } = {}) 
   const prefix = [head.text, '', ledger === 'focus' ? focusTitle : title].join('\n');
   const room = limit - estimateTokens(prefix) - 2 - (skipNote ? estimateTokens(skipNote) + 1 : 0);
   const packed = ledger === 'focus'
-    ? packFocus({ sessions: r.sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now() })
+    ? packFocus({ sessions: r.sessions, terms: r.searchTerms ?? r.terms, termWeights: r.termWeights ?? new Map(), budget: room, now: store.now(), store, hasTimeRange: Boolean(r.since || r.until) })
     : packLedger({ sessions: r.sessions, terms: r.terms, budget: room, now: store.now(), mode: ledger });
   return view([prefix, ...packed.lines, ...(skipNote ? [skipNote] : [])].join('\n'), packed);
 }

@@ -71,12 +71,18 @@ export const MAX_SKIP_SESSIONS = 50;
 export const STALE_INFERRED_DAYS = 30;
 const REF_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
+const LINE_TOK_RE = /[\p{L}\p{N}]+/gu;
+const HEAD_TOK_RE = /[\p{L}\p{N}]+/gu;
+
 /** 틀 비교용 낱말: 소문자, 숫자가 든 낱말은 모두 '#'(시각·id 가 달라도 같은 틀). end 는 줄 안에서 그 낱말이 끝나는 위치 @param {string} line @param {number} [limit] 앞에서 이만큼만 */
 function lineTokens(line, limit = Infinity) {
   const out = [];
-  for (const m of line.matchAll(/[\p{L}\p{N}]+/gu)) {
+  LINE_TOK_RE.lastIndex = 0;
+  let m;
+  while ((m = LINE_TOK_RE.exec(line)) !== null) {
     if (out.length >= limit) break;
-    out.push({ norm: /\d/.test(m[0]) ? '#' : m[0].toLowerCase(), end: m.index + m[0].length });
+    const raw = m[0];
+    out.push({ norm: /\d/.test(raw) ? '#' : raw.toLowerCase(), end: m.index + raw.length });
   }
   return out;
 }
@@ -373,13 +379,36 @@ export class Store {
     if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-    if (file !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL;');
+    if (file !== ':memory:') {
+      const mode = /** @type {any} */ (this.db.prepare('PRAGMA journal_mode').get())?.journal_mode;
+      if (String(mode).toLowerCase() !== 'wal') this.db.exec('PRAGMA journal_mode = WAL;');
+    }
     this.#migrate();
     this.#initAux();
   }
 
+  /** 읽기 전용으로 보조 표·열·색인이 이미 최신인지 확인한다. 최신이면 쓰기 잠금(BEGIN IMMEDIATE)을 잡지 않는다. */
+  #auxReady() {
+    const names = new Set(/** @type {any[]} */ (this.db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')").all()).map((r) => r.name));
+    for (const req of ['session_meta', 'session_meta_project', 'item_meta', 'item_meta_project', 'event_trust', 'items_words', 'items_ko', 'session_artifacts_fts', 'passages_ts', 'passages_session']) {
+      if (!names.has(req)) return false;
+    }
+    const cols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_meta)').all()).map((r) => r.name));
+    for (const col of ['cwd', 'files', 'commands', 'errors']) if (!cols.has(col)) return false;
+    const artCols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_artifacts_fts)').all()).map((r) => r.name));
+    if (!artCols.has('errors')) return false;
+    for (const table of ['item_meta', 'session_meta']) {
+      for (const r of /** @type {{project: string|null}[]} */ (this.db.prepare(`SELECT DISTINCT project FROM ${table} WHERE project IS NOT NULL`).all())) {
+        if (normalizeProjectKey(r.project) !== r.project) return false;
+      }
+    }
+    if (this.db.prepare('SELECT 1 FROM items WHERE id NOT IN (SELECT rowid FROM items_words) LIMIT 1').get()) return false;
+    return true;
+  }
+
   /** 스키마 버전을 올리지 않고 보조 표·열·색인을 멱등하게 맞춘다 */
   #initAux() {
+    if (this.#auxReady()) return;
     this.tx(() => {
       this.db.exec(SESSION_META_DDL);
       const cols = new Set(/** @type {any[]} */ (this.db.prepare('PRAGMA table_info(session_meta)').all()).map((r) => r.name));
@@ -424,6 +453,7 @@ export class Store {
   }
 
   #migrate() {
+    if (/** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version === SCHEMA_VERSION) return;
     this.tx(() => {
       const v = /** @type {{user_version: number}} */ (this.db.prepare('PRAGMA user_version').get()).user_version;
       if (v === SCHEMA_VERSION) return;
@@ -690,6 +720,18 @@ export class Store {
     const row = this.db.prepare('SELECT * FROM events WHERE id = ?').get(posInt('event id', id));
     if (!row) throw new AlcError('NOT_FOUND', `원문 ev#${id} 가 없음`);
     return plain(row);
+  }
+
+  /**
+   * 주어진 원문 id 들이 속한 세션 집합(null 포함). continuation 의 ids 에 다른 세션 원문 참조가 섞여도
+   * 관련 없는 지연 세션을 깨우지 않고 정확히 필터링하는 데 쓴다.
+   * @param {number[]} ids @returns {Set<string|null>}
+   */
+  sessionsForEvents(ids) {
+    if (!ids.length) return new Set();
+    return new Set(/** @type {{session: string|null}[]} */ (
+      this.db.prepare('SELECT DISTINCT session FROM events WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids))
+    ).map((r) => r.session));
   }
 
   /**
@@ -1398,37 +1440,93 @@ export class Store {
    * @param {string} prompt @returns {{text: string, removedLines: number, removedTokens: number}}
    */
   stripTemplateLines(prompt) {
-    const find = this.db.prepare(`SELECT e.id FROM events_words w JOIN events e ON e.id = w.rowid WHERE events_words MATCH ? AND e.role = 'user' ORDER BY e.id DESC LIMIT ${TEMPLATE_CANDIDATES}`);
-    const read = this.db.prepare('SELECT text FROM events WHERE id = ?');
+    // w.rowid DESC 는 FTS5 가 역순으로 직접 흘려 보내 임시 B-tree 정렬을 만들지 않는다(e.id DESC 는 전체 적중을 정렬).
+    const find = this.db.prepare(`SELECT e.id FROM events_words w JOIN events e ON e.id = w.rowid WHERE events_words MATCH ? AND e.role = 'user' ORDER BY w.rowid DESC LIMIT ${TEMPLATE_CANDIDATES}`);
+    const readBatch = this.db.prepare('SELECT id, text FROM events WHERE id IN (SELECT value FROM json_each(?))');
     const heads = (/** @type {{norm: string}[]} */ toks) => toks.slice(0, TEMPLATE_SLOT + 1).map((t) => t.norm);
+    /** @type {Map<string, number[]>} 같은 FTS 질의의 후보 id 캐시 */
+    const findCache = new Map();
     /** 발화 id → 그 발화가 후보인 질문 줄들. 발화를 하나씩 한 번만 읽고 버린다(긴 질문은 같은 발화를 여러 줄이 후보로 삼는다). @type {Map<number, any[]>} */
     const askers = new Map();
     const rows = prompt.split(/\r?\n/).map((line, n) => {
       const toks = lineTokens(line);
-      const row = { line, toks, head: heads(toks), prefixes: /** @type {number[]} */ ([]) };
+      const row = { line, toks, head: heads(toks), prefixes: /** @type {number[]} */ ([]), fullMatches: 0, saturated: false };
       const probe = toks.slice(0, TEMPLATE_MIN_TOKENS).filter((t) => t.norm !== '#');
       if (n >= TEMPLATE_MAX_LINES || toks.length < TEMPLATE_MIN_TOKENS || probe.length === 0) return row;
-      for (const { id } of /** @type {any[]} */ (find.all(probe.map((t) => ftsPhrase(t.norm)).join(' AND ')))) {
+      const expr = probe.map((t) => ftsPhrase(t.norm)).join(' AND ');
+      let ids = findCache.get(expr);
+      if (!ids) {
+        ids = /** @type {any[]} */ (find.all(expr)).map((r) => r.id);
+        findCache.set(expr, ids);
+      }
+      for (const id of ids) {
         const list = askers.get(id);
         if (list) list.push(row);
         else askers.set(id, [row]);
       }
       return row;
     });
-    for (const [id, asking] of askers) {
-      const longest = asking.map(() => 0);
-      for (const l of String(/** @type {any} */ (read.get(id)).text).split(/\r?\n/)) {
-        // 두 줄의 첫 낱말들(TEMPLATE_SLOT + 1개)이 하나도 겹치지 않으면 templatePrefix 는 늘 0 이다. 겹칠 때만 줄 전체를 나눈다.
-        const head = heads(lineTokens(l, TEMPLATE_SLOT + 1));
-        /** @type {ReturnType<typeof lineTokens>|undefined} */
-        let toks;
-        asking.forEach((row, i) => {
-          if (!head.some((w) => row.head.includes(w))) return;
-          const p = templatePrefix(row.toks, toks ??= lineTokens(l));
-          if (p.matched >= TEMPLATE_MIN_TOKENS && p.len > longest[i]) longest[i] = p.len;
-        });
+    // 이미 전체 길이가 TEMPLATE_MIN_REPEATS 번 일치한 줄은 k 가 더 커질 수 없으므로 남은 후보 읽기를 건너뛴다.
+    const entries = [...askers.entries()];
+    const BATCH = 64;
+    for (let pos = 0; pos < entries.length; ) {
+      const chunk = [];
+      while (pos < entries.length && chunk.length < BATCH) {
+        const [id, asking] = entries[pos++];
+        if (asking.some((row) => !row.saturated)) chunk.push([id, asking]);
       }
-      asking.forEach((row, i) => row.prefixes.push(longest[i]));
+      if (chunk.length === 0) break;
+      const textById = new Map(/** @type {{id: number, text: string}[]} */ (readBatch.all(JSON.stringify(chunk.map(([id]) => id)))).map((r) => [r.id, String(r.text)]));
+      for (const [id, asking] of chunk) {
+        const active = asking.filter((row) => !row.saturated);
+        if (active.length === 0) continue;
+        const text = textById.get(id);
+        if (text === undefined) continue;
+        const longest = new Int32Array(active.length);
+        /** 첫 낱말 → 그 낱말이 머리에 든 활성 줄 번호들 @type {Map<string, number[]>} */
+        const byHead = new Map();
+        for (let i = 0; i < active.length; i++) {
+          for (const w of active[i].head) {
+            let list = byHead.get(w);
+            if (!list) byHead.set(w, (list = []));
+            if (list[list.length - 1] !== i) list.push(i);
+          }
+        }
+        const seenLine = new Int32Array(active.length);
+        let tick = 0;
+        for (const l of text.split(/\r?\n/)) {
+          // 두 줄의 첫 낱말들(TEMPLATE_SLOT + 1개)이 하나도 겹치지 않으면 templatePrefix 는 늘 0 이다. 겹칠 때만 줄 전체를 나눈다.
+          if (l.length === 0) continue;
+          HEAD_TOK_RE.lastIndex = 0;
+          /** @type {ReturnType<typeof lineTokens>|undefined} */
+          let toks;
+          tick++;
+          for (let k = 0; k < TEMPLATE_SLOT + 1; k++) {
+            const m = HEAD_TOK_RE.exec(l);
+            if (m === null) break;
+            const raw = m[0];
+            const norm = /\d/.test(raw) ? '#' : raw.toLowerCase();
+            const matchedRows = byHead.get(norm);
+            if (!matchedRows) continue;
+            for (const i of matchedRows) {
+              if (seenLine[i] === tick) continue;
+              seenLine[i] = tick;
+              const row = active[i];
+              const p = templatePrefix(row.toks, toks ??= lineTokens(l));
+              if (p.matched >= TEMPLATE_MIN_TOKENS && p.len > longest[i]) longest[i] = p.len;
+            }
+          }
+        }
+        for (let i = 0; i < active.length; i++) {
+          const row = active[i];
+          const len = longest[i];
+          row.prefixes.push(len);
+          if (len >= row.toks.length) {
+            row.fullMatches++;
+            if (row.fullMatches >= TEMPLATE_MIN_REPEATS) row.saturated = true;
+          }
+        }
+      }
     }
     const kept = [];
     let removedLines = 0;
@@ -1525,7 +1623,7 @@ export class Store {
    *   예산에 다 못 싣는 경우 오래된 세션 대신 최근 세션이 실린다(바뀐 규칙의 새 버전이 빠지는 것을 줄인다).
    * @param {{query: string, queries?: string[], skipSessions?: string[], since?: string, until?: string, status?: 'active'|'all', limit?: number, excludeRoles?: string[], recency?: {halfLifeDays: number, weight: number}, passages?: boolean}} o
    */
-  recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false, project = null, projectScope = 'prefer', aliases = true, customAliases }) {
+  recall({ query, queries = [], skipSessions = [], since, until, status = 'all', limit = 8, excludeRoles = [], recency, passages = false, project = null, projectScope = 'prefer', aliases = true, customAliases, lazySessions = false }) {
     project = normalizeProjectKey(project);
     // 질문 문장을 그대로 넣어도 된다: 불용어를 빼고 낱말 수 제한 없이 찾는다
     // 긴 붙여넣기(수천 자)는 검색어가 수백 개가 되고 검색어마다 후보를 다시 훑어 회상이 수십~수백 초 걸린다(훅 시간 초과).
@@ -1625,9 +1723,10 @@ export class Store {
     const sessProjMap = new Map(metaRows.map((r) => [r.session, r.project]));
     const distinctProjects = new Set(metaRows.map((r) => r.project));
     const multiProject = Boolean(project && distinctProjects.size > 1);
+    const shared = passages ? { total: null, df: new Map(), passages: new Map(), termHits: new Map() } : null;
     const find = (/** @type {string} */ q, { projectOnly = false } = {}) => {
       const r = passages
-        ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip, project: projectOnly ? project : null, projectOnly })
+        ? this.searchPassages({ query: q, since, until, limit: SESSION_POOL, skipSessions: skip, project: projectOnly ? project : null, projectOnly, shared })
         : this.search({ query: q, since, until, limit: SESSION_POOL, excludeRoles, skipSessions: skip, project: projectOnly ? project : null, projectOnly });
       for (const x of r.skipped) skippedSeen.add(x);
       return r;
@@ -1721,7 +1820,7 @@ export class Store {
       })()
       : found;
     const events = passages ? [...new Map(scopedFound.map((e) => [e.id, e])).values()] : scopedFound;
-    return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, artifacts, events: events.slice(0, limit), sessions: this.#expandSessions(sessions, passages, s, u), skipped, signal, searchTerms, termWeights };
+    return { bank: this.bank, query, queries, terms, since: s, until: u, items: itemRows, probes, artifacts, events: events.slice(0, limit), sessions: this.#expandSessions(sessions, passages, s, u, lazySessions), skipped, signal, searchTerms, termWeights };
   }
 
   /** 상세 발화는 프로젝트 범위와 순위를 정한 다음에만 읽는다. @param {any[]} hits */
@@ -1738,22 +1837,63 @@ export class Store {
 
   /**
    * 세션이 없는 원문은 한 건이 한 묶음이다. 기계 프롬프트와 범위 밖 발화, 패시지 원장의 도구 발화를 뺀다.
-   * @param {any[]} groups @param {boolean} passages @param {string|null} since @param {string|null} until
+   * lazy 면 세션 발화·첫 시각을 실제로 읽을 때만 조회한다(auto-recall 에서 예산에 못 실린 수백 세션을 미리 다 읽지 않음).
+   * @param {any[]} groups @param {boolean} passages @param {string|null} since @param {string|null} until @param {boolean} [lazy]
    */
-  #expandSessions(groups, passages, since, until) {
+  #expandSessions(groups, passages, since, until, lazy = false) {
     const bySession = this.db.prepare(`SELECT * FROM events WHERE session = ?${passages ? " AND role != 'tool'" : ''} ORDER BY id`);
+    if (!lazy) {
+      return groups.map((g) => {
+        const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
+        return { session: g.session, ts: (turns[0] ?? g.hits[0]).ts, hits: g.hits, turns: turns.length ? turns : g.hits };
+      });
+    }
+    const firstBySession = this.db.prepare(`SELECT ts, text FROM events WHERE session = ?${passages ? " AND role != 'tool'" : ''} ORDER BY id LIMIT 1`);
     return groups.map((g) => {
-      const turns = g.session === null ? g.hits : bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
-      return { session: g.session, ts: (turns[0] ?? g.hits[0]).ts, hits: g.hits, turns: turns.length ? turns : g.hits };
+      if (g.session === null) return { session: null, ts: g.hits[0].ts, hits: g.hits, turns: g.hits };
+      const obj = { session: g.session, hits: g.hits };
+      const materialize = () => {
+        const turns = bySession.all(g.session).map(plain).filter((e) => !isMachinePrompt(e.text) && (since === null || e.ts >= since) && (until === null || e.ts <= until));
+        const ts = (turns[0] ?? g.hits[0]).ts;
+        const finalTurns = turns.length ? turns : g.hits;
+        Object.defineProperties(obj, {
+          ts: { value: ts, enumerable: true, writable: true, configurable: true },
+          turns: { value: finalTurns, enumerable: true, writable: true, configurable: true },
+        });
+        return { ts, turns: finalTurns };
+      };
+      Object.defineProperties(obj, {
+        ts: {
+          enumerable: true,
+          configurable: true,
+          get() {
+            // 첫 발화가 기계 프롬프트나 기간 밖이 아니면 1행만 읽고 ts 를 확정한다(turns 는 필요할 때만 조회).
+            const first = /** @type {{ts: string, text: string}|undefined} */ (firstBySession.get(g.session));
+            if (first && !isMachinePrompt(String(first.text)) && (since === null || first.ts >= since) && (until === null || first.ts <= until)) {
+              Object.defineProperty(obj, 'ts', { value: first.ts, enumerable: true, writable: true, configurable: true });
+              return first.ts;
+            }
+            return materialize().ts;
+          },
+        },
+        turns: {
+          enumerable: true,
+          configurable: true,
+          get() {
+            return materialize().turns;
+          },
+        },
+      });
+      return obj;
     });
   }
 
   /**
    * 패시지 순위 검색(스키마 3). 영어·숫자 낱말은 pass_words bm25, 한글은 2자 묶음 구절로 pass_ko bm25.
    * 두 bm25 목록과 희소성(실제 df 로 계산한 IDF) 가중 커버리지 목록을 RRF 로 합친다. 결과는 패시지 단위(같은 원문의 여러 조각이 따로 걸릴 수 있음).
-   * @param {{query: string, since?: string, until?: string, limit?: number}} o
+   * @param {{query: string, since?: string, until?: string, limit?: number, skipSessions?: Set<string>, project?: string|null, projectOnly?: boolean, shared?: any}} o
    */
-  searchPassages({ query, since, until, limit = 20, skipSessions = new Set(), project = null, projectOnly = false }) {
+  searchPassages({ query, since, until, limit = 20, skipSessions = new Set(), project = null, projectOnly = false, shared = null }) {
     project = normalizeProjectKey(project);
     const rawTerms = passageTerms(query);
     const literals = passageLiterals(query).slice(0, MAX_SEARCH_TERMS);
@@ -1770,7 +1910,8 @@ export class Store {
     const none = { terms, events: [], queryWeight: 0, termWeights, skipped };
     if (terms.length === 0) return none;
     const POOL = 500;
-    const total = /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
+    const total = shared?.total ?? /** @type {any} */ (this.db.prepare('SELECT COUNT(*) AS n FROM passages').get()).n;
+    if (shared) shared.total = total;
     const words = terms.filter((t) => !hasHangul(t) && !literals.includes(t));
     const kos = terms.filter(hasHangul).map(koPhrase).filter(Boolean);
     // 건너뛸 세션·기간(since/until)·프로젝트 제한은 후보 상한(POOL) 안에서 거른다
@@ -1782,10 +1923,16 @@ export class Store {
     if (sk) { filters.push('(e.session IS NULL OR e.session NOT IN (SELECT value FROM json_each(?)))'); args.push(sk); }
     if (projectOnly && project) { filters.push('e.session IN (SELECT session FROM session_meta WHERE project = ?)'); args.push(project); }
     const scope = filters.map((f) => ` AND ${f}`).join('');
+    const pureProjectScope = Boolean(projectOnly && project && s === null && u === null && !sk);
     const origins = 'passage_occurrences o JOIN events e ON e.id = o.event_id';
     const fields = 'o.passage_id AS id, o.event_id, o.start_pos, o.end_pos, e.ts, e.role, e.session';
     const newest = 'e.ts DESC, o.event_id DESC, o.start_pos DESC';
     const bm = (tbl, match) => {
+      // 프로젝트 단독 범위는 events 본문 표를 읽지 않고 커버링 인덱스(session_meta_project → events_session → occurrence_passage)만 탄다.
+      // 단항 +o.event_id 는 SQLite 가 (passage_id=?, event_id=?) 중첩 루프로 푸는 것을 막고 occurrence_passage(passage_id=?) + 블룸 필터를 쓰게 한다.
+      if (pureProjectScope) {
+        return this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? AND EXISTS (SELECT 1 FROM passage_occurrences o WHERE o.passage_id = ${tbl}.rowid AND +o.event_id IN (SELECT e.id FROM events e WHERE e.session IN (SELECT session FROM session_meta WHERE project = ?))) ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(match, project).map((r) => r.id);
+      }
       const eligible = scope ? ` AND EXISTS (SELECT 1 FROM ${origins} WHERE o.passage_id = ${tbl}.rowid${scope})` : '';
       return this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ?${eligible} ORDER BY bm25(${tbl}) LIMIT ${POOL}`).all(match, ...args).map((r) => r.id);
     };
@@ -1818,7 +1965,19 @@ export class Store {
     const candIds = [...new Set([...exact.map((r) => r.id), ...bmEn, ...bmKo])];
     if (candIds.length === 0) return none;
     const cand = JSON.stringify(candIds);
-    const rows = /** @type {any[]} */ (this.db.prepare('SELECT * FROM passages WHERE id IN (SELECT value FROM json_each(?))').all(cand)).map(plain);
+    let rows;
+    if (shared) {
+      const missing = candIds.filter((id) => !shared.passages.has(id));
+      if (missing.length) {
+        for (const r of /** @type {any[]} */ (this.db.prepare('SELECT * FROM passages WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(missing)))) {
+          shared.passages.set(r.id, plain(r));
+        }
+      }
+      // SQLite 의 id IN (...) 조회 순서(id 오름차순)를 유지해 동점 정렬도 같게 만든다.
+      rows = [...candIds].sort((a, b) => a - b).map((id) => shared.passages.get(id)).filter(Boolean);
+    } else {
+      rows = /** @type {any[]} */ (this.db.prepare('SELECT * FROM passages WHERE id IN (SELECT value FROM json_each(?))').all(cand)).map(plain);
+    }
     const byId = new Map(rows.map((r) => [r.id, r]));
     const selected = new Map();
     if (scope) {
@@ -1840,7 +1999,12 @@ export class Store {
     let queryWeight = 0;
     for (const t of terms) {
       if (literals.includes(t)) {
-        const df = this.db.prepare('SELECT COUNT(DISTINCT o.passage_id) AS n FROM passage_literals l JOIN passage_occurrences o ON o.id = l.occurrence_id WHERE l.literal = ?').get(t).n;
+        const lk = `lit:${t}`;
+        let df = shared?.df.get(lk);
+        if (df === undefined) {
+          df = this.db.prepare('SELECT COUNT(DISTINCT o.passage_id) AS n FROM passage_literals l JOIN passage_occurrences o ON o.id = l.occurrence_id WHERE l.literal = ?').get(t).n;
+          if (shared) shared.df.set(lk, df);
+        }
         if (df) {
           const w = Math.log(1 + total / df);
           termWeights.set(t, w);
@@ -1852,14 +2016,34 @@ export class Store {
       const phrase = ko ? koPhrase(t) : ftsPhrase(t);
       if (!phrase) continue;
       const tbl = ko ? 'pass_ko' : 'pass_words';
-      const df = /** @type {any} */ (this.db.prepare(`SELECT COUNT(*) AS n FROM ${tbl} WHERE ${tbl} MATCH ?`).get(phrase)).n;
+      const tk = `${tbl}:${phrase}`;
+      let df = shared?.df.get(tk);
+      if (df === undefined) {
+        df = /** @type {any} */ (this.db.prepare(`SELECT COUNT(*) AS n FROM ${tbl} WHERE ${tbl} MATCH ?`).get(phrase)).n;
+        if (shared) shared.df.set(tk, df);
+      }
       if (!df) continue;
       const w = Math.log(1 + total / df);
       termWeights.set(t, w);
       queryWeight += w;
-      // 후보 제한은 rowid IN (...) 대신 INTERSECT. 결과는 같고, 원본 kimseungdae v0.9.7 에서 가져옴. 실제 뱅크 복사본에서 auto-recall 중앙값 551→445ms, 출력 동일
-      for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? INTERSECT SELECT value FROM json_each(?)`).all(phrase, cand))) {
-        if (weightOf.has(r.id)) weightOf.set(r.id, weightOf.get(r.id) + w);
+      // 후보 제한은 rowid IN (...) 대신 INTERSECT. 같은 recall 호출 안에서 이미 확인한 후보 id 는 재조회하지 않는다.
+      if (shared) {
+        let entry = shared.termHits.get(tk);
+        if (!entry) shared.termHits.set(tk, (entry = { checked: new Set(), hits: new Set() }));
+        const unchecked = candIds.filter((id) => !entry.checked.has(id));
+        if (unchecked.length) {
+          for (const id of unchecked) entry.checked.add(id);
+          for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? INTERSECT SELECT value FROM json_each(?)`).all(phrase, JSON.stringify(unchecked)))) {
+            entry.hits.add(r.id);
+          }
+        }
+        for (const id of candIds) {
+          if (entry.hits.has(id) && weightOf.has(id)) weightOf.set(id, weightOf.get(id) + w);
+        }
+      } else {
+        for (const r of /** @type {any[]} */ (this.db.prepare(`SELECT rowid AS id FROM ${tbl} WHERE ${tbl} MATCH ? INTERSECT SELECT value FROM json_each(?)`).all(phrase, cand))) {
+          if (weightOf.has(r.id)) weightOf.set(r.id, weightOf.get(r.id) + w);
+        }
       }
     }
     const sourceWeight = (p, src) => weightOf.get(p.id) + (src.matchedLiterals ?? []).reduce((n, t) => n + termWeights.get(t), 0);

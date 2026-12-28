@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Store } from '../src/store.mjs';
+import { renderRecall } from '../src/tools.mjs';
 import { bankFile } from '../src/paths.mjs';
 import * as gate from '../src/recall-gate.mjs';
 import { classifyUnits, contentTerms, gateThresholds, isFunctionForm, pruneRendered, support } from '../src/recall-gate.mjs';
@@ -552,4 +553,26 @@ test('0.10.6: ptr 줄이 없는 0.10.5 표시 파일도 읽고, ptrev 줄이 있
   assert.equal(r2.code, 0, r2.err);
   assert.doesNotMatch(r2.out, /ev#2 /);
   assert.match(r2.out, /ev#1 /);
+});
+
+test('classifyUnits onlySessions: 표시된 세션(이름·세션 없음 모두)만 판정해도 pruneRendered 와 removedEvents 가 전체 판정과 같다', () => {
+  const home = tmpHome();
+  seedBank(home, 'g');
+  const s = Store.open({ home, bank: 'g' });
+  // 세션 없는 원문도 추가해 ev:<id> 경로를 함께 검증한다
+  s.log({ role: 'user', text: 'deploy checklist without session name' });
+  const r = s.recall({ query: 'zircon falcon deploy', limit: 30, passages: true });
+  const text = renderRecall(r, 'raw', 1600, s, { ledger: 'focus' });
+  const th = gateThresholds(s.passageCount());
+  const full = classifyUnits(r, th, r.searchTerms);
+  const shown = new Set([...text.matchAll(/· 세션 (\S+) ·/g)].map((m) => m[1]));
+  for (const m of text.matchAll(/^[▶-] ev#(\d+) /gm)) shown.add(`ev:${m[1]}`);
+  const scoped = classifyUnits(r, th, r.searchTerms, { onlySessions: shown });
+  const prunedFull = pruneRendered(text, full);
+  const prunedScoped = pruneRendered(text, scoped);
+  assert.deepEqual(prunedScoped, prunedFull);
+  const fullEvs = full.weakSessionEvents.filter((e) => prunedFull.removed.sessions.includes(e.session ?? `ev:${e.id}`)).map((e) => e.id);
+  const scopedEvs = scoped.weakSessionEvents.filter((e) => prunedScoped.removed.sessions.includes(e.session ?? `ev:${e.id}`)).map((e) => e.id);
+  assert.deepEqual(scopedEvs, fullEvs);
+  s.close();
 });

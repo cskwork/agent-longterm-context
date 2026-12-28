@@ -1,10 +1,12 @@
 // CLI 와 입력 검증
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { bankFile, resolveHome, validateName } from '../src/paths.mjs';
+import { projectKey } from '../src/project.mjs';
 import { validate } from '../src/schema.mjs';
 import { ROOT, tmpHome } from './helpers.mjs';
 import { Store } from '../src/store.mjs';
@@ -44,19 +46,33 @@ test('Claude가 기다릴 수 있는 시간을 넘기면 미완료로 알리고 
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
 
-test('Claude 훅은 쓰기 잠금을 기다리다 실패해도 회상 완료로 기록하지 않는다', (t) => {
+test('Claude 훅은 동시 쓰기(BEGIN IMMEDIATE)에도 막히지 않고, 배타 잠금 실패 시 회상 완료로 기록하지 않는다', (t) => {
   const home = tmpHome(t);
   const s = Store.open({ home, bank: 'h' });
+  s.log({ role: 'user', text: 'Nimbus decisions stay on SQLite WAL.' });
+  // 일반 쓰기 트랜잭션(import-transcript 등) 중에도 읽기 전용 auto-recall 은 바로 성공해야 한다
   s.db.exec('BEGIN IMMEDIATE');
+  try {
+    const okInput = JSON.stringify({ prompt: 'Nimbus decisions', session_id: 'concurrent-ok', hook_event_name: 'UserPromptSubmit' });
+    const ok = alc(home, ['auto-recall', '--bank', 'h'], okInput, { ALC_CLAUDE_RECALL_MS: '5000' });
+    assert.equal(ok.code, 0, ok.err);
+    assert.match(ok.out, /SQLite WAL/);
+  } finally {
+    s.db.exec('ROLLBACK');
+  }
+  // 배타 잠금(VACUUM 등)으로 읽기도 막히면 미완료 안내만 내고 마커를 쓰지 않는다
+  s.db.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; INSERT INTO branches (name, base, status, created_at) VALUES (\'tmp\', \'main\', \'open\', \'2026-01-01T00:00:00.000Z\');');
   try {
     const input = JSON.stringify({ prompt: 'Nimbus decisions', session_id: 'busy', hook_event_name: 'UserPromptSubmit' });
     const r = alc(home, ['auto-recall', '--bank', 'h'], input, { ALC_CLAUDE_RECALL_MS: '0', ALC_TELEMETRY: 'on' });
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /incomplete.*context_recall/);
-    assert.equal(fs.existsSync(path.join(home, 'recalled')), false);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8')).incomplete, 'busy');
+    const busyMarker = path.join(home, 'recalled', 'h', crypto.createHash('sha1').update('busy').digest('hex'));
+    assert.equal(fs.existsSync(busyMarker), false);
+    const rows = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(rows.at(-1).incomplete, 'busy');
   } finally {
-    s.db.exec('ROLLBACK');
+    s.db.exec('ROLLBACK; PRAGMA locking_mode = NORMAL;');
     s.close();
   }
 });
@@ -100,9 +116,9 @@ test('Codex 훅(--hook-json)도 시간 초과·잠금 실패 시 JSON 미완료 
   assert.match(JSON.parse(retry.out).hookSpecificOutput.additionalContext, /violet canaries/);
   assert.equal(fs.existsSync(path.join(home, 'recalled', 'h')), true);
 
-  // 쓰기 잠금 상태에서도 JSON 미완료 안내를 내고 마커를 쓰지 않는다
+  // 배타 잠금 상태에서도 JSON 미완료 안내를 내고 마커를 쓰지 않는다
   const lockStore = Store.open({ home, bank: 'h' });
-  lockStore.db.exec('BEGIN IMMEDIATE');
+  lockStore.db.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; INSERT INTO branches (name, base, status, created_at) VALUES (\'tmp\', \'main\', \'open\', \'2026-01-01T00:00:00.000Z\');');
   try {
     const busyHook = JSON.stringify({ prompt: 'Nimbus deployment', session_id: 'codex-busy' });
     const busy = alc(home, args, busyHook, { ALC_CODEX_RECALL_MS: '0', ALC_TELEMETRY: 'on' });
@@ -111,7 +127,7 @@ test('Codex 훅(--hook-json)도 시간 초과·잠금 실패 시 JSON 미완료 
     const rows = fs.readFileSync(path.join(home, 'logs', 'auto-recall.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(rows.at(-1).incomplete, 'busy');
   } finally {
-    lockStore.db.exec('ROLLBACK');
+    lockStore.db.exec('ROLLBACK; PRAGMA locking_mode = NORMAL;');
     lockStore.close();
   }
 });
@@ -295,4 +311,23 @@ test('auto-recall --ledger focus: 패시지 색인으로 찾고 도구 줄은 �
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /107도/);
   assert.doesNotMatch(r.out, /Bash grep/);
+});
+
+test('auto-recall continuation: 직전 세션 본문이 다른 세션 ev#id 를 인용해도 그 원문을 memory hits 세션에서 빼 일관성을 지킨다', (t) => {
+  const home = tmpHome(t);
+  const s = Store.open({ home, bank: 'h' });
+  s.importEvents([
+    { role: 'user', session: 'sess-old', ts: '2026-12-01T09:00:00.000Z', text: 'nebula999 deployment freeze stays until Monday' },
+    { role: 'user', session: 'sess-prev', ts: '2026-12-02T09:00:00.000Z', text: 'check status' },
+    { role: 'agent', session: 'sess-prev', ts: '2026-12-02T09:01:00.000Z', text: 'Reviewed ev#1 from earlier session and confirmed ready.' },
+  ]);
+  const proj = projectKey(home);
+  s.noteSession({ session: 'sess-old', project: proj, kind: 'main', lastTs: '2026-12-01T09:00:00.000Z' });
+  s.noteSession({ session: 'sess-prev', project: proj, kind: 'main', lastTs: '2026-12-02T09:01:00.000Z' });
+  s.close();
+  const r = alc(home, ['auto-recall', '--bank', 'h', '--ledger', 'focus', '--cwd', home, '--session', 'sess-new', '--prompt', 'nebula999 deployment freeze', '--no-gate']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /<previous session/);
+  // ev#1 이 continuation 본문(ev#1 참조)에 실려 cont.ids 에 들었으므로 memory hits 의 sess-old 에서도 제외된다
+  assert.doesNotMatch(r.out, /세션 sess-old/);
 });

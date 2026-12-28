@@ -60,6 +60,12 @@ const ends = (/** @type {Uint8Array} */ z, /** @type {number} */ n, /** @type {s
 const STEP2 = [['ational', 'ate'], ['tional', 'tion'], ['enci', 'ence'], ['anci', 'ance'], ['izer', 'ize'], ['logi', 'log'], ['bli', 'ble'], ['alli', 'al'], ['entli', 'ent'], ['eli', 'e'], ['ousli', 'ous'], ['ization', 'ize'], ['ation', 'ate'], ['ator', 'ate'], ['alism', 'al'], ['iveness', 'ive'], ['fulness', 'ful'], ['ousness', 'ous'], ['aliti', 'al'], ['iviti', 'ive'], ['biliti', 'ble']];
 const STEP3 = [['ical', 'ic'], ['ness', ''], ['icate', 'ic'], ['iciti', 'ic'], ['ful', ''], ['ative', ''], ['alize', 'al']];
 const STEP4 = ['al', 'ance', 'ence', 'er', 'ic', 'able', 'ible', 'ant', 'ement', 'ment', 'ent', 'ion', 'ou', 'ism', 'ate', 'iti', 'ous', 'ive', 'ize'];
+const STEP4_RULES = STEP4.map((s) => [s, '']);
+const ENC = new TextEncoder();
+const DEC = new TextDecoder();
+const NON_ASCII = /[^\x00-\x7f]/;
+const SUBSTR_TERM = /[-_./]/;
+
 /** @param {Uint8Array} z @param {number} n @param {string[][]} rules @param {(z: Uint8Array, n: number) => boolean} cond */
 const replaceRule = (z, n, rules, cond) => {
   const key = z[n - 2];
@@ -75,13 +81,15 @@ const replaceRule = (z, n, rules, cond) => {
 
 /** 한 낱말을 FTS5 처럼 소문자로 바꾸고 악센트를 뗀다(ß·합자는 그대로) @param {string} word */
 export function foldToken(word) {
-  return word.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC');
+  const low = word.toLowerCase();
+  return NON_ASCII.test(low) ? low.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC') : low;
 }
 
 /** 낱말의 FTS5 porter 어간(악센트를 뗀 뒤) @param {string} word */
 export function porterStem(word) {
-  const src = new TextEncoder().encode(foldToken(word));
-  if (src.length < 3 || src.length > 64) return foldToken(word);
+  const folded = foldToken(word);
+  const src = ENC.encode(folded);
+  if (src.length < 3 || src.length > 64) return folded;
   const z = new Uint8Array(src.length + 4);
   z.set(src);
   let n = src.length;
@@ -117,11 +125,11 @@ export function porterStem(word) {
   // 2, 3, 4
   n = replaceRule(z, n, STEP2, mGt0);
   n = replaceRule(z, n, STEP3, mGt0);
-  n = replaceRule(z, n, STEP4.map((s) => [s, '']), (zz, stem) => mGt1(zz, stem) && (!ends(zz, stem + 3, 'ion') || zz[stem - 1] === 115 || zz[stem - 1] === 116));
+  n = replaceRule(z, n, STEP4_RULES, (zz, stem) => mGt1(zz, stem) && (!ends(zz, stem + 3, 'ion') || zz[stem - 1] === 115 || zz[stem - 1] === 116));
   // 5a, 5b
   if (z[n - 1] === 101 && (mGt1(z, n - 1) || (mEq1(z, n - 1) && !oStar(z, n - 1)))) n -= 1;
   if (n > 1 && z[n - 1] === 108 && z[n - 2] === 108 && mGt1(z, n - 1)) n -= 1;
-  return new TextDecoder().decode(z.subarray(0, n));
+  return DEC.decode(z.subarray(0, n));
 }
 
 /** 기본 비율(최대 가중치 대비) */
@@ -163,6 +171,33 @@ export function contentTerms(termWeights, minTermWeight, queryTerms = [], maxWei
   return [...all].filter(([t, w]) => w >= minTermWeight && !isFunctionForm(t)).sort((a, b) => b[1] - a[1]);
 }
 
+function prepareTerms(terms) {
+  return terms.map(([t, w]) => ({ term: t, weight: w, stem: porterStem(t), substr: hasHangul(t) || SUBSTR_TERM.test(t) }));
+}
+
+function supportPrepared(text, prepared, stemCache) {
+  if (!prepared.length || !text) return { weight: 0, matched: [] };
+  const tokens = new Set();
+  for (const tok of passageTerms(text)) {
+    let st = stemCache.get(tok);
+    if (st === undefined) {
+      st = porterStem(tok);
+      stemCache.set(tok, st);
+    }
+    tokens.add(st);
+  }
+  const low = text.toLowerCase();
+  let weight = 0;
+  const matched = [];
+  for (const p of prepared) {
+    if (tokens.has(p.stem) || (p.substr && low.includes(p.term))) {
+      weight += p.weight;
+      matched.push(p.term);
+    }
+  }
+  return { weight, matched };
+}
+
 /**
  * 글에 들어 있는 내용 낱말과 그 가중치 합.
  * 영어·숫자 낱말은 낱말 단위로(원문 검색처럼 Porter 어간으로: "falcons" = "falcon"), 한국어와 기호가 든 낱말(a20-1664, cskwork/skills 조각)은 부분 문자열로 맞춘다.
@@ -170,10 +205,7 @@ export function contentTerms(termWeights, minTermWeight, queryTerms = [], maxWei
  */
 export function support(text, terms) {
   if (!terms.length || !text) return { weight: 0, matched: [] };
-  const tokens = new Set(passageTerms(text).map(porterStem));
-  const low = text.toLowerCase();
-  const matched = terms.filter(([t]) => tokens.has(porterStem(t)) || ((hasHangul(t) || /[-_./]/.test(t)) && low.includes(t)));
-  return { weight: matched.reduce((s, [, w]) => s + w, 0), matched: matched.map(([t]) => t) };
+  return supportPrepared(text, prepareTerms(terms), new Map());
 }
 
 /**
@@ -181,11 +213,13 @@ export function support(text, terms) {
  * @param {{items: any[], sessions: any[], events: any[], artifacts?: any[], termWeights?: Map<string, number>}} r
  * @param {{minSupport: number, minTermWeight: number, maxWeight?: number}} th
  * @param {string[]} [queryTerms] 검색이 실제로 살펴본 질의 낱말(recall 의 searchTerms). 그중 원문에 없던 낱말(df 0)만 가장 드문 낱말로 친다
- * @param {{aliasCap?: Map<string, number>, keepItems?: Set<number>}} [opts] aliasCap: 별칭 낱말의 가중치 상한. keepItems: 강약과 관계없이 남길 항목(확정 제약·결정)
+ * @param {{aliasCap?: Map<string, number>, keepItems?: Set<number>, onlySessions?: Set<string>}} [opts] aliasCap: 별칭 낱말의 가중치 상한. keepItems: 강약과 관계없이 남길 항목(확정 제약·결정). onlySessions: 지정하면 이 세션 키(세션명·ev:<id>)만 분류한다
  */
 export function classifyUnits(r, th, queryTerms = [], opts = {}) {
   const terms = contentTerms(r.termWeights instanceof Map ? r.termWeights : new Map(), th.minTermWeight, queryTerms, th.maxWeight ?? 0, opts.aliasCap);
-  const strong = (/** @type {string} */ text) => support(text, terms).weight >= th.minSupport;
+  const prepared = prepareTerms(terms);
+  const stemCache = new Map();
+  const strong = (/** @type {string} */ text) => supportPrepared(text, prepared, stemCache).weight >= th.minSupport;
   const keep = opts.keepItems ?? new Set();
   const weakItems = new Set(r.items.filter((it) => !keep.has(it.id) && !strong(`${it.subject}\n${it.body}`)).map((it) => it.id));
   // 남는 항목의 출처 원문. 이 원문을 실은 세션 묶음·출처 줄은 빼지 않는다(빼면 강한 항목이 근거 없이 남는다)
@@ -197,10 +231,13 @@ export function classifyUnits(r, th, queryTerms = [], opts = {}) {
   /** 세션 묶음 키: 세션 이름, 세션이 없으면 ev:<첫 적중 id> */
   const weakSessions = new Set();
   const weakSessionEvents = [];
+  const onlySessions = opts.onlySessions;
   for (const g of r.sessions) {
+    const key = g.session ?? `ev:${g.hits[0]?.id}`;
+    if (onlySessions && !onlySessions.has(key)) continue;
     if (g.hits.some((e) => strongSources.has(e.id))) continue;
     if (strong(g.hits.map((e) => e.text).join('\n'))) continue;
-    weakSessions.add(g.session ?? `ev:${g.hits[0]?.id}`);
+    weakSessions.add(key);
     if (g.hits[0]) weakSessionEvents.push(g.hits[0]);
   }
   const weakArtifacts = new Set((r.artifacts ?? []).filter((a) => !strong([...(a.files ?? []), ...(a.commands ?? []), ...(a.errors ?? [])].join(' '))).map((a) => a.session));

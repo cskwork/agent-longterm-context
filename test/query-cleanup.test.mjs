@@ -60,17 +60,27 @@ test('stripTemplateLines: 여러 줄의 후보로 거듭 나온 발화도 원문
   const s = memStore(t);
   const report = (/** @type {string} */ state) => ['가', '나', '다', '라', '마', '바'].map((x) => `보고 항목 ${x} 상태 ${state}`).join('\n');
   for (const state of ['정상', '지연', '완료', '보류']) s.log({ role: 'user', session: state, text: report(state) });
-  let reads = 0;
+  const seen = new Map();
+  let queries = 0;
   const prepare = s.db.prepare.bind(s.db);
   s.db.prepare = (/** @type {string} */ sql) => {
     const st = prepare(sql);
-    if (sql !== 'SELECT text FROM events WHERE id = ?') return st;
-    return { get: (/** @type {number} */ id) => { reads++; return st.get(id); } };
+    if (!sql.includes('FROM events WHERE id')) return st;
+    return {
+      get: (/** @type {number} */ id) => { queries++; seen.set(id, (seen.get(id) ?? 0) + 1); return st.get(id); },
+      all: (/** @type {string} */ json) => {
+        queries++;
+        for (const id of JSON.parse(json)) seen.set(id, (seen.get(id) ?? 0) + 1);
+        return st.all(json);
+      },
+    };
   };
   const r = s.stripTemplateLines(`${report('결제 오류')}\n처음 보는 줄은 그대로 남는다`);
   assert.equal(r.removedTokens, 24);
   assert.match(r.text, /처음 보는 줄은 그대로 남는다$/);
-  assert.equal(reads, 4);
+  assert.ok(seen.size >= 1 && seen.size <= 4, `unique event reads=${seen.size}`);
+  assert.ok([...seen.values()].every((n) => n === 1), '각 발화는 최대 한 번만 읽는다');
+  assert.equal(queries, 1, '후보 발화는 배치로 한 번에 읽는다');
 });
 
 test('cleanUrls: 깨진 URL 이 있어도 검색어를 만든다(예외를 던지지 않는다)', () => {

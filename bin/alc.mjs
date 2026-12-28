@@ -382,7 +382,9 @@ async function autoRecall(args, collect = false) {
       if (!gateTh) return text;
       // 가장 드문 낱말로 칠 수 있는 것은 검색이 실제로 살펴본 낱말(searchTerms)뿐이다. 상한(32개) 뒤 낱말과 통째로 다룬 시각 값의 조각은 넣지 않는다
       gateCut = false;
-      const units = classifyUnits(r, gateTh, r.searchTerms ?? [], { aliasCap: aliasCaps(r), keepItems });
+      const renderedSessions = new Set([...text.matchAll(/· 세션 (\S+) ·/g)].map((m) => m[1]));
+      for (const m of text.matchAll(/^[▶-] ev#(\d+) /gm)) renderedSessions.add(`ev:${m[1]}`);
+      const units = classifyUnits(r, gateTh, r.searchTerms ?? [], { aliasCap: aliasCaps(r), keepItems, onlySessions: renderedSessions });
       // 안내에 적을 검색어는 원문에 실제로 있는 낱말만(어디에도 없는 낱말은 다시 찾아도 소용없다)
       gateTerms = units.terms.filter(([t]) => r.termWeights?.has(t)).slice(0, 6).map(([t]) => t);
       const pruned = pruneRendered(text, units);
@@ -500,7 +502,7 @@ async function autoRecall(args, collect = false) {
     let prefixLength = 0;
     if (!repeat) {
       const contProject = (d.continuation ?? true) ? project : null;
-      const r = searchable ? store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus', project, projectScope, aliases: useAliases, customAliases }) : null;
+      const r = searchable ? store.recall({ query, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus', project, projectScope, aliases: useAliases, customAliases, lazySessions: true }) : null;
       if (r) {
         signal = r.signal;
         gated = minWeight > 0 && r.items.length + r.probes.length === 0 && r.signal.bestWeight < minWeight;
@@ -535,9 +537,12 @@ async function autoRecall(args, collect = false) {
         if (r) {
           // 이어하기 칸에 실린 원문은 빼고, 남은 예산으로 싣는다
           const shown = new Set(cont?.ids ?? []);
-          const events = r.events.filter((e) => !shown.has(e.id));
-          // 세션 묶음은 펼칠 발화(turns)에서도 칸에 실린 원문을 뺀다(같은 발화를 두 번 싣지 않게)
-          const sessions = r.sessions.map((g) => ({ ...g, hits: g.hits.filter((e) => !shown.has(e.id)), turns: g.turns.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0);
+          const events = shown.size ? r.events.filter((e) => !shown.has(e.id)) : r.events;
+          // cont.ids 에는 본문 속 다른 세션 ev# 참조도 들어갈 수 있으므로 실제 소속 세션만 조회해 그 세션만 필터링한다(관련 없는 지연 세션은 유지).
+          const shownSessions = shown.size ? store.sessionsForEvents([...shown]) : new Set();
+          const sessions = shown.size
+            ? r.sessions.map((g) => (!shownSessions.has(g.session) ? g : { ...g, hits: g.hits.filter((e) => !shown.has(e.id)), turns: g.turns.filter((e) => !shown.has(e.id)) })).filter((g) => g.hits.length > 0)
+            : r.sessions;
           const usedPrefix = (cont ? estimateTokens(cont.text) : 0) + estimateTokens(conf);
           const rest = b - usedPrefix;
           if (!gated && rest >= MIN_BUDGET && r.items.length + r.probes.length + events.length + (r.artifacts?.length ?? 0) > 0) {
@@ -579,7 +584,7 @@ ${bd}${hintLine()}
       quotedLines = quoted.removedLines;
       // 인용 줄을 빼고 남는 검색어가 없으면 다시 검색하지 않는다(안내 한 줄만)
       const hasQuotedTerms = quoted.text.trim() !== '' && (rankTerms(quoted.text).length > 0 || passageTerms(quoted.text).length > 0);
-      const r = hasQuotedTerms ? store.recall({ query: quoted.text, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus', project, projectScope, aliases: useAliases, customAliases }) : null;
+      const r = hasQuotedTerms ? store.recall({ query: quoted.text, limit: int('limit', v.limit) ?? 30, excludeRoles, recency: d.recency, passages: ledger === 'focus', project, projectScope, aliases: useAliases, customAliases, lazySessions: true }) : null;
       if (r) {
         signal = r.signal;
         const qw = r.signal?.queryWeight ?? 0;
@@ -589,7 +594,13 @@ ${bd}${hintLine()}
         laterWeight = Math.max(0, ...freshEvents.map((e) => e.coverage * qw));
         const rawTriggered = laterWeight > 0 && laterWeight >= laterMinWeight;
         if (rawTriggered || freshItems.length > 0) {
-          const sessions = rawTriggered ? r.sessions.map((g) => ({ ...g, hits: g.hits.filter(fresh) })).filter((g) => g.hits.length > 0) : [];
+          const sessions = rawTriggered
+            ? r.sessions.flatMap((g) => {
+              const fh = g.hits.filter(fresh);
+              if (fh.length === 0) return [];
+              return fh.length === g.hits.length ? [g] : [{ ...g, hits: fh }];
+            })
+            : [];
           const evOut = rawTriggered ? freshEvents : [];
           const weak = candidates.filter(it => !freshItems.includes(it));
           const hints = laterMode === 'pointers' ? store.pointers({ freshItems: weak, max: 5 }) : [];

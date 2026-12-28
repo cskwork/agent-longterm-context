@@ -13,6 +13,7 @@
 //   - 예산에 못 실은 세션은 숨기지 않고 끝에 적는다. 무엇이 빠졌는지 알아야 모델이 더 찾는다.
 
 import { localDay, localParts } from './clock.mjs';
+import { isMachinePrompt } from './machine-prompts.mjs';
 import { estimateTokens } from './tokens.mjs';
 
 /** 사용자 발화 한 건에서 보여 주는 글자 수 */
@@ -52,18 +53,26 @@ export function bestWindow(text, terms, width) {
     for (let i = lower.indexOf(t); i >= 0; i = lower.indexOf(t, i + t.length)) pos.push([i, ti]);
   });
   if (pos.length === 0) return `${f.slice(0, width)}…`;
+  if (width <= 0) return '…';
   pos.sort((a, b) => a[0] - b[0]);
   const lead = Math.floor(width * 0.15);
+  const counts = new Int32Array(terms.length);
+  let distinct = 0;
+  let right = 0;
   let bestStart = 0;
   let bestScore = -1;
   for (let i = 0; i < pos.length; i++) {
     const start = Math.max(0, pos[i][0] - lead);
-    const seen = new Set();
-    for (let j = i; j < pos.length && pos[j][0] < start + width; j++) seen.add(pos[j][1]);
-    if (seen.size > bestScore) {
-      bestScore = seen.size;
+    const limit = start + width;
+    while (right < pos.length && pos[right][0] < limit) {
+      if (counts[pos[right][1]]++ === 0) distinct++;
+      right++;
+    }
+    if (distinct > bestScore) {
+      bestScore = distinct;
       bestStart = start;
     }
+    if (right > i && --counts[pos[i][1]] === 0) distinct--;
   }
   const end = Math.min(f.length, bestStart + width);
   return `${bestStart > 0 ? '…' : ''}${f.slice(bestStart, end)}${end < f.length ? '…' : ''}`;
@@ -215,13 +224,17 @@ export function bestWindowWeighted(text, terms, weights, width) {
   const lead = Math.floor(width * 0.18);
   let bestStart = 0;
   let bestScore = -1;
+  // 원래 합산 순서를 보존해 부동소수 동점 위치까지 바이트 단위로 동일하게 유지한다(단, 새 Set 대신 tick 배열 재사용).
+  const seen = new Int32Array(terms.length);
   for (let i = 0; i < pos.length; i++) {
     const start = Math.max(0, pos[i][0] - lead);
-    const seen = new Set();
+    const limit = start + width;
+    const tick = i + 1;
     let score = 0;
-    for (let j = i; j < pos.length && pos[j][0] < start + width; j++) {
-      if (seen.has(pos[j][1])) continue;
-      seen.add(pos[j][1]);
+    for (let j = i; j < pos.length && pos[j][0] < limit; j++) {
+      const ti = pos[j][1];
+      if (seen[ti] === tick) continue;
+      seen[ti] = tick;
       score += pos[j][2];
     }
     if (score > bestScore) {
@@ -249,10 +262,10 @@ function snippetSig(body) {
 /**
  * 패시지 검색 결과를 예산 안에 담는다(세션 순위대로, 표시는 날짜순).
  * 한 세션이 남은 예산이나 세션당 상한을 넘으면 발췌 폭·앞뒤 맥락을 단계적으로 줄여 1순위 세션이 통째로 빠지지 않게 한다.
- * @param {{sessions: any[], terms: string[], termWeights: Map<string, number>, budget: number, now: string}} o
+ * @param {{sessions: any[], terms: string[], termWeights: Map<string, number>, budget: number, now: string, store?: any}} o
  * @returns {{lines: string[], shown: number, omitted: number, usedTokens: number}}
  */
-export function packFocus({ sessions, terms, termWeights, budget, now }) {
+export function packFocus({ sessions, terms, termWeights, budget, now, store, hasTimeRange = false }) {
   const tokens = (/** @type {string[]} */ ls) => ls.reduce((n, l) => n + estimateTokens(l) + 1, 0);
   const room = Math.max(0, budget - FOCUS_RESERVE);
   const perSession = sessions.length > 1 ? Math.max(250, Math.floor(room * 0.5)) : room;
@@ -261,6 +274,40 @@ export function packFocus({ sessions, terms, termWeights, budget, now }) {
   const blocks = [];
   const omitted = [];
   const seenSigs = new Set();
+  /** @type {Map<string, string>} 반복 flat() 회피 */
+  const flatCache = new Map();
+  const flatCached = (/** @type {string} */ text) => {
+    let f = flatCache.get(text);
+    if (f === undefined) {
+      f = flat(text);
+      flatCache.set(text, f);
+    }
+    return f;
+  };
+  const sliceBody = (/** @type {any} */ e, /** @type {any} */ sl, /** @type {any} */ h, /** @type {number} */ w) => {
+    let src = e.text;
+    if (sl?.passageText && e.text.length > w) {
+      const margin = Math.max(0, Math.floor((w - sl.passageText.length) / 2));
+      src = e.text.slice(Math.max(0, sl.start_pos - margin), Math.min(e.text.length, sl.end_pos + margin));
+    }
+    const f = src === e.text ? flatCached(src) : flat(src);
+    return f.length <= w ? f : h ? bestWindowWeighted(src, terms, termWeights, w) : `${f.slice(0, w)}…`;
+  };
+  const eventStmt = store?.db ? store.db.prepare('SELECT id, role, text FROM events WHERE id = ?') : null;
+  const earlierStmt = store?.db ? store.db.prepare('SELECT 1 FROM events WHERE session = ? AND id < ? LIMIT 1') : null;
+  const prevUserStmt = store?.db ? store.db.prepare("SELECT id, text FROM events WHERE session = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1") : null;
+  /**
+   * 같은 세션 안의 앞선 발화가 snippetSig(body) 와 같은 서명으로 h0 를 중복 제거하더라도,
+   * 그 앞선 발화 자체가 반드시 출력되어 소비하는 최소 토큰 하한.
+   * snippetSig 는 길이를 늘리지 않으며(타임스탬프·해시 축약, 공백 압축, 앞쪽 mid>=20 코드유닛 절단),
+   * 서로게이트 쌍 분할 여유(8 quarter)까지 빼도 항상 실제 토큰 이하이다.
+   * @param {string} sig
+   */
+  const dupMinCost = (sig) => {
+    let q = 22; // 최소 접두사('- ev#1 a: ' = 10) + 앞쪽 절단 최소 20 - 서로게이트 여유 8
+    for (const ch of sig) q += /** @type {number} */ (ch.codePointAt(0)) < 128 ? 1 : 4;
+    return Math.ceil(q / 4) + 1;
+  };
   let used = 0;
 
   /**
@@ -301,23 +348,19 @@ export function packFocus({ sessions, terms, termWeights, budget, now }) {
     const defW = level === 0 ? FOCUS_DEFAULT : level === 1 ? 350 : 280;
     const ctxW = level === 0 ? FOCUS_CONTEXT : 220;
     const maxSlices = level === 0 ? 2 : 1;
-    for (const e of turns.filter((x) => keep.has(x.id))) {
+    for (const e of turns) {
+      if (!keep.has(e.id)) continue;
       const hs = hitsByEv.get(e.id);
       const h = hs?.[0];
       let w = h && level === 0 && e.id === fullId ? FOCUS_FULL : h ? (tiers.find(([top]) => h.rank < top) ?? [0, defW])[1] : ctxW;
       if (level === 3) w = Math.max(80, Math.min(w, Math.floor(maxTok * 1.1)));
       const slices = hs && hs.length > 1 && e.text.length > w && maxSlices > 1 ? hs.slice(0, maxSlices) : [h];
+      const full = flatCached(e.text).length;
       for (const sl of slices) {
-        let src = e.text;
-        if (sl?.passageText && e.text.length > w) {
-          const margin = Math.max(0, Math.floor((w - sl.passageText.length) / 2));
-          src = e.text.slice(Math.max(0, sl.start_pos - margin), Math.min(e.text.length, sl.end_pos + margin));
-        }
-        const body = flat(src).length <= w ? flat(src) : h ? bestWindowWeighted(src, terms, termWeights, w) : cap(src, w);
+        const body = sliceBody(e, sl, h, w);
         const sig = snippetSig(body);
         if (sig && localSigs.has(sig)) continue;
         if (sig) localSigs.add(sig);
-        const full = flat(e.text).length;
         rendered.push(`${h ? '▶' : '-'} ev#${e.id} ${e.role}${full > body.length ? ` [${full}자 중 일부]` : ''}: ${body}`);
       }
     }
@@ -326,9 +369,99 @@ export function packFocus({ sessions, terms, termWeights, budget, now }) {
     return { lines, cost: tokens(lines) + 1, sigs: localSigs };
   };
 
+  const isLazySession = (/** @type {any} */ s) => typeof Object.getOwnPropertyDescriptor(s, 'turns')?.get === 'function';
+
+  /**
+   * 남은 예산이 머리줄 + 최소 1줄보다 작아 어느 압축 수준도 들어갈 수 없을 때(지연 세션 전용),
+   * 첫 적중 원문 1건만으로 level 0 이 null 이 아님을 확인하고 불확실하면 renderLevel(s, 0) 에 맡긴다.
+   * @param {any} s
+   */
+  const hasNonDedupedLevel0 = (s) => {
+    const h0 = s.hits[0];
+    if (eventStmt && h0) {
+      const ev = /** @type {{id: number, role: string, text: string}|undefined} */ (eventStmt.get(h0.id));
+      if (ev && ev.role !== 'tool' && !isMachinePrompt(String(ev.text))) {
+        const hs = s.hits.filter((x) => x.id === h0.id);
+        const w = ev.id === fullId ? FOCUS_FULL : (FOCUS_TIERS.find(([top]) => h0.rank < top) ?? [0, FOCUS_DEFAULT])[1];
+        const slices = hs.length > 1 && ev.text.length > w ? hs.slice(0, 2) : [h0];
+        for (const sl of slices) {
+          const sig = snippetSig(sliceBody(ev, sl, h0, w));
+          if (!sig || !seenSigs.has(sig)) return true;
+        }
+      }
+    }
+    return renderLevel(s, 0, 0) !== null;
+  };
+
+  /**
+   * 남은 예산이 작을 때 지연 세션을 전부 읽지 않고 첫 적중 원문 1건의 수준별 비용 하한만으로
+   * "어느 압축 수준(0·1·2)도 들어갈 수 없고 level 0 도 null 이 아님" 을 엄밀하게 판정한다.
+   * seenSigs 충돌(level 0/1/2 어느 것이든)이 있으면 즉시 false 로 일반 경로에 맡긴다.
+   * 지연 세션(isLazySession) + store 가 있을 때만 호출되므로 eager 세션은 순수 무지름길 기준선으로 남는다.
+   * @param {any} s @param {number} avail @param {number} minHeadCost
+   */
+  const canFastOmit = (s, avail, minHeadCost) => {
+    const h0 = s.hits[0];
+    if (!h0 || !eventStmt) return false;
+    const ev = /** @type {{id: number, role: string, text: string}|undefined} */ (eventStmt.get(h0.id));
+    if (!ev || ev.role === 'tool' || isMachinePrompt(String(ev.text))) return false;
+    const full = flatCached(ev.text).length;
+    const lineCost = (/** @type {string} */ body) => estimateTokens(`▶ ev#${ev.id} ${ev.role}${full > body.length ? ` [${full}자 중 일부]` : ''}: ${body}`) + 1;
+    const w2 = ([[3, 800], [10, 500]].find(([top]) => h0.rank < top) ?? [0, 280])[1];
+    const body2 = sliceBody(ev, h0, h0, w2);
+    const sig2 = snippetSig(body2);
+    if (sig2 && seenSigs.has(sig2)) return false;
+    const l2Earlier = s.hits.length > 1 && s.hits[1].id < h0.id;
+    const min2 = l2Earlier && sig2 ? Math.min(lineCost(body2), dupMinCost(sig2)) : lineCost(body2);
+    if (minHeadCost + min2 <= avail) return false;
+
+    const w1 = ([[3, 800], [10, 500]].find(([top]) => h0.rank < top) ?? [0, 350])[1];
+    const body1 = w1 === w2 ? body2 : sliceBody(ev, h0, h0, w1);
+    const sig1 = w1 === w2 ? sig2 : snippetSig(body1);
+    if (sig1 && seenSigs.has(sig1)) return false;
+    if (minHeadCost + lineCost(body1) <= avail) return false;
+
+    const w0 = ev.id === fullId ? FOCUS_FULL : (FOCUS_TIERS.find(([top]) => h0.rank < top) ?? [0, FOCUS_DEFAULT])[1];
+    const body0 = w0 === w1 ? body1 : sliceBody(ev, h0, h0, w0);
+    const sig0 = w0 === w1 ? sig1 : snippetSig(body0);
+    if (sig0 && seenSigs.has(sig0)) return false;
+    if (minHeadCost + lineCost(body0) <= avail) return false;
+
+    // dupMinCost 하한만으로는 avail 초과를 보장할 수 없는 좁은 구간에서만 앞선 발화 SQL 조회를 수행한다.
+    const need1 = Boolean(sig1 && minHeadCost + dupMinCost(sig1) <= avail);
+    const need0 = Boolean(sig0 && minHeadCost + dupMinCost(sig0) <= avail);
+    if (need1 || need0) {
+      if (!hasTimeRange && s.hits.length === 1 && prevUserStmt) {
+        const prev = /** @type {{id: number, text: string}|undefined} */ (prevUserStmt.get(s.session, h0.id));
+        if (prev) {
+          if (isMachinePrompt(String(prev.text))) return false;
+          const pf = flatCached(String(prev.text));
+          const p0 = pf.length > FOCUS_CONTEXT ? `${pf.slice(0, FOCUS_CONTEXT)}…` : pf;
+          const p1 = pf.length > 220 ? `${pf.slice(0, 220)}…` : pf;
+          if ((need0 && snippetSig(p0) === sig0) || (need1 && snippetSig(p1) === sig1)) return false;
+        }
+      } else if (earlierStmt && earlierStmt.get(s.session, h0.id)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   for (const s of sessions) {
     const avail = room - used;
     const targetMax = blocks.length === 0 ? avail : Math.min(perSession, avail);
+    // 지연 세션은 머리줄 + 최소 비용만으로 생략이 확정되면 전체 turns 조회와 level 0/1/2 렌더링을 건너뛴다.
+    if (blocks.length > 0 && s.session !== null && eventStmt && isLazySession(s)) {
+      const minHeadCost = estimateTokens(`### 2000-01-01(월) 00:00 · 오늘 · 세션 ${s.session} · 일치 ${s.hits.length}건`) + 2;
+      if (avail < minHeadCost + 5) {
+        if (hasNonDedupedLevel0(s)) omitted.push(s);
+        continue;
+      }
+      if (avail < 900 && canFastOmit(s, avail, minHeadCost)) {
+        omitted.push(s);
+        continue;
+      }
+    }
     let chosen = renderLevel(s, 0, targetMax);
     if (chosen === null) continue;
     if (chosen.cost > targetMax) {
